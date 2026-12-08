@@ -396,6 +396,10 @@ th[aria-sort="descending"] .sort::after {
   padding-left: 1.25rem;
 }
 
+.coverage {
+  color: var(--text);
+}
+
 .coverage h2 {
   margin-top: 0;
 }

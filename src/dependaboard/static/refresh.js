@@ -46,11 +46,13 @@
           window.location.reload();
         } else if (status.state === "error") {
           fail("Refresh failed: " + (status.message || "unknown error"));
-        } else {
+        } else if (status.state === "running") {
           render(status);
           window.setTimeout(function () {
             poll(0);
           }, POLL_MS);
+        } else {
+          fail("Refresh lost, reload and retry");
         }
       })
       .catch(function () {

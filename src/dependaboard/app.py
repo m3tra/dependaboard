@@ -1,9 +1,10 @@
 """FastAPI app: snapshot cache, routes and server-rendered templates."""
 
 import asyncio
+import contextlib
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
@@ -138,7 +139,8 @@ class SnapshotCache:
             return
         self.state = "running"
         self.message = ""
-        self.progress.reset(0)
+        if not self._lock.locked():
+            self.progress.reset(0)
         self._task = asyncio.create_task(self._run_refresh())
 
     async def _run_refresh(self) -> None:
@@ -152,6 +154,15 @@ class SnapshotCache:
             self.state, self.message = "error", GENERIC_ERROR
         else:
             self.state = "done"
+
+    async def aclose(self) -> None:
+        """Cancel a running background refresh (app shutdown)."""
+        task = self._task
+        if task is None or task.done():
+            return
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
     def status(self) -> dict[str, object]:
         return {
@@ -246,8 +257,15 @@ def create_app(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     progress: Progress | None = None,
 ) -> FastAPI:
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.cache = SnapshotCache(fetcher, progress)
+    cache = SnapshotCache(fetcher, progress)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        yield
+        await cache.aclose()
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.cache = cache
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     env = Environment(

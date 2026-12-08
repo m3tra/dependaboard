@@ -652,11 +652,13 @@ def test_strip_has_legend_and_bar_lists_panel_does_not() -> None:
 
 def test_strip_empty_snapshot() -> None:
     client, _ = build_client(make_snapshot())
-    strip = _strip_section(client.get("/").text)
-    assert "0 on" in strip
-    assert "0 off" in strip
-    assert "0 unknown" in strip
+    body = client.get("/").text
+    strip = _strip_section(body)
+    assert "No repositories found" in strip
+    assert "0 on" not in strip
     assert 'class="seg' not in strip
+    assert "<details" not in body
+    assert "Coverage details" not in body
 
 
 def test_coverage_tile_and_counts() -> None:
@@ -707,11 +709,19 @@ def test_unknown_repos_in_visible_problems_panel_not_counted_as_off() -> None:
     )
 
 
-def test_hostile_repo_name_no_link_and_escaped() -> None:
+@pytest.mark.parametrize(
+    "status",
+    [
+        RepoStatus.ALERTS_DISABLED,
+        RepoStatus.OK,
+        RepoStatus.FORBIDDEN,
+        RepoStatus.ERROR,
+        RepoStatus.RATE_LIMITED,
+    ],
+)
+def test_hostile_repo_name_no_link_and_escaped(status: RepoStatus) -> None:
     hostile = 'me/x"><script>alert(1)</script>'
-    client, _ = build_client(
-        make_snapshot(RepoResult(hostile, RepoStatus.ALERTS_DISABLED))
-    )
+    client, _ = build_client(make_snapshot(RepoResult(hostile, status)))
     body = client.get("/").text
     assert "<script>alert(1)</script>" not in body
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
@@ -730,10 +740,9 @@ def test_empty_snapshot_coverage_renders() -> None:
 
 def test_bar_has_20_cells_and_no_inline_style() -> None:
     response = _mixed_client().get("/")
-    assert (
-        len(re.findall(r'<span class="seg seg-(?:on|off|unknown)">', response.text))
-        == 20
-    )
+    cells = re.findall(r'<span class="seg seg-(on|off|unknown)">', response.text)
+    assert len(cells) == 20
+    assert [cells.count(s) for s in ("on", "off", "unknown")] == [7, 10, 3]
     assert "style=" not in response.text
     assert (
         response.headers["Content-Security-Policy"]
@@ -996,3 +1005,45 @@ def test_failed_then_successful_start_clears_error(snapshot: Snapshot) -> None:
 def test_progress_element_has_accessible_name(client: TestClient) -> None:
     body = client.get("/").text
     assert re.search(r'<progress[^>]*aria-labelledby="refresh-text"', body)
+
+
+async def test_start_refresh_keeps_counters_of_an_inflight_refresh(
+    snapshot: Snapshot,
+) -> None:
+    progress = Progress()
+    gate = Gate(snapshot)
+    cache = SnapshotCache(gate, progress)
+    inflight = asyncio.create_task(cache.refresh())
+    await asyncio.sleep(0)
+    progress.reset(5)
+    progress.advance()
+    cache.start_refresh()
+    assert (progress.done, progress.total) == (1, 5)
+    gate.release.set()
+    await inflight
+    await cache.aclose()
+
+
+async def test_aclose_cancels_running_refresh(snapshot: Snapshot) -> None:
+    cache = SnapshotCache(Gate(snapshot))
+    cache.start_refresh()
+    await asyncio.sleep(0)
+    task = cache._task
+    assert task is not None
+    await cache.aclose()
+    assert task.cancelled()
+
+
+def test_lifespan_closes_cache_on_shutdown(snapshot: Snapshot) -> None:
+    app = create_app(Stub(snapshot), Settings(port=8000))
+    closed: list[bool] = []
+    original = app.state.cache.aclose
+
+    async def spy() -> None:
+        closed.append(True)
+        await original()
+
+    app.state.cache.aclose = spy
+    with TestClient(app, base_url=BASE_URL):
+        assert closed == []
+    assert closed == [True]

@@ -32,11 +32,15 @@
 
 <section class="coverage-strip" aria-labelledby="coverage-strip-heading">
   <h2 id="coverage-strip-heading" class="visually-hidden">Dependabot coverage</h2>
+  {% if total_repos == 0 %}
+  <p class="coverage-legend">No repositories found</p>
+  {% else %}
   <p class="coverage-legend">{{ coverage.on|length }} on &middot; {{ coverage.off|length }} off &middot; {{ coverage.unknown|length }} unknown</p>
   {% if bar %}
   <div class="coverage-bar" role="img" aria-label="{{ coverage.on|length }} on, {{ coverage.off|length }} off, {{ coverage.unknown|length }} unknown">
     {% for state in bar %}<span class="seg seg-{{ state }}"></span>{% endfor %}
   </div>
+  {% endif %}
   {% endif %}
 </section>
 
@@ -172,6 +176,7 @@
 <p class="empty">No open alerts.</p>
 {% endif %}
 
+{% if coverage.on or coverage.off %}
 <section class="panel coverage" aria-labelledby="coverage-heading">
   <h2 id="coverage-heading">Coverage details</h2>
   {% if coverage.off %}
@@ -195,6 +200,7 @@
   </details>
   {% endif %}
 </section>
+{% endif %}
 
 {% if problems %}
 <section class="panel panel-warn" aria-labelledby="problems-heading">

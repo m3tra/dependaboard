@@ -157,8 +157,8 @@ def test_hex_colours_only_in_root_blocks():
     ],
 )
 def test_template_classes_are_styled(selector):
-    pattern = re.escape(selector) + r"(?![\w-])"
-    assert re.search(pattern, CSS)
+    pattern = r"(?:^|[\s,}])" + re.escape(selector) + r"(?![\w-])"
+    assert re.search(pattern, CSS, flags=re.MULTILINE)
 
 
 def test_charts_have_fixed_height_and_table_scrolls():
@@ -220,3 +220,7 @@ def test_bar_cell_colours_nontext_contrast(scheme, token):
 )
 def test_bar_cell_classes_use_expected_tokens(cls, token):
     assert re.search(rf"\.{cls}\s*\{{[^}}]*var\({token}\)", CSS)
+
+
+def test_coverage_panel_has_its_own_rule():
+    assert re.search(r"^\.coverage\s*\{", CSS, flags=re.MULTILINE)

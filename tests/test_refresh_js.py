@@ -1,0 +1,78 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+HARNESS = Path(__file__).parent / "js" / "refresh_harness.mjs"
+NODE = shutil.which("node")
+
+pytestmark = pytest.mark.skipif(NODE is None, reason="node not installed")
+
+
+def run(scenario: str) -> dict:
+    assert NODE is not None
+    result = subprocess.run(  # noqa: S603
+        [NODE, str(HARNESS), scenario],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=20,
+    )
+    return json.loads(result.stdout)
+
+
+def test_done_reloads_page():
+    out = run("done")
+    assert out["reloads"] == 1
+    assert out["prevented"] is True
+    assert out["regionHidden"] is False
+
+
+def test_progress_text_and_bar_values():
+    out = run("progress")
+    assert out["reloads"] == 1
+    assert "/refresh/start" in out["fetches"]
+    assert out["fetches"].count("/refresh/status") == 2
+
+
+def test_error_state_shows_message_reenables_button_no_reload():
+    out = run("error")
+    assert out["text"] == "Refresh failed: boom"
+    assert out["buttonDisabled"] is False
+    assert out["reloads"] == 0
+
+
+def test_zero_repos_never_shows_nan():
+    out = run("zero")
+    assert "NaN" not in out["text"]
+    assert out["max"] == 1
+    assert out["reloads"] == 1
+
+
+def test_idle_after_start_is_a_failure_not_an_endless_wait():
+    out = run("idle")
+    assert out["text"] == "Refresh lost, reload and retry"
+    assert out["buttonDisabled"] is False
+    assert out["reloads"] == 0
+
+
+def test_start_rejected_shows_failure_and_reenables():
+    out = run("start-fails")
+    assert out["text"] == "Refresh failed, check the server"
+    assert out["buttonDisabled"] is False
+    assert out["fetches"] == ["/refresh/start"]
+
+
+def test_five_poll_failures_give_up():
+    out = run("poll-fails")
+    assert out["text"] == "Refresh failed, check the server"
+    assert out["buttonDisabled"] is False
+    assert out["fetches"].count("/refresh/status") == 5
+
+
+def test_missing_fetch_leaves_legacy_form_alone():
+    out = run("no-fetch")
+    assert out["listener"] is False
+    assert out["fetches"] == []

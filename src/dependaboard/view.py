@@ -13,6 +13,7 @@ _DIR_ASC = "asc"
 _DIR_DESC = "desc"
 OTHER_LABEL = "Other"
 BAR_CELLS = 20
+_BAR_STATES = ("on", "off", "unknown")
 _UNKNOWN_STATUSES = frozenset(
     {RepoStatus.FORBIDDEN, RepoStatus.ERROR, RepoStatus.RATE_LIMITED}
 )
@@ -142,9 +143,12 @@ def coverage(results: Iterable[RepoResult]) -> Coverage:
 
 def bar_cells(cov: Coverage, cells: int = BAR_CELLS) -> list[str]:
     """Allocate `cells` bar cells to on/off/unknown (largest remainder, min 1 each)."""
+    if cells < len(_BAR_STATES):
+        msg = f"cells must be at least {len(_BAR_STATES)}"
+        raise ValueError(msg)
     if cov.total == 0:
         return []
-    states = ("on", "off", "unknown")
+    states = _BAR_STATES
     counts = [len(cov.on), len(cov.off), len(cov.unknown)]
     quotas = [c * cells / cov.total for c in counts]
     alloc = [int(q) for q in quotas]

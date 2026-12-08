@@ -25,7 +25,7 @@ def test_charts_js_has_no_dangerous_sinks() -> None:
     for sink in DANGEROUS_SINKS:
         assert sink not in source, sink
     assert "var " not in source
-    assert "==" not in source.replace("===", "").replace("!==", "")
+    assert not re.search(r"(?<![=!<>])==(?!=)|!=(?!=)", source)
 
 
 def test_charts_js_reads_theme_tokens() -> None:
@@ -57,7 +57,7 @@ def test_refresh_js_has_no_dangerous_sinks() -> None:
     for sink in DANGEROUS_SINKS:
         assert sink not in source, sink
     assert "var " not in source
-    assert "==" not in source.replace("===", "").replace("!==", "")
+    assert not re.search(r"(?<![=!<>])==(?!=)|!=(?!=)", source)
 
 
 def test_refresh_js_uses_textcontent_and_expected_endpoints() -> None:

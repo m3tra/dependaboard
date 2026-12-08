@@ -393,3 +393,24 @@ def test_bar_cells_always_sums(triple):
     for state, n in (("on", on), ("off", off), ("unknown", unknown)):
         assert (cells.count(state) >= 1) == (n > 0)
     assert cells == sorted(cells, key=["on", "off", "unknown"].index)
+
+
+@pytest.mark.parametrize("cells", [0, 1, 2])
+def test_bar_cells_rejects_too_few_cells(cells):
+    with pytest.raises(ValueError, match="at least 3"):
+        bar_cells(_cov(1, 1, 1), cells)
+
+
+@pytest.mark.parametrize(
+    ("triple", "expected"),
+    [
+        ((1, 1, 38), (1, 1, 18)),
+        ((3, 0, 17), (3, 0, 17)),
+        ((14, 26, 0), (7, 13, 0)),
+        ((7, 7, 7), (7, 7, 6)),
+        ((2, 3, 1), (7, 10, 3)),
+    ],
+)
+def test_bar_cells_exact_split(triple, expected):
+    cells = bar_cells(_cov(*triple))
+    assert (cells.count("on"), cells.count("off"), cells.count("unknown")) == expected
