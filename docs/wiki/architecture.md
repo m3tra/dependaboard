@@ -40,7 +40,7 @@ sequenceDiagram
     participant S as SnapshotCache
     participant G as GitHub
     B->>M: GET /
-    M->>M: TrustedHost, then log, then add headers
+    M->>M: add headers (outermost), then request log, then TrustedHost
     M->>R: index
     R->>S: get()
     alt cached
@@ -54,6 +54,8 @@ sequenceDiagram
     R->>S: refresh()
     R-->>B: 303 to /
 ```
+
+Middleware order: the security-headers middleware is outermost, then the request log, then `TrustedHostMiddleware` (so even a rejected bad Host gets the headers).
 
 A `FetchError` becomes `error.html` with status 502. Any other exception becomes a generic 500 page.
 

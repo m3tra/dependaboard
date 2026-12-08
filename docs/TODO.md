@@ -11,7 +11,7 @@ Deferred review items (all low severity) and v2 ideas. Line numbers are as of th
 ## Logging
 - `logging_setup.py:34` the fallback `str(record.msg)` can itself raise if `__str__` raises.
 - `logging_setup.py:39` `formatException` is unguarded although the docs say the filter never raises.
-- `logging_setup.py:36` redaction matches the literal token only, not encoded forms (URL-encoded, base64).
+- `logging_setup.py:35` redaction matches the literal token only, not encoded forms (URL-encoded, base64).
 - `logging_setup.py:36` setting `record.args = None` affects other handlers that read args (none today).
 
 ## GitHub client
@@ -21,7 +21,7 @@ Deferred review items (all low severity) and v2 ideas. Line numbers are as of th
 - `app.py:108` after a failed fetch, queued refresh waiters retry one by one (harmless locally).
 - `index.html:6` the "UTC" label assumes `fetched_at` is UTC (true today).
 - `models.py:107` `safe_github_url` accepts odd paths under `https://github.com/` (link target only). Templates trust the model's sanitized `html_url`.
-- `app.py:27` `ALLOWED_HOSTS` and `Settings.allowed_origins` assume a port above 1023; a portless origin (port 80) is not handled. The CLI forbids ports below 1024.
+- `app.py:31` `ALLOWED_HOSTS` and `Settings.allowed_origins` assume a port above 1023; a portless origin (port 80) is not handled. The CLI forbids ports below 1024.
 
 ## CLI
 - `cli.py:76` the browser opens after 1 s even if uvicorn fails to bind. See [troubleshooting](wiki/troubleshooting.md).

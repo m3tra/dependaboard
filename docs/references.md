@@ -10,12 +10,12 @@ Official sources only.
 - [Permissions required for fine-grained PATs](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens): which permission each endpoint needs.
 
 ## Security
-- [OWASP Top 10:2021](https://owasp.org/Top10/): category names (A01, A03, A05, A09, A10) used in ADR 0002.
+- [OWASP Top 10:2021](https://owasp.org/Top10/2021/): category names (A01, A03, A05, A09, A10) used in ADR 0002.
 
 ## Libraries
 - [Chart.js docs](https://www.chartjs.org/docs/latest/): chart config and the vendored 4.x API.
 - [FastAPI](https://fastapi.tiangolo.com/): the web framework.
-- [Starlette middleware](https://www.starlette.io/middleware/): includes `TrustedHostMiddleware`.
+- [Starlette middleware](https://starlette.dev/middleware/): includes `TrustedHostMiddleware`.
 - [httpx](https://www.python-httpx.org/): the async HTTP client.
 - [respx](https://lundberg.github.io/respx/): httpx mocking used in tests.
 - [uv](https://docs.astral.sh/uv/): package and environment management.
