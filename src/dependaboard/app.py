@@ -1,0 +1,130 @@
+"""FastAPI app: snapshot cache, routes and server-rendered templates."""
+
+import asyncio
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from http import HTTPStatus
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from jinja2 import Environment, PackageLoader
+
+from dependaboard.github import Fetcher, FetchError
+from dependaboard.models import RepoStatus, Snapshot
+from dependaboard.view import (
+    age_days,
+    filter_alerts,
+    parse_view_params,
+    severity_counts,
+    sort_alerts,
+)
+
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+STATIC_DIR = Path(__file__).parent / "static"
+AUTH_HINT = (
+    "Check GITHUB_TOKEN (fine-grained, Dependabot alerts: read) "
+    "or run `gh auth refresh -s security_events`"
+)
+_PROBLEM_STATUSES = (
+    RepoStatus.FORBIDDEN,
+    RepoStatus.RATE_LIMITED,
+    RepoStatus.ERROR,
+)
+
+
+@dataclass(frozen=True)
+class Settings:
+    port: int
+
+    @property
+    def allowed_origins(self) -> frozenset[str]:
+        return frozenset(
+            {f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"}
+        )
+
+
+class SnapshotCache:
+    """Holds the latest snapshot; concurrent refreshes collapse into one fetch."""
+
+    def __init__(self, fetcher: Fetcher) -> None:
+        self._fetcher = fetcher
+        self._lock = asyncio.Lock()
+        self._snapshot: Snapshot | None = None
+        self._generation = 0
+
+    async def get(self) -> Snapshot:
+        if self._snapshot is not None:
+            return self._snapshot
+        return await self.refresh()
+
+    async def refresh(self) -> Snapshot:
+        generation = self._generation
+        async with self._lock:
+            if self._generation != generation and self._snapshot is not None:
+                return self._snapshot
+            self._snapshot = await self._fetcher()
+            self._generation += 1
+            return self._snapshot
+
+
+def _index_context(snapshot: Snapshot, request: Request) -> dict[str, object]:
+    alerts = snapshot.alerts
+    repos = sorted({a.repo for a in alerts} | {r.repo for r in snapshot.results})
+    ecosystems = sorted({a.ecosystem for a in alerts})
+    params = parse_view_params(request.query_params, repos, ecosystems)
+    shown = sort_alerts(filter_alerts(alerts, params), params.sort, params.desc)
+    return {
+        "alerts": shown,
+        "counts": severity_counts(shown),
+        "params": params,
+        "repos": repos,
+        "ecosystems": ecosystems,
+        "disabled": snapshot.repos_with(RepoStatus.ALERTS_DISABLED),
+        "problems": [r for r in snapshot.results if r.status in _PROBLEM_STATUSES],
+        "fetched_at": snapshot.fetched_at,
+        "now": datetime.now(UTC),
+        "age_days": age_days,
+        "total_repos": len(snapshot.results),
+    }
+
+
+def create_app(fetcher: Fetcher, settings: Settings) -> FastAPI:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.cache = SnapshotCache(fetcher)
+    app.state.settings = settings
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    env = Environment(
+        loader=PackageLoader("dependaboard", "templates"), autoescape=True
+    )
+    templates = Jinja2Templates(env=env)
+
+    def error_page(request: Request, err: FetchError) -> Response:
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {"message": err.message, "hint": AUTH_HINT},
+            status_code=HTTPStatus.BAD_GATEWAY,
+        )
+
+    @app.get("/")
+    async def index(request: Request) -> Response:
+        try:
+            snapshot = await app.state.cache.get()
+        except FetchError as err:
+            return error_page(request, err)
+        return templates.TemplateResponse(
+            request, "index.html", _index_context(snapshot, request)
+        )
+
+    @app.post("/refresh")
+    async def refresh(request: Request) -> Response:
+        try:
+            await app.state.cache.refresh()
+        except FetchError as err:
+            return error_page(request, err)
+        return RedirectResponse("/", status_code=HTTPStatus.SEE_OTHER)
+
+    return app

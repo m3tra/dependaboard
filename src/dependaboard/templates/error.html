@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Error - dependaboard{% endblock %}
+{% block heading %}Could not load alerts{% endblock %}
+{% block content %}
+<section class="banner banner-error" role="alert">
+  <p>{{ message }}</p>
+  <p class="hint">{{ hint }}</p>
+</section>
+<form method="post" action="/refresh">
+  <button type="submit">Retry</button>
+</form>
+{% endblock %}
