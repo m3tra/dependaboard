@@ -144,7 +144,7 @@ def test_env_file_none_skips_dotenv(gh, tmp_path):
 def test_unreadable_dotenv_warns_without_contents(gh, tmp_path, caplog, monkeypatch):
     path = _dotenv(tmp_path, "GITHUB_TOKEN=b-secret\n")
 
-    def boom(_path):
+    def boom(_path, **_kwargs):
         raise OSError(_LEAKY)  # test stub
 
     monkeypatch.setattr("dependaboard.auth.dotenv_values", boom)
@@ -180,7 +180,7 @@ def _auth_warnings(caplog):
 def test_dotenv_parse_errors_warn_and_fall_back(gh, tmp_path, caplog, monkeypatch, exc):
     path = _dotenv(tmp_path, "GITHUB_TOKEN=b-secret\n")
 
-    def boom(_path):
+    def boom(_path, **_kwargs):
         raise exc
 
     monkeypatch.setattr("dependaboard.auth.dotenv_values", boom)
@@ -204,3 +204,33 @@ def test_is_file_permission_error_warns_and_falls_back(
     monkeypatch.setattr(Path, "is_file", deny)
     assert resolve_token({}, env_file=path) == "ghotok"
     assert any(str(path) in m for m in _auth_warnings(caplog))
+
+
+def test_dotenv_does_not_interpolate(gh, tmp_path):
+    path = _dotenv(tmp_path, "GITHUB_TOKEN=ab${HOME}cd\n")
+    assert resolve_token({}, env_file=path) == "ab${HOME}cd"
+
+
+MALFORMED = "GITHUB_TOKEN is malformed"
+
+
+@pytest.mark.parametrize("secret", ["ab cd-SECRET", "ab\x07cd-SECRET"])
+def test_env_malformed_token_raises_without_leak(gh, secret):
+    with pytest.raises(AuthError, match=MALFORMED) as exc:
+        resolve_token({"GITHUB_TOKEN": secret})
+    assert "SECRET" not in str(exc.value)
+    assert gh.calls == []
+
+
+def test_dotenv_multiline_token_raises_without_leak(gh, tmp_path):
+    path = _dotenv(tmp_path, 'GITHUB_TOKEN="ab\ncd-SECRET"\n')
+    with pytest.raises(AuthError, match=MALFORMED) as exc:
+        resolve_token({}, env_file=path)
+    assert "SECRET" not in str(exc.value)
+
+
+def test_gh_malformed_token_raises_without_leak(gh):
+    gh.stdout = "ab cd-SECRET\n"
+    with pytest.raises(AuthError, match=MALFORMED) as exc:
+        resolve_token({})
+    assert "SECRET" not in str(exc.value)

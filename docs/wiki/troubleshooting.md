@@ -38,6 +38,10 @@ The request was not same-origin (browser extension, proxy stripping `Origin`, or
 
 The table still works without JS. Check that scripts are not blocked and the console for 404s on `/static/...`. The `sourceMappingURL` 404 for Chart.js is harmless.
 
+## Malformed token
+
+`GITHUB_TOKEN is malformed (contains whitespace or control characters)` means the token holds a space, newline or other control character after stripping the ends. Re-copy the token without line breaks and check that a quoted `.env` value is on one line. Exit code is 2. See [setup](setup-and-tokens.md).
+
 ## Token in logs?
 
 It should never be. Report it as a bug with the log line (token removed).

@@ -184,10 +184,11 @@ def create_app(
     templates = Jinja2Templates(env=env)
 
     def error_page(request: Request, err: FetchError) -> Response:
+        hint = AUTH_HINT if err.status is RepoStatus.FORBIDDEN else ""
         return templates.TemplateResponse(
             request,
             "error.html",
-            {"message": err.message, "hint": AUTH_HINT},
+            {"message": err.message, "hint": hint},
             status_code=HTTPStatus.BAD_GATEWAY,
         )
 

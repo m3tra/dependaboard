@@ -439,9 +439,19 @@ def test_error_500_page_has_no_empty_hint() -> None:
     assert "Something went wrong" in body
 
 
-def test_error_502_page_keeps_hint() -> None:
-    client, _ = build_client(FetchError(RepoStatus.ERROR, "x"))
-    assert 'class="hint"' in client.get("/").text
+def test_error_502_forbidden_shows_auth_hint() -> None:
+    client, _ = build_client(FetchError(RepoStatus.FORBIDDEN, "x"))
+    body = client.get("/").text
+    assert 'class="hint"' in body
+    assert "security_events" in body
+
+
+@pytest.mark.parametrize("status", [RepoStatus.RATE_LIMITED, RepoStatus.ERROR])
+def test_error_502_non_auth_has_no_hint(status: RepoStatus) -> None:
+    client, _ = build_client(FetchError(status, "x"))
+    body = client.get("/").text
+    assert 'class="hint"' not in body
+    assert "security_events" not in body
 
 
 EXPECTED_CSP = (

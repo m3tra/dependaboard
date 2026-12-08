@@ -18,6 +18,7 @@ _MSG_TIMEOUT = "gh auth token timed out"
 _MSG_CANNOT_RUN = "Could not run gh CLI"
 _MSG_FAILED = "gh auth token failed; run `gh auth login` or set GITHUB_TOKEN"
 _MSG_EMPTY = "gh auth token returned no token"
+_MSG_MALFORMED = "GITHUB_TOKEN is malformed (contains whitespace or control characters)"
 
 
 class AuthError(Exception):
@@ -31,7 +32,7 @@ def _token_from_dotenv(env_file: Path | None) -> str:
     try:
         if not env_file.is_file():
             return ""
-        value = dotenv_values(env_file).get(_ENV_VAR)
+        value = dotenv_values(env_file, interpolate=False).get(_ENV_VAR)
     except (OSError, UnicodeDecodeError, ValueError):
         # Path only: never the contents, which may hold the secret.
         logger.warning("Could not read env file %s; ignoring it", env_file)
@@ -43,6 +44,15 @@ def resolve_token(
     env: Mapping[str, str] | None = None,
     env_file: Path | None = Path(".env"),
 ) -> str:
+    """Return the first usable token; raise AuthError if none or malformed."""
+    token = _find_token(env, env_file)
+    if not token.isprintable() or any(ch.isspace() for ch in token):
+        # Fixed message: never include the token itself.
+        raise AuthError(_MSG_MALFORMED)
+    return token
+
+
+def _find_token(env: Mapping[str, str] | None, env_file: Path | None) -> str:
     if env is None:
         env = os.environ
 
