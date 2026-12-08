@@ -1,26 +1,31 @@
 {% extends "base.html" %}
 {% block title %}Dependabot alerts - dependaboard{% endblock %}
-{% block heading %}Dependabot alerts{% endblock %}
 {% block header_extra %}
 <div class="header-meta">
-  <p>{{ total_repos }} repos, fetched {{ fetched_at.strftime("%Y-%m-%d %H:%M UTC") }}</p>
+  <p>{{ total_repos }} repos &middot; fetched {{ fetched_at.strftime("%H:%M UTC") }}</p>
   <form method="post" action="/refresh">
     <button type="submit">Refresh</button>
   </form>
 </div>
 {% endblock %}
+{% macro sort_th(name, label) %}
+{% set key = sort_keys|selectattr("value", "equalto", name)|first %}
+<th scope="col"{% if params.sort == key %} aria-sort="{{ 'descending' if params.desc else 'ascending' }}"{% endif %}><a class="sort" href="{{ sort_href(params, key) }}">{{ label }}</a></th>
+{% endmacro %}
 {% block content %}
 <section aria-labelledby="summary-heading">
-  <h2 id="summary-heading">{{ alerts|length }} open</h2>
-  <ul class="counts">
-    {% for sev, count in counts.items() %}
-    <li><span class="badge sev-{{ sev.value }}">{{ sev.value|capitalize }}</span> {{ count }}</li>
+  <h2 id="summary-heading" class="visually-hidden">{{ total_open }} open</h2>
+  <div class="tiles">
+    <p class="tile"><span class="tile-value">{{ total_open }}</span><span class="tile-label">Open</span></p>
+    {% for sev, count in overall_counts.items() if sev.value in ("critical", "high") %}
+    <p class="tile tile-{{ sev.value }}"><span class="tile-value">{{ count }}</span><span class="tile-label">{{ sev.value|capitalize }}</span></p>
     {% endfor %}
-  </ul>
+    <p class="tile"><span class="tile-value">{{ affected_repos }} / {{ total_repos }}</span><span class="tile-label">Repos affected</span></p>
+  </div>
 </section>
 
 <section class="charts" aria-labelledby="charts-heading">
-  <h2 id="charts-heading">Charts</h2>
+  <h2 id="charts-heading" class="visually-hidden">Charts</h2>
   <div class="chart-grid">
     <figure class="chart-card">
       <figcaption>By severity</figcaption>
@@ -60,86 +65,65 @@
 <script src="/static/vendor/chart.umd.min.js" defer></script>
 <script src="/static/charts.js" defer></script>
 
-<form method="get" action="/" class="filters">
-  <div class="field">
-    <label for="severity">Severity</label>
-    <select id="severity" name="severity">
-      <option value="">All</option>
-      {% for sev in counts %}
-      <option value="{{ sev.value }}"{% if params.severity == sev %} selected{% endif %}>{{ sev.value|capitalize }}</option>
-      {% endfor %}
-    </select>
-  </div>
-  <div class="field">
-    <label for="repo">Repository</label>
-    <select id="repo" name="repo">
-      <option value="">All</option>
-      {% for name in repos %}
-      <option value="{{ name }}"{% if params.repo == name %} selected{% endif %}>{{ name }}</option>
-      {% endfor %}
-    </select>
-  </div>
-  <div class="field">
-    <label for="ecosystem">Ecosystem</label>
-    <select id="ecosystem" name="ecosystem">
-      <option value="">All</option>
-      {% for name in ecosystems %}
-      <option value="{{ name }}"{% if params.ecosystem == name %} selected{% endif %}>{{ name }}</option>
-      {% endfor %}
-    </select>
-  </div>
-  <div class="field">
-    <label for="sort">Sort by</label>
-    <select id="sort" name="sort">
-      {% for key in ("severity", "repo", "package", "ecosystem", "age") %}
-      <option value="{{ key }}"{% if params.sort == key %} selected{% endif %}>{{ key|capitalize }}</option>
-      {% endfor %}
-    </select>
-  </div>
-  <div class="field">
-    <label for="dir">Direction</label>
-    <select id="dir" name="dir">
-      <option value="desc"{% if params.desc %} selected{% endif %}>Descending</option>
-      <option value="asc"{% if not params.desc %} selected{% endif %}>Ascending</option>
-    </select>
-  </div>
-  <button type="submit">Apply</button>
-</form>
-
-{% if problems %}
-<section class="banner banner-warn" aria-labelledby="problems-heading">
-  <h2 id="problems-heading">Repositories with problems</h2>
-  <ul>
-    {% for result in problems %}
-    <li>{{ result.repo }}: {{ result.status.value|replace("_", " ") }}{% if result.message %} ({{ result.message }}){% endif %}</li>
+<div class="filter-bar">
+  <nav class="chips" aria-label="Filter by severity">
+    <a class="chip" href="{{ severity_href(params, None) }}"{% if params.severity is none %} aria-current="true"{% endif %}>All {{ total_open }}</a>
+    {% for sev, count in overall_counts.items() %}
+    <a class="chip" href="{{ severity_href(params, sev) }}"{% if params.severity == sev %} aria-current="true"{% endif %}>{{ sev.value|capitalize }} {{ count }}</a>
     {% endfor %}
-  </ul>
-</section>
-{% endif %}
-
-{% if disabled %}
-<section class="banner banner-info" aria-labelledby="disabled-heading">
-  <h2 id="disabled-heading">Dependabot alerts disabled</h2>
-  <ul>
-    {% for result in disabled %}
-    <li>{{ result.repo }}</li>
-    {% endfor %}
-  </ul>
-</section>
-{% endif %}
+  </nav>
+  <form method="get" action="/" class="filters">
+    {% if params.severity %}<input type="hidden" name="severity" value="{{ params.severity.value }}">{% endif %}
+    <div class="field">
+      <label for="repo">Repository</label>
+      <select id="repo" name="repo">
+        <option value="">All</option>
+        {% for name in repos %}
+        <option value="{{ name }}"{% if params.repo == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="ecosystem">Ecosystem</label>
+      <select id="ecosystem" name="ecosystem">
+        <option value="">All</option>
+        {% for name in ecosystems %}
+        <option value="{{ name }}"{% if params.ecosystem == name %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="sort">Sort by</label>
+      <select id="sort" name="sort">
+        {% for key in sort_keys %}
+        <option value="{{ key.value }}"{% if params.sort == key %} selected{% endif %}>{{ key.value|capitalize }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="dir">Direction</label>
+      <select id="dir" name="dir">
+        <option value="desc"{% if params.desc %} selected{% endif %}>Descending</option>
+        <option value="asc"{% if not params.desc %} selected{% endif %}>Ascending</option>
+      </select>
+    </div>
+    <button type="submit">Apply</button>
+  </form>
+</div>
 
 {% if alerts %}
-<table>
+<div class="table-wrap">
+<table class="table">
   <caption class="visually-hidden">Open Dependabot alerts</caption>
   <thead>
     <tr>
-      <th scope="col">Severity</th>
-      <th scope="col">Repository</th>
-      <th scope="col">Package</th>
-      <th scope="col">Ecosystem</th>
+      {{ sort_th("severity", "Severity") }}
+      {{ sort_th("repo", "Repository") }}
+      {{ sort_th("package", "Package") }}
+      {{ sort_th("ecosystem", "Ecosystem") }}
       <th scope="col">Summary</th>
       <th scope="col">Patched in</th>
-      <th scope="col">Age (days)</th>
+      {{ sort_th("age", "Age (days)") }}
       <th scope="col">Alert</th>
     </tr>
   </thead>
@@ -148,9 +132,9 @@
     <tr>
       <td><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
       <td>{{ a.repo }}</td>
-      <td>{{ a.package }}</td>
+      <td class="pkg">{{ a.package }}</td>
       <td>{{ a.ecosystem }}</td>
-      <td>{{ a.summary }}</td>
+      <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
       <td>{{ a.patched_version if a.patched_version else "—" }}</td>
       <td>{{ age_days(a, now) }}</td>
       <td>
@@ -164,7 +148,32 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
+{% elif filtered %}
+<p class="empty">No alerts match these filters. <a href="/">Clear filters</a></p>
 {% else %}
-<p class="empty">No open alerts match.</p>
+<p class="empty">No open alerts.</p>
+{% endif %}
+
+{% if problems %}
+<section class="panel panel-warn" aria-labelledby="problems-heading">
+  <h2 id="problems-heading">Repositories with problems</h2>
+  <ul>
+    {% for result in problems %}
+    <li>{{ result.repo }}: {{ result.status.value|replace("_", " ") }}{% if result.message %} ({{ result.message }}){% endif %}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if disabled %}
+<details class="alerts-off">
+  <summary>Alerts off ({{ disabled|length }})</summary>
+  <ul>
+    {% for result in disabled %}
+    <li>{{ result.repo }}</li>
+    {% endfor %}
+  </ul>
+</details>
 {% endif %}
 {% endblock %}

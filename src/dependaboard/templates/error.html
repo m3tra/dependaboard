@@ -1,14 +1,18 @@
 {% extends "base.html" %}
 {% block title %}Error - dependaboard{% endblock %}
-{% block heading %}Could not load alerts{% endblock %}
+{% block header_extra %}
+<div class="header-meta">
+  <form method="post" action="/refresh">
+    <button type="submit">Retry</button>
+  </form>
+</div>
+{% endblock %}
 {% block content %}
-<section class="banner banner-error" role="alert">
+<section class="panel panel-warn" role="alert" aria-labelledby="error-heading">
+  <h2 id="error-heading">Could not load alerts</h2>
   <p>{{ message }}</p>
   {% if hint %}
   <p class="hint">{{ hint }}</p>
   {% endif %}
 </section>
-<form method="post" action="/refresh">
-  <button type="submit">Retry</button>
-</form>
 {% endblock %}

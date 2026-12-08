@@ -20,12 +20,16 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from dependaboard.github import Fetcher, FetchError
 from dependaboard.models import RepoStatus, Snapshot
 from dependaboard.view import (
+    SortKey,
+    affected_repo_count,
     age_days,
     chart_data,
     filter_alerts,
     parse_view_params,
     severity_counts,
+    severity_href,
     sort_alerts,
+    sort_href,
 )
 
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
@@ -135,6 +139,13 @@ def _index_context(
         "charts": chart_data(shown, now),
         "age_days": age_days,
         "total_repos": len(snapshot.results),
+        "overall_counts": severity_counts(alerts),
+        "total_open": len(alerts),
+        "affected_repos": affected_repo_count(alerts),
+        "severity_href": severity_href,
+        "sort_href": sort_href,
+        "sort_keys": list(SortKey),
+        "filtered": any((params.severity, params.repo, params.ecosystem)),
     }
 
 

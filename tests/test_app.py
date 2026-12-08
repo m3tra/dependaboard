@@ -543,3 +543,101 @@ def test_repos_canvas_fallback_lists_totals() -> None:
     match = re.search(r'<canvas id="chart-repos".*?</canvas>', body, re.DOTALL)
     assert match is not None
     assert "me/app: 2" in match.group(0)
+
+
+def snapshot_with(*alerts: Alert) -> Snapshot:
+    repos = sorted({a.repo for a in alerts})
+    return make_snapshot(
+        *(
+            RepoResult(r, RepoStatus.OK, tuple(a for a in alerts if a.repo == r))
+            for r in repos
+        )
+    )
+
+
+def test_severity_chips_link_and_mark_active() -> None:
+    client, _ = build_client(
+        snapshot_with(make_alert(repo="o/r", severity=Severity.HIGH))
+    )
+    body = client.get("/?repo=o/r&severity=high").text
+    assert 'href="/?severity=critical&amp;repo=o%2Fr"' in body
+    assert re.search(r'<a[^>]*aria-current="true"[^>]*>\s*High', body)
+
+
+def test_tiles_use_unfiltered_totals() -> None:
+    client, _ = build_client(
+        snapshot_with(
+            make_alert(severity=Severity.CRITICAL),
+            make_alert(severity=Severity.LOW, number=2),
+        )
+    )
+    body = client.get("/?severity=low").text
+    match = re.search(r'class="tile tile-critical".*?</', body, re.S)
+    assert match
+    assert ">1<" in match.group(0)
+
+
+def test_affected_repos_tile_counts_out_of_total() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("o/a", RepoStatus.OK, (make_alert(repo="o/a"),)),
+            RepoResult("o/b", RepoStatus.OK, (make_alert(repo="o/b"),)),
+            RepoResult("o/c", RepoStatus.OK),
+        )
+    )
+    assert re.search(r"2\s*/\s*3", client.get("/").text)
+
+
+def test_sort_header_links_flip_direction(client: TestClient) -> None:
+    body = client.get("/").text
+    assert 'href="/?dir=asc"' in body
+    assert 'aria-sort="descending"' in body
+
+
+def test_alerts_off_is_collapsed_details() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("o/a", RepoStatus.ALERTS_DISABLED),
+            RepoResult("o/b", RepoStatus.ALERTS_DISABLED),
+        )
+    )
+    body = client.get("/").text
+    assert re.search(
+        r'<details class="alerts-off">\s*<summary>Alerts off \(2\)</summary>', body
+    )
+    assert '<details class="alerts-off" open' not in body
+
+
+def test_problems_panel_only_when_problems(client: TestClient) -> None:
+    assert "panel-warn" not in client.get("/").text
+    bad, _ = build_client(make_snapshot(RepoResult("o/x", RepoStatus.ERROR)))
+    assert "panel-warn" in bad.get("/").text
+
+
+def test_empty_filtered_state_offers_clear_link(client: TestClient) -> None:
+    body = client.get("/?severity=critical").text
+    assert 'class="empty"' in body
+    assert 'href="/"' in body
+    assert "Clear filters" in body
+
+
+def test_long_summary_has_escaped_title() -> None:
+    summary = '<b>x</b>"' + "y" * 300
+    client, _ = build_client(snapshot_with(make_alert(summary=summary)))
+    body = client.get("/").text
+    assert 'title="&lt;b&gt;x&lt;/b&gt;&#34;' in body
+    assert "<b>x</b>" not in body
+
+
+def test_hostile_repo_name_escaped_in_hrefs() -> None:
+    # Repo names are regex-validated upstream; this guards the template anyway.
+    repo = 'o/"><script>'
+    client, _ = build_client(snapshot_with(make_alert(repo=repo)))
+    body = client.get("/", params={"repo": repo}).text
+    assert "<script>" not in body.split('id="chart-data"')[0]
+
+
+def test_rendered_pages_have_no_inline_style(client: TestClient) -> None:
+    for body in (client.get("/").text, client.get("/?severity=nope").text):
+        assert "style=" not in body
+        assert "<style" not in body
