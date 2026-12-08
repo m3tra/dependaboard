@@ -9,7 +9,6 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 - `static/vendor/chart.umd.min.js` (last line): the `sourceMappingURL` comment causes a 404 in devtools. The vendored file is kept unmodified on purpose.
 
 ## Misc
-- The Apply form's Direction select defaults to Descending, so a fresh Package or Repo sort via Apply runs Z to A. Header links start text columns ascending.
 - An unhandled 500 is logged 3 times (request log, `log.exception`, uvicorn).
 - `.github/dependabot.yml` has no `pre-commit` ecosystem entry, and the `github-actions` entry has no workflows yet.
 - Starlette's TestClient emits a deprecation warning about httpx usage, so test output isn't pristine.

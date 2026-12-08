@@ -1718,10 +1718,65 @@ def test_epss_zero_is_shown_not_treated_as_missing() -> None:
     assert "0.00%" in _page(make_alert(epss=0.0))
 
 
-def test_sort_select_labels_epss_in_capitals() -> None:
+def _filter_form(body: str) -> str:
+    match = re.search(r'<form [^>]*class="filters".*?</form>', body, flags=re.S)
+    assert match
+    return match.group(0)
+
+
+def _hidden_inputs(form: str) -> dict[str, str]:
+    pairs = re.findall(r'<input type="hidden" name="([a-z]+)" value="([^"]*)">', form)
+    return {k: v for k, v in pairs if k in {"sort", "dir"}}
+
+
+def test_filter_form_has_no_sort_or_direction_controls() -> None:
+    form = _filter_form(_page(make_alert()))
+    assert "Sort by" not in form
+    assert "Direction" not in form
+    assert '<select id="sort"' not in form
+    assert '<select id="dir"' not in form
+    assert _hidden_inputs(form) == {}
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("sort=package&dir=asc", {"sort": "package", "dir": "asc"}),
+        ("sort=age", {"sort": "age"}),
+        ("dir=asc", {"dir": "asc"}),
+        ("sort=epss", {"sort": "epss"}),
+    ],
+)
+def test_filter_form_keeps_active_sort_in_hidden_inputs(
+    query: str, expected: dict[str, str]
+) -> None:
+    client, _ = build_client(
+        make_snapshot(RepoResult("me/app", RepoStatus.OK, (make_alert(),)))
+    )
+    form = _filter_form(client.get(f"/?{query}").text)
+    assert _hidden_inputs(form) == expected
+
+
+def test_applying_filters_keeps_sort_and_direction() -> None:
+    alerts = (
+        make_alert(number=1, package="bbb"),
+        make_alert(number=2, package="aaa"),
+    )
+    client, _ = build_client(make_snapshot(RepoResult("me/app", RepoStatus.OK, alerts)))
+    form = _filter_form(client.get("/?sort=package&dir=asc").text)
+    # What the browser would submit: hidden inputs plus the chosen filter.
+    submitted = {**_hidden_inputs(form), "repo": "me/app"}
+    body = client.get("/", params=submitted).text
+    assert body.index("aaa") < body.index("bbb")
+    assert 'aria-sort="ascending"' in body
+
+
+def test_every_sort_key_has_a_header_link() -> None:
     body = _page(make_alert())
-    assert '<option value="epss">EPSS</option>' in body
-    assert ">Epss<" not in body
+    for key in ("severity", "repo", "package", "ecosystem", "age", "epss"):
+        assert f'class="sort" href="/?sort={key}' in body or (
+            key == "severity" and 'class="sort" href="/?dir=asc"' in body
+        )
 
 
 def _dep_client() -> TestClient:
