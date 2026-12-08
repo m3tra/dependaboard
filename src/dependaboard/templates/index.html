@@ -207,7 +207,7 @@
   <h2 id="problems-heading">Repositories with problems</h2>
   <ul>
     {% for result in problems %}
-    <li>{{ result.repo }}: {{ result.status.value|replace("_", " ") }}{% if result.message %} ({{ result.message }}){% endif %}{% set url = settings_url(result.repo) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Settings</a>{% endif %}</li>
+    <li>{{ result.repo }}: {{ result.status.value|replace("_", " ") }}{% if result.message %} ({{ result.message }}){% endif %}{% if result.status.value == "forbidden" %}{% set url = settings_url(result.repo) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Settings</a>{% endif %}{% endif %}</li>
     {% endfor %}
   </ul>
 </section>

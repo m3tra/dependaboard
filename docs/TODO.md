@@ -9,7 +9,6 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 - Legacy blocking `POST /refresh` (the no-JS fallback) never updates the `SnapshotCache` status state, so `/refresh/status` can read stale `idle`/`done`.
 - The very first page load blocks on the fetch and shows no progress; only the Refresh button is dynamic.
 - No cancel button for a running refresh.
-- The problems panel shows a "Settings" link for `error` and `rate_limited` repos too (product call; fine for now).
 
 ## Static assets
 - `static/vendor/chart.umd.min.js` (last line): the `sourceMappingURL` comment causes a 404 in devtools. The vendored file is kept unmodified on purpose.

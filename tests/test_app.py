@@ -725,6 +725,30 @@ def test_unknown_repos_in_visible_problems_panel_not_counted_as_off() -> None:
     )
 
 
+def test_problems_panel_settings_link_only_for_forbidden_repos() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("me/denied", RepoStatus.FORBIDDEN, message="No access"),
+            RepoResult("me/flaky", RepoStatus.ERROR, message="HTTP 502"),
+            RepoResult("me/big", RepoStatus.RATE_LIMITED, message="Rate limit"),
+        )
+    )
+    body = client.get("/").text
+    panel = re.search(
+        r'<section class="panel panel-warn".*?</section>', body, flags=re.DOTALL
+    )
+    assert panel
+    rows = {
+        name: next(
+            li for li in re.findall(r"<li>.*?</li>", panel.group(0)) if name in li
+        )
+        for name in ("me/denied", "me/flaky", "me/big")
+    }
+    assert "me/denied/settings/security_analysis" in rows["me/denied"]
+    assert "settings/security_analysis" not in rows["me/flaky"]
+    assert "settings/security_analysis" not in rows["me/big"]
+
+
 @pytest.mark.parametrize(
     "status",
     [
