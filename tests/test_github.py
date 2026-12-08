@@ -319,7 +319,10 @@ async def test_fetch_repo_alerts_ok(caplog):
     assert result.repo == "me/app"
     assert [a.number for a in result.alerts] == [1, 2]
     assert route.calls[0].request.url.params["state"] == "open"
-    assert any(r.levelno == logging.WARNING for r in caplog.records)
+    assert any(
+        r.levelno == logging.WARNING and r.name == "dependaboard.models"
+        for r in caplog.records
+    )
 
 
 @respx.mock
@@ -345,15 +348,22 @@ async def test_fetch_repo_alerts_disabled(caplog):
 
 
 @respx.mock
-async def test_fetch_repo_alerts_unexpected_exception_becomes_error(monkeypatch):
+async def test_fetch_repo_alerts_unexpected_exception_becomes_error(
+    monkeypatch, caplog
+):
     respx.get(alerts_url("app")).respond(200, json=[alert_json()])
 
     def boom(raw, repo):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(github, "parse_alert", boom)
-    async with build_client("t") as client:
-        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    with caplog.at_level(logging.ERROR):
+        async with build_client("t") as client:
+            result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert any(
+        r.levelno == logging.ERROR and "me/app" in r.getMessage()
+        for r in caplog.records
+    )
     assert result.status is RepoStatus.ERROR
     assert result.message == "Unexpected error"
     assert result.alerts == ()

@@ -225,7 +225,7 @@ class GitHubClient:
             "Snapshot fetch finished: %d repos, %d alerts, %d ms",
             len(ordered),
             len(snapshot.alerts),
-            (time.perf_counter() - started) * _MS_PER_SECOND,
+            int((time.perf_counter() - started) * _MS_PER_SECOND),
         )
         return snapshot
 
