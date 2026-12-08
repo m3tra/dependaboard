@@ -1,33 +1,23 @@
 import logging
+import sys
 
 import pytest
 
-from dependaboard.logging_setup import RedactingFilter, configure_logging
+from dependaboard.logging_setup import LOG_FORMAT, RedactingFilter, configure_logging
 
 UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 
 
 @pytest.fixture
-def restore_logging():
+def restore_logging(monkeypatch):
     root = logging.getLogger()
-    saved_handlers = root.handlers[:]
-    saved_level = root.level
-    saved = {
-        n: (
-            logging.getLogger(n).handlers[:],
-            logging.getLogger(n).propagate,
-            logging.getLogger(n).level,
-        )
-        for n in UVICORN_LOGGERS
-    }
-    yield
-    root.handlers[:] = saved_handlers
-    root.setLevel(saved_level)
-    for n, (handlers, propagate, level) in saved.items():
-        lg = logging.getLogger(n)
-        lg.handlers[:] = handlers
-        lg.propagate = propagate
-        lg.setLevel(level)
+    monkeypatch.setattr(root, "handlers", list(root.handlers))
+    monkeypatch.setattr(root, "level", root.level)
+    for name in UVICORN_LOGGERS:
+        lg = logging.getLogger(name)
+        monkeypatch.setattr(lg, "handlers", list(lg.handlers))
+        monkeypatch.setattr(lg, "propagate", lg.propagate)
+        monkeypatch.setattr(lg, "level", lg.level)
 
 
 def test_secret_redacted_in_message_and_args(caplog):
@@ -69,6 +59,26 @@ def test_blank_secret_ignored(caplog):
     assert "a  b" in caplog.text
 
 
+def test_bad_format_args_do_not_raise(caplog):
+    flt = RedactingFilter()
+    caplog.handler.addFilter(flt)
+    try:
+        logging.getLogger("t").info("%d", "x")
+    finally:
+        caplog.handler.removeFilter(flt)
+
+
+def test_secret_is_stripped_before_storing(caplog):
+    flt = RedactingFilter()
+    flt.add_secret(" tok ")
+    caplog.handler.addFilter(flt)
+    try:
+        logging.getLogger("t").warning("value tok end")
+    finally:
+        caplog.handler.removeFilter(flt)
+    assert "value *** end" in caplog.text
+
+
 @pytest.mark.usefixtures("restore_logging")
 def test_configure_logging_sets_level_and_single_handler():
     flt = configure_logging("DEBUG")
@@ -76,6 +86,12 @@ def test_configure_logging_sets_level_and_single_handler():
     assert isinstance(flt, RedactingFilter)
     assert len(root.handlers) == 1
     assert root.level == logging.DEBUG
+    handler = root.handlers[0]
+    assert isinstance(handler, logging.StreamHandler)
+    assert handler.stream is sys.stderr
+    assert flt in handler.filters
+    assert handler.formatter is not None
+    assert handler.formatter._fmt == LOG_FORMAT
     for name in UVICORN_LOGGERS:
         lg = logging.getLogger(name)
         assert lg.handlers == []

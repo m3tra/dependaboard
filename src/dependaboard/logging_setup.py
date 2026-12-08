@@ -16,8 +16,9 @@ class RedactingFilter(logging.Filter):
         self._secrets: set[str] = set()
 
     def add_secret(self, secret: str) -> None:
-        if secret and secret.strip():
-            self._secrets.add(secret)
+        stripped = secret.strip() if secret else ""
+        if stripped:
+            self._secrets.add(stripped)
 
     def _redact(self, text: str) -> str:
         # Longest first so a secret containing another is fully masked.
@@ -26,7 +27,11 @@ class RedactingFilter(logging.Filter):
         return text
 
     def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = self._redact(record.getMessage())
+        try:
+            msg = record.getMessage()
+        except Exception:  # a filter must never raise
+            msg = str(record.msg)
+        record.msg = self._redact(msg)
         record.args = None
         if record.exc_info:
             record.exc_text = self._redact(
