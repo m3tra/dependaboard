@@ -1,2 +1,5 @@
+from dependaboard import cli
+
+
 def main() -> None:
-    print("Hello from dependaboard!")  # noqa: T201  # CLI user output
+    raise SystemExit(cli.main())

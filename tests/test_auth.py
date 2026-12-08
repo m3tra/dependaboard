@@ -1,4 +1,5 @@
 import logging
+import os
 import subprocess
 from types import SimpleNamespace
 
@@ -86,3 +87,69 @@ def test_gh_empty_output_raises(gh):
     gh.stdout = "  \n"
     with pytest.raises(AuthError):
         resolve_token({})
+
+
+_LEAKY = "denied b-secret"
+
+
+def _dotenv(tmp_path, content):
+    path = tmp_path / ".env"
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def test_env_var_beats_dotenv(gh, tmp_path):
+    path = _dotenv(tmp_path, "GITHUB_TOKEN=b\n")
+    assert resolve_token({"GITHUB_TOKEN": "a"}, env_file=path) == "a"
+    assert gh.calls == []
+
+
+def test_dotenv_used_when_env_unset(gh, tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    path = _dotenv(tmp_path, "GITHUB_TOKEN=b\n")
+    assert resolve_token({}, env_file=path) == "b"
+    assert gh.calls == []
+    assert "GITHUB_TOKEN" not in os.environ
+
+
+def test_dotenv_value_stripped_and_quoted_ok(gh, tmp_path):
+    path = _dotenv(tmp_path, 'GITHUB_TOKEN="  b  "\n')
+    assert resolve_token({}, env_file=path) == "b"
+
+
+def test_dotenv_blank_falls_back_to_gh(gh, tmp_path):
+    path = _dotenv(tmp_path, "GITHUB_TOKEN=\n")
+    assert resolve_token({}, env_file=path) == "ghotok"
+    assert len(gh.calls) == 1
+
+
+def test_missing_dotenv_falls_back_to_gh_silently(gh, tmp_path, caplog):
+    caplog.set_level(logging.DEBUG)
+    assert resolve_token({}, env_file=tmp_path / "nope.env") == "ghotok"
+    assert "nope.env" not in caplog.text
+
+
+def test_env_file_none_skips_dotenv(gh, tmp_path):
+    _dotenv(tmp_path, "GITHUB_TOKEN=b\n")
+    assert resolve_token({}, env_file=None) == "ghotok"
+
+
+def test_unreadable_dotenv_warns_without_contents(gh, tmp_path, caplog, monkeypatch):
+    path = _dotenv(tmp_path, "GITHUB_TOKEN=b-secret\n")
+
+    def boom(_path):
+        raise OSError(_LEAKY)  # test stub
+
+    monkeypatch.setattr("dependaboard.auth.dotenv_values", boom)
+    caplog.set_level(logging.DEBUG)
+    assert resolve_token({}, env_file=path) == "ghotok"
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(str(path) in m for m in warnings)
+    assert "b-secret" not in caplog.text
+
+
+def test_dotenv_token_never_logged(gh, tmp_path, caplog):
+    path = _dotenv(tmp_path, "GITHUB_TOKEN=b-secret\n")
+    caplog.set_level(logging.DEBUG)
+    assert resolve_token({}, env_file=path) == "b-secret"
+    assert "b-secret" not in caplog.text

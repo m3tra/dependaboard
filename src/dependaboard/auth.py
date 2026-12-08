@@ -1,14 +1,18 @@
-"""GitHub token resolution: GITHUB_TOKEN env var first, then the gh CLI."""
+"""GitHub token resolution: GITHUB_TOKEN env var, then .env file, then the gh CLI."""
 
 import logging
 import os
 import shutil
 import subprocess
 from collections.abc import Mapping
+from pathlib import Path
+
+from dotenv import dotenv_values
 
 logger = logging.getLogger(__name__)
 
 _GH_TIMEOUT_SECONDS = 10
+_ENV_VAR = "GITHUB_TOKEN"
 _MSG_NO_SOURCE = "No GITHUB_TOKEN set and gh CLI not found"
 _MSG_TIMEOUT = "gh auth token timed out"
 _MSG_CANNOT_RUN = "Could not run gh CLI"
@@ -20,12 +24,34 @@ class AuthError(Exception):
     """Raised when no GitHub token can be resolved."""
 
 
-def resolve_token(env: Mapping[str, str] | None = None) -> str:
+def _token_from_dotenv(env_file: Path | None) -> str:
+    """Read the token from a .env file without touching os.environ."""
+    if env_file is None or not env_file.is_file():
+        return ""
+    try:
+        value = dotenv_values(env_file).get(_ENV_VAR)
+    except (OSError, UnicodeDecodeError, ValueError):
+        # Path only: never the contents, which may hold the secret.
+        logger.warning("Could not read env file %s; ignoring it", env_file)
+        return ""
+    return (value or "").strip()
+
+
+def resolve_token(
+    env: Mapping[str, str] | None = None,
+    env_file: Path | None = Path(".env"),
+) -> str:
     if env is None:
         env = os.environ
 
-    token = env.get("GITHUB_TOKEN", "").strip()
+    token = env.get(_ENV_VAR, "").strip()
     if token:
+        logger.debug("GitHub token source: env")
+        return token
+
+    token = _token_from_dotenv(env_file)
+    if token:
+        logger.debug("GitHub token source: .env file")
         return token
 
     gh = shutil.which("gh")
@@ -51,6 +77,7 @@ def resolve_token(env: Mapping[str, str] | None = None) -> str:
     if not token:
         raise AuthError(_MSG_EMPTY)
 
+    logger.debug("GitHub token source: gh")
     logger.warning(
         "Using gh CLI token; it has broader scopes than needed. "
         "Prefer a fine-grained read-only GITHUB_TOKEN."
