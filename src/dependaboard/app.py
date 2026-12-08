@@ -116,7 +116,6 @@ class SnapshotCache:
         self._fetcher = fetcher
         self._snapshot: Snapshot | None = None
         self._inflight: asyncio.Task[Snapshot] | None = None
-        self._task: asyncio.Task[None] | None = None
         self.progress = progress if progress is not None else Progress()
         self.state = "idle"
         self.message = ""
@@ -126,56 +125,52 @@ class SnapshotCache:
             return self._snapshot
         return await self.refresh()
 
-    def _fetching(self) -> bool:
-        return self._inflight is not None and not self._inflight.done()
-
     async def _fetch(self) -> Snapshot:
-        self._snapshot = await self._fetcher()
+        """The one real fetch; every caller path goes through here."""
+        try:
+            self._snapshot = await self._fetcher()
+        except FetchError as err:
+            log.warning("Refresh failed: %s", err.status.value)
+            self.state, self.message = "error", err.message
+            raise
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Refresh crashed")
+            self.state, self.message = "error", GENERIC_ERROR
+            raise
+        self.state = "done"
         return self._snapshot
 
-    async def refresh(self) -> Snapshot:
-        """Fetch once; callers that arrive mid-fetch share its result or error."""
+    def _ensure_fetch(self) -> asyncio.Task[Snapshot]:
+        """Return the running fetch, starting one if none is running."""
         task = self._inflight
         if task is None or task.done():
+            self.state, self.message = "running", ""
+            self.progress.reset(0)
             task = asyncio.create_task(self._fetch())
             # Mark the error retrieved even if every waiter was cancelled.
             task.add_done_callback(lambda t: t.cancelled() or t.exception())
             self._inflight = task
+        return task
+
+    async def refresh(self) -> Snapshot:
+        """Fetch once; callers that arrive mid-fetch share its result or error."""
         # shield: cancelling one waiter must not cancel the fetch the others share.
-        return await asyncio.shield(task)
+        return await asyncio.shield(self._ensure_fetch())
 
     def start_refresh(self) -> None:
-        """Run refresh() in the background; a running refresh is not restarted."""
-        if self._task is not None and not self._task.done():
-            return
-        self.state = "running"
-        self.message = ""
-        if not self._fetching():
-            self.progress.reset(0)
-        self._task = asyncio.create_task(self._run_refresh())
-
-    async def _run_refresh(self) -> None:
-        try:
-            await self.refresh()
-        except FetchError as err:
-            log.warning("Background refresh failed: %s", err.status.value)
-            self.state, self.message = "error", err.message
-        except Exception:
-            log.exception("Background refresh crashed")
-            self.state, self.message = "error", GENERIC_ERROR
-        else:
-            self.state = "done"
+        """Start a fetch in the background; a running one is not restarted."""
+        self._ensure_fetch()
 
     async def aclose(self) -> None:
-        """Cancel a running background refresh (app shutdown)."""
-        pending = [
-            t for t in (self._task, self._inflight) if t is not None and not t.done()
-        ]
-        for task in pending:
-            task.cancel()
-        for task in pending:
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        """Cancel a running fetch (app shutdown)."""
+        task = self._inflight
+        if task is None or task.done():
+            return
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
     def status(self) -> dict[str, object]:
         return {

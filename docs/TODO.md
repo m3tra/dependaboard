@@ -6,7 +6,6 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 - `RedactingFormatter` does not match base64 of the token at other alignments (token embedded after a prefix, e.g. `user:token` basic auth). The token is never sent in such a form by this app.
 
 ## Refresh and coverage
-- Legacy blocking `POST /refresh` (the no-JS fallback) never updates the `SnapshotCache` status state, so `/refresh/status` can read stale `idle`/`done`.
 - The very first page load blocks on the fetch and shows no progress; only the Refresh button is dynamic.
 - No cancel button for a running refresh.
 

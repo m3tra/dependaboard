@@ -1068,7 +1068,7 @@ async def test_aclose_cancels_running_refresh(snapshot: Snapshot) -> None:
     cache = SnapshotCache(Gate(snapshot))
     cache.start_refresh()
     await asyncio.sleep(0)
-    task = cache._task
+    task = cache._inflight
     assert task is not None
     await cache.aclose()
     assert task.cancelled()
@@ -1195,3 +1195,54 @@ def test_other_ports_rejected_on_port_80(headers: dict[str, str]) -> None:
 def test_portless_origin_rejected_on_other_ports() -> None:
     settings = Settings(port=8000)
     assert is_same_origin(_request({"Origin": "http://127.0.0.1"}), settings) is False
+
+
+# --- status follows every fetch, not only background ones ----------------
+
+
+def test_legacy_refresh_updates_status_to_done(snapshot: Snapshot) -> None:
+    client, _ = build_client(snapshot)
+    client.post("/refresh", headers={"Origin": BASE_URL}, follow_redirects=False)
+    assert client.get("/refresh/status").json()["state"] == "done"
+
+
+def test_legacy_refresh_failure_updates_status_to_error() -> None:
+    client, _ = build_client(FetchError(RepoStatus.ERROR, "GitHub request timed out"))
+    client.post("/refresh", headers={"Origin": BASE_URL})
+    status = client.get("/refresh/status").json()
+    assert status["state"] == "error"
+    assert status["message"] == "GitHub request timed out"
+
+
+def test_first_page_load_updates_status_to_done(snapshot: Snapshot) -> None:
+    client, _ = build_client(snapshot)
+    client.get("/")
+    assert client.get("/refresh/status").json()["state"] == "done"
+
+
+async def test_direct_refresh_reports_running_and_resets_counters(
+    snapshot: Snapshot,
+) -> None:
+    progress = Progress()
+    progress.reset(40)
+    progress.advance()
+    gate = Gate(snapshot)
+    cache = SnapshotCache(gate, progress)
+    task = asyncio.create_task(cache.refresh())
+    await asyncio.sleep(0)
+    assert cache.state == "running"
+    assert (progress.done, progress.total) == (0, 0)
+    gate.release.set()
+    await task
+    assert cache.state == "done"
+
+
+async def test_unexpected_fetch_crash_reports_generic_error() -> None:
+    async def crash() -> Snapshot:
+        raise ZeroDivisionError
+
+    cache = SnapshotCache(crash)
+    with pytest.raises(ZeroDivisionError):
+        await cache.refresh()
+    assert cache.state == "error"
+    assert cache.message == GENERIC_ERROR
