@@ -16,11 +16,11 @@
 <section aria-labelledby="summary-heading">
   <h2 id="summary-heading" class="visually-hidden">{{ total_open }} open</h2>
   <div class="tiles">
-    <p class="tile"><span class="tile-value">{{ total_open }}</span><span class="tile-label">Open</span></p>
+    <p class="tile"><span class="tile-value">{{ total_open }}</span> <span class="tile-label">Open</span></p>
     {% for sev, count in overall_counts.items() if sev.value in ("critical", "high") %}
-    <p class="tile tile-{{ sev.value }}"><span class="tile-value">{{ count }}</span><span class="tile-label">{{ sev.value|capitalize }}</span></p>
+    <p class="tile tile-{{ sev.value }}"><span class="tile-value">{{ count }}</span> <span class="tile-label">{{ sev.value|capitalize }}</span></p>
     {% endfor %}
-    <p class="tile"><span class="tile-value">{{ affected_repos }} / {{ total_repos }}</span><span class="tile-label">Repos affected</span></p>
+    <p class="tile"><span class="tile-value">{{ affected_repos }} / {{ total_repos }}</span> <span class="tile-label">Repos affected</span></p>
   </div>
 </section>
 

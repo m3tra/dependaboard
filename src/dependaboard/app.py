@@ -128,7 +128,6 @@ def _index_context(
     shown = sort_alerts(filter_alerts(alerts, params), params.sort, params.desc)
     return {
         "alerts": shown,
-        "counts": severity_counts(shown),
         "params": params,
         "repos": repos,
         "ecosystems": ecosystems,

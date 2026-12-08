@@ -49,3 +49,4 @@ def test_charts_js_has_no_hardcoded_colors() -> None:
     source = (STATIC / "charts.js").read_text(encoding="utf-8")
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", source)
     assert "rgb(" not in source
+    assert not re.search(r"\b(rgba?|hsla?)\(", source)

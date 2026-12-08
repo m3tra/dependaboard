@@ -15,6 +15,7 @@ wheels/
 !.env.example
 
 # Tooling output
+.playwright-mcp/
 .coverage
 htmlcov/
 .superpowers/
