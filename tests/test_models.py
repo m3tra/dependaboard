@@ -1,13 +1,17 @@
+import math
 from datetime import UTC, datetime
 
 import pytest
 
 from dependaboard.models import (
+    FIX_TITLE_MAX,
     Alert,
+    FixStatus,
     RepoResult,
     RepoStatus,
     Severity,
     Snapshot,
+    make_fix_failure,
     parse_alert,
     parse_repo,
     safe_github_url,
@@ -193,3 +197,110 @@ def test_settings_url_valid():
 )
 def test_settings_url_rejects(value):
     assert safe_repo_settings_url(value) is None
+
+
+def test_parse_alert_risk_fields():
+    raw = alert_json(
+        dependency={
+            "package": {"name": "requests", "ecosystem": "pip"},
+            "manifest_path": "r.txt",
+            "scope": "development",
+            "relationship": "transitive",
+        },
+        security_advisory={
+            "ghsa_id": "GHSA-xxxx-yyyy-zzzz",
+            "summary": "Bad thing",
+            "severity": "high",
+            "cvss": {"score": 7.5},
+            "epss": {"percentage": 0.25},
+        },
+    )
+    a = parse_alert(raw, "me/app")
+    assert a is not None
+    assert a.scope == "development"
+    assert a.relationship == "transitive"
+    assert a.cvss == 7.5
+    assert a.epss == 0.25
+
+
+def test_parse_alert_risk_fields_default_none():
+    a = parse_alert(alert_json(), "me/app")
+    assert a is not None
+    assert (a.scope, a.relationship, a.epss, a.cvss) == (None, None, None, None)
+    assert a.fix_status is FixStatus.UNKNOWN
+    assert a.fix_failure is None
+
+
+def _with_dependency(**extra):
+    dep = {"package": {"name": "requests", "ecosystem": "pip"}, **extra}
+    return alert_json(dependency=dep)
+
+
+@pytest.mark.parametrize("value", ["RUNTIME", "x<script>", 5, None, ["runtime"]])
+def test_parse_alert_rejects_odd_scope(value):
+    a = parse_alert(_with_dependency(scope=value), "me/app")
+    assert a is not None
+    assert a.scope is None
+
+
+@pytest.mark.parametrize("value", ["sideways", 7, None])
+def test_parse_alert_rejects_odd_relationship(value):
+    a = parse_alert(_with_dependency(relationship=value), "me/app")
+    assert a is not None
+    assert a.relationship is None
+
+
+@pytest.mark.parametrize("scope", ["runtime", "development"])
+def test_parse_alert_accepts_known_scopes(scope):
+    a = parse_alert(_with_dependency(scope=scope), "me/app")
+    assert a is not None
+    assert a.scope == scope
+
+
+@pytest.mark.parametrize("rel", ["direct", "transitive", "inconclusive"])
+def test_parse_alert_accepts_known_relationships(rel):
+    a = parse_alert(_with_dependency(relationship=rel), "me/app")
+    assert a is not None
+    assert a.relationship == rel
+
+
+def _with_advisory(**extra):
+    adv = {"ghsa_id": "G", "summary": "s", "severity": "high", **extra}
+    return alert_json(security_advisory=adv)
+
+
+_ODD_NUMBERS = ["0.5", True, None, math.nan, math.inf, -math.inf, -1]
+
+
+@pytest.mark.parametrize("value", [*_ODD_NUMBERS, 101])
+def test_parse_alert_rejects_odd_epss(value):
+    a = parse_alert(_with_advisory(epss={"percentage": value}), "me/app")
+    assert a is not None
+    assert a.epss is None
+
+
+@pytest.mark.parametrize("value", [*_ODD_NUMBERS, 10.5])
+def test_parse_alert_rejects_odd_cvss(value):
+    a = parse_alert(_with_advisory(cvss={"score": value}), "me/app")
+    assert a is not None
+    assert a.cvss is None
+
+
+@pytest.mark.parametrize(("value", "expected"), [(0, 0.0), (100, 100.0), (7, 7.0)])
+def test_parse_alert_epss_bounds_inclusive(value, expected):
+    a = parse_alert(_with_advisory(epss={"percentage": value}), "me/app")
+    assert a is not None
+    assert a.epss == expected
+
+
+def test_parse_alert_cvss_bounds_inclusive():
+    a = parse_alert(_with_advisory(cvss={"score": 10}), "me/app")
+    assert a is not None
+    assert a.cvss == 10.0
+
+
+def test_make_fix_failure_truncates_and_falls_back():
+    assert len(make_fix_failure("x" * 10_000).title) == FIX_TITLE_MAX == 200
+    assert make_fix_failure("Could not update").title == "Could not update"
+    for bad in ("", None, 5):
+        assert make_fix_failure(bad).title == "Dependabot update failed"

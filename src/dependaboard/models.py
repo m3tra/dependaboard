@@ -14,6 +14,12 @@ _SLUG_PARTS = 2
 _DOT_SEGMENTS = {".", ".."}
 _DEPENDENCY = "dependency"
 _ADVISORY = "security_advisory"
+FIX_TITLE_MAX = 200
+_FIX_TITLE_FALLBACK = "Dependabot update failed"
+_SCOPES = frozenset({"runtime", "development"})
+_RELATIONSHIPS = frozenset({"direct", "transitive", "inconclusive"})
+_EPSS_MAX = 100.0
+_CVSS_MAX = 10.0
 
 
 class Severity(StrEnum):
@@ -57,6 +63,24 @@ class Repo:
         return f"{self.owner}/{self.name}"
 
 
+class FixStatus(StrEnum):
+    OK = "ok"
+    FAILED = "failed"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class FixFailure:
+    title: str
+
+
+def make_fix_failure(title: object) -> FixFailure:
+    """Keep only a bounded title; the error body is never stored."""
+    if isinstance(title, str) and title:
+        return FixFailure(title[:FIX_TITLE_MAX])
+    return FixFailure(_FIX_TITLE_FALLBACK)
+
+
 @dataclass(frozen=True)
 class Alert:
     repo: str
@@ -70,6 +94,12 @@ class Alert:
     created_at: datetime
     patched_version: str | None
     html_url: str | None
+    scope: str | None = None
+    relationship: str | None = None
+    epss: float | None = None
+    cvss: float | None = None
+    fix_status: FixStatus = FixStatus.UNKNOWN
+    fix_failure: FixFailure | None = None
 
 
 @dataclass(frozen=True)
@@ -173,6 +203,17 @@ def _parse_created_at(value: object) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
+def _bounded_float(value: object, high: float) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    number = float(value)
+    return number if 0 <= number <= high else None
+
+
+def _one_of(value: object, allowed: frozenset[str]) -> str | None:
+    return value if isinstance(value, str) and value in allowed else None
+
+
 def parse_alert(raw: object, repo: str) -> Alert | None:
     number = _dig(raw, "number")
     package = _dig(raw, _DEPENDENCY, "package", "name")
@@ -211,4 +252,8 @@ def parse_alert(raw: object, repo: str) -> Alert | None:
         created_at=created_at,
         patched_version=patched if isinstance(patched, str) else None,
         html_url=safe_github_url(_dig(raw, "html_url")),
+        scope=_one_of(_dig(raw, _DEPENDENCY, "scope"), _SCOPES),
+        relationship=_one_of(_dig(raw, _DEPENDENCY, "relationship"), _RELATIONSHIPS),
+        epss=_bounded_float(_dig(raw, _ADVISORY, "epss", "percentage"), _EPSS_MAX),
+        cvss=_bounded_float(_dig(raw, _ADVISORY, "cvss", "score"), _CVSS_MAX),
     )
