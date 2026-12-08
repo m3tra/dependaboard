@@ -1,4 +1,4 @@
-"""Read-only GitHub client. `GitHubClient._get` is the only method that sends HTTP."""
+"""Read-only GitHub client. `_get` and `_post_query` are the only senders."""
 
 import asyncio
 import logging
@@ -137,6 +137,12 @@ class Progress:
         self.done += 1
 
 
+def _has_rate_limit_error(errors: object) -> bool:
+    return isinstance(errors, list) and any(
+        isinstance(e, dict) and e.get("type") == "RATE_LIMITED" for e in errors
+    )
+
+
 def _fix_node(node: object) -> tuple[int, FixFailure | None] | None:
     """Alert number and its fix failure (None when the update has no error)."""
     if not isinstance(node, dict):
@@ -192,6 +198,18 @@ class GitHubClient:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
         self.rate_limited = False
+        # Separate from `rate_limited`: GraphQL is best-effort enrichment, so its
+        # limit must never block the REST fetches that carry the actual alerts.
+        self.graphql_rate_limited = False
+
+    def _is_limited(self, method: str) -> bool:
+        return self.graphql_rate_limited if method == "POST" else self.rate_limited
+
+    def _mark_limited(self, method: str) -> None:
+        if method == "POST":
+            self.graphql_rate_limited = True
+        else:
+            self.rate_limited = True
 
     async def _request(
         self,
@@ -201,7 +219,7 @@ class GitHubClient:
         params: Mapping[str, str | int] | None = None,
         json: Mapping[str, object] | None = None,
     ) -> httpx.Response:
-        if self.rate_limited:
+        if self._is_limited(method):
             raise FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
         try:
             path = httpx.URL(url).path
@@ -228,7 +246,7 @@ class GitHubClient:
         if not response.is_success:
             error = classify_error(response)
             if error.status is RepoStatus.RATE_LIMITED:
-                self.rate_limited = True
+                self._mark_limited(method)
             raise error
         return response
 
@@ -250,7 +268,12 @@ class GitHubClient:
             raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED) from exc
         if not isinstance(body, dict):
             raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
-        if body.get("errors"):
+        errors = body.get("errors")
+        if errors:
+            if _has_rate_limit_error(errors):
+                # GraphQL reports its primary rate limit as HTTP 200 + errors.
+                self._mark_limited("POST")
+                raise FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
             logger.warning("GraphQL response carried errors")
             raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
         data = body.get("data")
@@ -322,7 +345,7 @@ class GitHubClient:
 
     async def _enrich(self, repo: Repo, alerts: tuple[Alert, ...]) -> tuple[Alert, ...]:
         """Add fix status. Best effort: on any failure the alerts stay UNKNOWN."""
-        if not alerts:
+        if not alerts or self.graphql_rate_limited:
             return alerts
         try:
             failures = await self.fetch_fix_failures(repo)

@@ -641,19 +641,58 @@ async def test_graphql_failure_leaves_unknown_and_keeps_rest(response, caplog):
     assert "tok-123" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(403, headers={"x-ratelimit-remaining": "0"}),
+        httpx.Response(429),
+        httpx.Response(200, json={"errors": [{"type": "RATE_LIMITED"}]}),
+    ],
+    ids=["403", "429", "200-errors-type"],
+)
 @respx.mock
-async def test_graphql_rate_limit_sets_flag_and_later_repos_report_it():
+async def test_graphql_rate_limit_stops_graphql_but_never_hides_rest(response, caplog):
     respx.get(alerts_url("a")).respond(200, json=[alert_json()])
     respx.get(alerts_url("b")).respond(200, json=[alert_json()])
-    respx.post(GRAPHQL_URL).respond(403, headers={"x-ratelimit-remaining": "0"})
+    gql = respx.post(GRAPHQL_URL).mock(return_value=response)
+    with caplog.at_level(logging.WARNING):
+        async with build_client("t") as client:
+            gh = GitHubClient(client)
+            first = await gh.fetch_repo_alerts(make_repo("a"))
+            second = await gh.fetch_repo_alerts(make_repo("b"))
+    assert gh.graphql_rate_limited is True
+    assert gh.rate_limited is False
+    assert gql.call_count == 1
+    for result in (first, second):
+        assert result.status is RepoStatus.OK
+        assert [a.fix_status for a in result.alerts] == [FixStatus.UNKNOWN]
+    # Later repos skip GraphQL quietly: only the first one logged a warning.
+    assert caplog.text.count("Fix status for") == 1
+
+
+@respx.mock
+async def test_graphql_flag_blocks_post_but_not_rest():
+    respx.get(REPOS_URL).respond(200, json=[])
+    gql = respx.post(GRAPHQL_URL).respond(200, json=graphql_page([]))
     async with build_client("t") as client:
         gh = GitHubClient(client)
-        first = await gh.fetch_repo_alerts(make_repo("a"))
-        second = await gh.fetch_repo_alerts(make_repo("b"))
+        gh.graphql_rate_limited = True
+        with pytest.raises(FetchError) as blocked:
+            await gh._post_query(FIX_QUERY, {"owner": "o", "name": "n", "cursor": None})
+        assert await gh.list_owned_repos(True, True) == []
+    assert blocked.value.status is RepoStatus.RATE_LIMITED
+    assert gql.called is False
+
+
+@respx.mock
+async def test_rest_rate_limit_does_not_set_graphql_flag():
+    respx.get(alerts_url("a")).respond(429)
+    async with build_client("t") as client:
+        gh = GitHubClient(client)
+        result = await gh.fetch_repo_alerts(make_repo("a"))
         assert gh.rate_limited is True
-    assert first.status is RepoStatus.OK
-    assert [a.fix_status for a in first.alerts] == [FixStatus.UNKNOWN]
-    assert second.status is RepoStatus.RATE_LIMITED
+        assert gh.graphql_rate_limited is False
+    assert result.status is RepoStatus.RATE_LIMITED
 
 
 @respx.mock

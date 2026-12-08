@@ -12,7 +12,7 @@ We want to mark alerts whose Dependabot fix attempt failed. REST alerts do not c
 - A test records every outbound request: each must be a GET, or a POST to `/graphql` whose body is exactly `FIX_QUERY` with only the variables `owner`, `name`, `cursor`, and no `mutation` in it.
 - GraphQL is enrichment. If it fails (HTTP error, timeout, `errors`, bad shape), that repo's alerts get fix status `unknown`, shown as "?" with a page notice. REST data is never hidden.
 - Only the error title is kept, cut to 200 characters. The error body is never stored, rendered or logged.
-- Repos with no open alerts skip the call. GraphQL rate limits share the existing sticky `rate_limited` flag.
+- Repos with no open alerts skip the call. A GraphQL rate limit (HTTP 403/429, or HTTP 200 with an `errors` entry of type `RATE_LIMITED`) sets a separate sticky `graphql_rate_limited` flag that stops further GraphQL calls. It never sets `rate_limited`, so REST fetches for the remaining repos are unaffected.
 
 ## Consequences
 - No timestamp is available for a failure, so "how long ago" is not shown.
