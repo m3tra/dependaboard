@@ -43,6 +43,11 @@ async def test_build_client_headers():
         ("https://evil.com/x", False),
         ("https://api.github.com.evil.com/x", False),
         ("not a url", False),
+        ("https://u@api.github.com/x", False),
+        ("https://u:p@api.github.com/x", False),
+        ("https://api.github.com:8443/x", False),
+        ("https://api.github.com:443/x", True),
+        ("https://API.GITHUB.COM/x", True),
     ],
 )
 def test_is_allowed_next_url(url, expected):
@@ -79,7 +84,10 @@ async def test_pagination_refuses_off_host_next(caplog):
             repos = await GitHubClient(client).list_owned_repos(True, True)
     assert [r.name for r in repos] == ["a"]
     assert evil.called is False
-    assert any(r.levelno == logging.WARNING for r in caplog.records)
+    assert any(
+        r.levelno == logging.WARNING and "Refusing" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 @respx.mock
@@ -170,12 +178,29 @@ async def test_invalid_json_raises_fetch_error():
     assert exc.value.status is RepoStatus.ERROR
 
 
+RATE = "GitHub rate limit reached"
+DISABLED = "Dependabot alerts are off"
+NO_ACCESS = "Token lacks access (needs Dependabot alerts: read)"
+
+
 @pytest.mark.parametrize(
-    ("code", "kwargs", "expected"),
+    ("code", "kwargs", "status", "message"),
     [
-        (403, {"headers": {"x-ratelimit-remaining": "0"}}, RepoStatus.RATE_LIMITED),
-        (429, {}, RepoStatus.RATE_LIMITED),
-        (401, {}, RepoStatus.FORBIDDEN),
+        (
+            403,
+            {"headers": {"x-ratelimit-remaining": "0"}},
+            RepoStatus.RATE_LIMITED,
+            RATE,
+        ),
+        (403, {"headers": {"retry-after": "60"}}, RepoStatus.RATE_LIMITED, RATE),
+        (
+            403,
+            {"json": {"message": "You have exceeded a secondary rate limit."}},
+            RepoStatus.RATE_LIMITED,
+            RATE,
+        ),
+        (429, {}, RepoStatus.RATE_LIMITED, RATE),
+        (401, {}, RepoStatus.FORBIDDEN, "Token rejected (invalid or expired)"),
         (
             403,
             {
@@ -184,6 +209,7 @@ async def test_invalid_json_raises_fetch_error():
                 }
             },
             RepoStatus.ALERTS_DISABLED,
+            DISABLED,
         ),
         (
             403,
@@ -195,24 +221,26 @@ async def test_invalid_json_raises_fetch_error():
                 }
             },
             RepoStatus.ALERTS_DISABLED,
+            DISABLED,
         ),
         (
             403,
             {"json": {"message": "Resource not accessible by personal access token"}},
             RepoStatus.FORBIDDEN,
+            NO_ACCESS,
         ),
-        (403, {"content": b"<html>nope"}, RepoStatus.FORBIDDEN),
-        (403, {"json": ["not", "a", "dict"]}, RepoStatus.FORBIDDEN),
-        (404, {}, RepoStatus.ERROR),
-        (502, {}, RepoStatus.ERROR),
-        (301, {}, RepoStatus.ERROR),
+        (403, {"content": b"<html>nope"}, RepoStatus.FORBIDDEN, NO_ACCESS),
+        (403, {"json": ["not", "a", "dict"]}, RepoStatus.FORBIDDEN, NO_ACCESS),
+        (404, {}, RepoStatus.ERROR, "GitHub returned HTTP 404"),
+        (502, {}, RepoStatus.ERROR, "GitHub returned HTTP 502"),
+        (301, {}, RepoStatus.ERROR, "GitHub returned HTTP 301"),
     ],
 )
-def test_classify_error(code, kwargs, expected):
+def test_classify_error(code, kwargs, status, message):
     err = classify_error(httpx.Response(code, **kwargs))
     assert isinstance(err, FetchError)
-    assert err.status is expected
-    assert err.message
+    assert err.status is status
+    assert err.message == message
 
 
 @respx.mock
@@ -251,10 +279,18 @@ async def test_rate_limited_client_sends_no_more_requests():
 
 
 @respx.mock
-async def test_logs_never_contain_token_or_query(caplog):
+async def test_logs_never_contain_token_or_query(caplog, monkeypatch):
+    monkeypatch.setattr(logging.getLogger("httpx"), "level", logging.WARNING)
     respx.get(REPOS_URL).respond(200, json=[])
     with caplog.at_level(logging.DEBUG):
         async with build_client("sekret-token") as client:
             await GitHubClient(client)._get("/user/repos", {"affiliation": "owner"})
     assert "sekret-token" not in caplog.text
     assert "affiliation" not in caplog.text
+
+
+async def test_get_invalid_url_becomes_fetch_error():
+    async with build_client("t") as client:
+        with pytest.raises(FetchError) as exc:
+            await GitHubClient(client)._get("https://api.github.com:bad/x")
+    assert exc.value.status is RepoStatus.ERROR

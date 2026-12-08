@@ -9,8 +9,6 @@ import httpx
 from dependaboard.models import Repo, RepoStatus, parse_repo
 
 logger = logging.getLogger(__name__)
-# httpx logs full URLs (with query strings) at INFO; we log URL paths ourselves.
-logging.getLogger("httpx").setLevel(logging.WARNING)
 
 API_BASE = "https://api.github.com"
 API_HOST = "api.github.com"
@@ -46,7 +44,13 @@ def build_client(token: str) -> httpx.AsyncClient:
 def is_allowed_next_url(url: str) -> bool:
     try:
         parsed = urlparse(url)
-        return parsed.scheme == "https" and parsed.hostname == API_HOST
+        return (
+            parsed.scheme == "https"
+            and parsed.hostname == API_HOST
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.port in (None, 443)
+        )
     except ValueError:
         return False
 
@@ -64,14 +68,17 @@ def _error_message(response: httpx.Response) -> str:
 
 def classify_error(response: httpx.Response) -> FetchError:
     code = response.status_code
-    if code == 429 or (
-        code == 403 and response.headers.get("x-ratelimit-remaining") == "0"
+    message = _error_message(response) if code == 403 else ""
+    if (
+        code == 429
+        or (code == 403 and response.headers.get("x-ratelimit-remaining") == "0")
+        or (code == 403 and "retry-after" in response.headers)
+        or "secondary rate limit" in message
     ):
         return FetchError(RepoStatus.RATE_LIMITED, "GitHub rate limit reached")
     if code == 401:
         return FetchError(RepoStatus.FORBIDDEN, "Token rejected (invalid or expired)")
     if code == 403:
-        message = _error_message(response)
         if "disabled" in message or "not available" in message:
             return FetchError(RepoStatus.ALERTS_DISABLED, "Dependabot alerts are off")
         return FetchError(
@@ -90,7 +97,13 @@ class GitHubClient:
     ) -> httpx.Response:
         if self.rate_limited:
             raise FetchError(RepoStatus.RATE_LIMITED, "GitHub rate limit reached")
-        path = httpx.URL(url).path
+        try:
+            path = httpx.URL(url).path
+        except httpx.InvalidURL as exc:
+            logger.warning("Invalid request URL")
+            raise FetchError(
+                RepoStatus.ERROR, "Unexpected response from GitHub"
+            ) from exc
         try:
             response = await self._client.get(url, params=params)
         except httpx.TimeoutException as exc:

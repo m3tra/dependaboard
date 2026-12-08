@@ -5,6 +5,7 @@ import sys
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 _MASK = "***"
+_QUIET_LOGGERS = ("httpx", "httpcore")
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 
 
@@ -60,4 +61,7 @@ def configure_logging(level: str) -> RedactingFilter:
         lg = logging.getLogger(name)
         lg.handlers.clear()
         lg.propagate = True
+    # httpx/httpcore log full URLs (with query strings) at INFO/DEBUG.
+    for name in _QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
     return redactor

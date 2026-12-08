@@ -6,6 +6,7 @@ import pytest
 from dependaboard.logging_setup import LOG_FORMAT, RedactingFilter, configure_logging
 
 UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+QUIET_LOGGERS = ("httpx", "httpcore")
 
 
 @pytest.fixture
@@ -18,6 +19,10 @@ def restore_logging(monkeypatch):
         monkeypatch.setattr(lg, "handlers", list(lg.handlers))
         monkeypatch.setattr(lg, "propagate", lg.propagate)
         monkeypatch.setattr(lg, "level", lg.level)
+    for name in QUIET_LOGGERS:
+        monkeypatch.setattr(
+            logging.getLogger(name), "level", logging.getLogger(name).level
+        )
 
 
 def test_secret_redacted_in_message_and_args(caplog):
@@ -96,3 +101,5 @@ def test_configure_logging_sets_level_and_single_handler():
         lg = logging.getLogger(name)
         assert lg.handlers == []
         assert lg.propagate is True
+    for name in QUIET_LOGGERS:
+        assert logging.getLogger(name).level == logging.WARNING
