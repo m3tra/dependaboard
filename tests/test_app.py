@@ -21,7 +21,15 @@ from dependaboard.app import (
     is_same_origin,
 )
 from dependaboard.github import FetchError, Progress
-from dependaboard.models import Alert, RepoResult, RepoStatus, Severity, Snapshot
+from dependaboard.models import (
+    Alert,
+    FixFailure,
+    FixStatus,
+    RepoResult,
+    RepoStatus,
+    Severity,
+    Snapshot,
+)
 
 BASE_URL = "http://127.0.0.1:8000"
 FETCHED_AT = datetime(2026, 12, 1, tzinfo=UTC)
@@ -1607,3 +1615,104 @@ async def test_loading_page_not_shown_once_a_snapshot_exists(
         assert again.status_code == 200
         assert 'data-resume="true"' not in again.text
         assert gate.calls == 1
+
+
+def _page(*alerts: Alert, repo: str = "me/app") -> str:
+    client, _ = build_client(make_snapshot(RepoResult(repo, RepoStatus.OK, alerts)))
+    return client.get("/").text
+
+
+def _failed(title: str = "Could not update") -> Alert:
+    return make_alert(fix_status=FixStatus.FAILED, fix_failure=FixFailure(title=title))
+
+
+def test_failed_fix_shows_symbol_and_title() -> None:
+    body = _page(_failed())
+    assert "⚠" in body
+    assert "Dependabot fix failed: Could not update" in body
+
+
+def test_ok_fix_shows_no_marker() -> None:
+    body = _page(make_alert(fix_status=FixStatus.OK))
+    assert "⚠" not in body
+    assert "Fix status unavailable" not in body
+
+
+def test_unknown_fix_shows_question_mark_and_notice() -> None:
+    body = _page(make_alert(fix_status=FixStatus.UNKNOWN))
+    assert 'title="Fix status unavailable"' in body
+    assert "Fix status unavailable for 1 repo<" in body
+
+
+def test_hostile_fix_title_is_escaped() -> None:
+    body = _page(_failed('"><script>alert(1)</script>'))
+    assert "<script>alert(1)" not in body
+    assert "&#34;&gt;&lt;script&gt;" in body
+
+
+def test_risk_tags_shown_only_for_dev_and_transitive() -> None:
+    both = _page(make_alert(scope="development", relationship="transitive"))
+    assert '<span class="tag">dev</span>' in both
+    assert '<span class="tag">transitive</span>' in both
+    plain = _page(make_alert(scope="runtime", relationship="direct"))
+    assert 'class="tag"' not in plain
+
+
+def test_no_fix_label_when_unpatched() -> None:
+    assert "no fix" in _page(make_alert(patched_version=None))
+    assert "no fix" not in _page(make_alert(patched_version="1.2.3"))
+
+
+def test_epss_cell_shows_value_and_cvss_title() -> None:
+    body = _page(make_alert(epss=0.25, cvss=7.5))
+    assert "0.25%" in body
+    assert 'title="CVSS 7.5"' in body
+
+
+def test_epss_missing_renders_dash_and_no_cvss_title() -> None:
+    body = _page(make_alert(epss=None, cvss=None))
+    assert "CVSS" not in body
+    assert "%" not in body.split("<tbody>")[1].split("</tbody>")[0]
+
+
+def test_sort_epss_orders_rows_highest_first_none_last() -> None:
+    alerts = (
+        make_alert(number=1, package="pkg-low", epss=0.1),
+        make_alert(number=2, package="pkg-none", epss=None),
+        make_alert(number=3, package="pkg-high", epss=2.0),
+    )
+    client, _ = build_client(make_snapshot(RepoResult("me/app", RepoStatus.OK, alerts)))
+    body = client.get("/?sort=epss").text
+    order = [body.index(name) for name in ("pkg-high", "pkg-low", "pkg-none")]
+    assert order == sorted(order)
+    assert re.search(
+        r'<th scope="col" aria-sort="descending"><a class="sort" href="/\?sort=epss',
+        body,
+    )
+
+
+@pytest.mark.parametrize(("count", "text"), [(1, "1 repo<"), (2, "2 repos<")])
+def test_fix_unknown_notice_counts_repos(count: int, text: str) -> None:
+    results = tuple(
+        RepoResult(f"me/r{i}", RepoStatus.OK, (make_alert(repo=f"me/r{i}"),))
+        for i in range(count)
+    )
+    client, _ = build_client(make_snapshot(*results))
+    assert f"Fix status unavailable for {text}" in client.get("/").text
+
+
+def test_fix_unknown_notice_absent_when_all_known() -> None:
+    assert "Fix status unavailable for" not in _page(
+        make_alert(fix_status=FixStatus.OK)
+    )
+
+
+def test_new_columns_add_no_inline_style() -> None:
+    body = _page(
+        _failed(), make_alert(number=2, scope="development", epss=1.0, cvss=5.0)
+    )
+    assert "style=" not in body
+
+
+def test_epss_zero_is_shown_not_treated_as_missing() -> None:
+    assert "0.00%" in _page(make_alert(epss=0.0))

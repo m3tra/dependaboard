@@ -154,6 +154,10 @@ def test_hex_colours_only_in_root_blocks():
         ".seg-off",
         ".seg-unknown",
         ".empty",
+        ".tag",
+        ".notice",
+        ".fix-failed",
+        ".fix-unknown",
         *[f".sev-{s}" for s in SEVERITIES],
     ],
 )

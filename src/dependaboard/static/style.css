@@ -336,6 +336,31 @@ th[aria-sort="descending"] .sort::after {
   white-space: nowrap;
 }
 
+.tag {
+  display: inline-block;
+  padding: 0 0.4rem;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 0.7rem;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.fix-failed {
+  color: var(--sev-high);
+  font-weight: 700;
+}
+
+.fix-unknown {
+  color: var(--muted);
+}
+
+.notice {
+  margin: 0 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
 .badge {
   display: inline-block;
   padding: 0.05rem 0.55rem;

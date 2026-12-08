@@ -134,6 +134,9 @@
 </div>
 
 {% if alerts %}
+{% if fix_unknown_repos %}
+<p class="notice" role="status">Fix status unavailable for {{ fix_unknown_repos }} repo{{ "" if fix_unknown_repos == 1 else "s" }}</p>
+{% endif %}
 <div class="table-wrap">
 <table class="table">
   <caption class="visually-hidden">Open Dependabot alerts</caption>
@@ -145,7 +148,9 @@
       {{ sort_th("ecosystem", "Ecosystem") }}
       <th scope="col">Summary</th>
       <th scope="col">Patched in</th>
+      <th scope="col">Fix</th>
       {{ sort_th("age", "Age (days)") }}
+      {{ sort_th("epss", "EPSS") }}
       <th scope="col">Alert</th>
     </tr>
   </thead>
@@ -154,11 +159,19 @@
     <tr>
       <td><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
       <td>{{ a.repo }}</td>
-      <td class="pkg">{{ a.package }}</td>
+      <td class="pkg">{{ a.package }}{% if a.scope == "development" %} <span class="tag">dev</span>{% endif %}{% if a.relationship == "transitive" %} <span class="tag">transitive</span>{% endif %}</td>
       <td>{{ a.ecosystem }}</td>
       <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
-      <td>{{ a.patched_version if a.patched_version else "—" }}</td>
+      <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
+      <td>
+        {%- if a.fix_status.value == "failed" %}
+        <span class="fix-failed" title="Dependabot fix failed: {{ a.fix_failure.title if a.fix_failure else "" }}"><span aria-hidden="true">⚠</span><span class="visually-hidden">Dependabot fix failed: {{ a.fix_failure.title if a.fix_failure else "" }}</span></span>
+        {%- elif a.fix_status.value == "unknown" %}
+        <span class="fix-unknown" title="Fix status unavailable"><span aria-hidden="true">?</span><span class="visually-hidden">Fix status unavailable</span></span>
+        {%- endif %}
+      </td>
       <td>{{ age_days(a, now) }}</td>
+      <td{% if a.cvss is not none %} title="CVSS {{ '%.1f'|format(a.cvss) }}"{% endif %}>{{ ("%.2f"|format(a.epss) ~ "%") if a.epss is not none else "—" }}</td>
       <td>
         {% if a.html_url %}
         <a href="{{ a.html_url }}" rel="noopener noreferrer" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View on GitHub</a>
