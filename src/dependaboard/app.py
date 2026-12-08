@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, PackageLoader
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import Receive, Scope, Send
 
 from dependaboard.github import Fetcher, FetchError, Progress
 from dependaboard.models import RepoStatus, Snapshot, safe_repo_settings_url
@@ -169,8 +170,9 @@ class SnapshotCache:
             if asyncio.current_task() is self._inflight:
                 self.state, self.message = "cancelled", ""
             raise
-        except Exception:
+        except Exception as exc:
             log.exception("Refresh crashed")
+            _mark_traceback_logged(exc)  # the 500 handler must not log it again
             self.state, self.message = "error", GENERIC_ERROR
             self._failure = FetchError(RepoStatus.ERROR, GENERIC_ERROR)
             raise
@@ -404,6 +406,33 @@ def _add_page_routes(
         return RedirectResponse("/", status_code=HTTPStatus.SEE_OTHER)
 
 
+_LOGGED_KEY = "dependaboard.logged"
+_TRACEBACK_LOGGED = "_dependaboard_traceback_logged"
+
+
+def _mark_traceback_logged(exc: BaseException) -> None:
+    setattr(exc, _TRACEBACK_LOGGED, True)
+
+
+def _traceback_logged(exc: BaseException) -> bool:
+    return getattr(exc, _TRACEBACK_LOGGED, False) is True
+
+
+class _App(FastAPI):
+    """FastAPI that does not hand an already-logged error to the server again.
+
+    Starlette's outermost layer re-raises every unhandled exception after the 500
+    handler has answered, so uvicorn would log a second traceback for it.
+    """
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        except Exception:
+            if not scope.get(_LOGGED_KEY):
+                raise
+
+
 def create_app(
     fetcher: Fetcher,
     settings: Settings,
@@ -418,7 +447,7 @@ def create_app(
         yield
         await cache.aclose()
 
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app = _App(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.cache = cache
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -432,7 +461,9 @@ def create_app(
 
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception) -> Response:
-        log.exception("Unhandled error", exc_info=exc)
+        if not _traceback_logged(exc):
+            log.exception("Unhandled error", exc_info=exc)
+        request.scope[_LOGGED_KEY] = True
         response = templates.TemplateResponse(
             request,
             "error.html",

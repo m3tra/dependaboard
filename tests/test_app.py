@@ -4,9 +4,11 @@ import logging
 import re
 import time
 from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
@@ -1857,3 +1859,66 @@ def test_dependency_filters_survive_severity_chip_and_sort_links() -> None:
     body = _dep_client().get("/?dev=0&transitive=0").text
     assert re.search(r'class="chip" href="/\?[^"]*dev=0', body)
     assert re.search(r'class="sort" href="/\?[^"]*transitive=0', body)
+
+
+async def test_unhandled_error_is_not_reraised_to_the_server(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Starlette re-raises after our handler answers, so uvicorn would log the
+    # same traceback a second time. The app must answer 500 and stop there.
+    app = create_app(Stub(RuntimeError("boom")), Settings(port=8000))
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=True)
+    async with httpx.AsyncClient(transport=transport, base_url=BASE_URL) as client:
+        with caplog.at_level(logging.INFO):
+            response = await client.get("/")
+    assert response.status_code == 500
+    assert "Something went wrong" in response.text
+
+
+async def _tracebacks_for(app: FastAPI, caplog: pytest.LogCaptureFixture) -> list:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url=BASE_URL) as client:
+        with caplog.at_level(logging.DEBUG):
+            response = await client.get("/")
+    assert response.status_code == 500
+    assert [r for r in caplog.records if "GET '/' -> 500" in r.getMessage()]
+    return [r for r in caplog.records if r.exc_info]
+
+
+async def test_fetch_crash_logs_exactly_one_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app = create_app(Stub(RuntimeError("boom")), Settings(port=8000))
+    records = await _tracebacks_for(app, caplog)
+    assert [r.getMessage() for r in records] == ["Refresh crashed"]
+
+
+async def test_route_crash_logs_exactly_one_traceback(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*args: object, **kwargs: object) -> dict:
+        raise RuntimeError
+
+    monkeypatch.setattr("dependaboard.app._index_context", broken)
+    app = create_app(Stub(make_snapshot()), Settings(port=8000))
+    records = await _tracebacks_for(app, caplog)
+    assert [r.getMessage() for r in records] == ["Unhandled error"]
+
+
+class _ServerBoom(Exception):
+    pass
+
+
+async def test_errors_not_logged_by_the_handler_still_propagate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def boom(self, scope, receive, send):
+        raise _ServerBoom
+
+    monkeypatch.setattr(FastAPI, "__call__", boom)
+    app = create_app(Stub(make_snapshot()), Settings(port=8000))
+    nothing: Any = None
+    with pytest.raises(_ServerBoom):
+        await app({"type": "lifespan"}, nothing, nothing)
+    # Once the handler has logged and answered, the same error is swallowed.
+    await app({"type": "http", "dependaboard.logged": True}, nothing, nothing)
