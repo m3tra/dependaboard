@@ -1,11 +1,12 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 
-from dependaboard.models import Alert, RepoResult, RepoStatus, Severity
+from dependaboard.models import Alert, FixStatus, RepoResult, RepoStatus, Severity
 from dependaboard.view import (
     AGE_BUCKETS,
     BAR_CELLS,
@@ -18,6 +19,7 @@ from dependaboard.view import (
     bar_cells,
     coverage,
     filter_alerts,
+    fix_unknown_repo_count,
     parse_view_params,
     severity_counts,
     severity_href,
@@ -414,3 +416,49 @@ def test_bar_cells_rejects_too_few_cells(cells):
 def test_bar_cells_exact_split(triple, expected):
     cells = bar_cells(_cov(*triple))
     assert (cells.count("on"), cells.count("off"), cells.count("unknown")) == expected
+
+
+def _epss(value, n):
+    return replace(mk("o/a", Severity.HIGH, T0, n=n), epss=value)
+
+
+def test_sort_epss_desc_and_asc_none_last():
+    alerts = [_epss(0.5, 1), _epss(None, 2), _epss(2.0, 3), _epss(None, 4)]
+    desc = sort_alerts(alerts, SortKey.EPSS, desc=True)
+    asc = sort_alerts(alerts, SortKey.EPSS, desc=False)
+    assert [a.epss for a in desc] == [2.0, 0.5, None, None]
+    assert [a.epss for a in asc] == [0.5, 2.0, None, None]
+    assert [a.number for a in desc[2:]] == [a.number for a in asc[2:]]
+
+
+def test_sort_epss_ties_are_deterministic():
+    alerts = [_epss(1.0, 3), _epss(1.0, 1), _epss(1.0, 2)]
+    first = sort_alerts(alerts, SortKey.EPSS, desc=True)
+    assert [a.number for a in first] == [
+        a.number for a in sort_alerts(list(reversed(alerts)), SortKey.EPSS, True)
+    ]
+
+
+def test_sort_epss_in_query_roundtrip():
+    assert parse_view_params({"sort": "epss"}, REPOS, ECOS).sort is SortKey.EPSS
+    assert sort_href(ViewParams(), SortKey.EPSS) == "/?sort=epss"
+    assert sort_href(ViewParams(sort=SortKey.EPSS), SortKey.EPSS) == (
+        "/?sort=epss&dir=asc"
+    )
+    assert parse_view_params({"sort": "bogus"}, REPOS, ECOS).sort is SortKey.SEVERITY
+
+
+def _fix(repo, status, n):
+    return replace(mk(repo, Severity.LOW, T0, n=n), fix_status=status)
+
+
+def test_fix_unknown_repo_count():
+    alerts = [
+        _fix("o/a", FixStatus.UNKNOWN, 1),
+        _fix("o/a", FixStatus.UNKNOWN, 2),
+        _fix("o/b", FixStatus.UNKNOWN, 3),
+        _fix("o/c", FixStatus.OK, 4),
+        _fix("o/d", FixStatus.FAILED, 5),
+    ]
+    assert fix_unknown_repo_count(alerts) == 2
+    assert fix_unknown_repo_count([]) == 0

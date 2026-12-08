@@ -7,7 +7,7 @@ from datetime import datetime
 from enum import StrEnum
 from urllib.parse import urlencode
 
-from dependaboard.models import Alert, RepoResult, RepoStatus, Severity
+from dependaboard.models import Alert, FixStatus, RepoResult, RepoStatus, Severity
 
 _DIR_ASC = "asc"
 _DIR_DESC = "desc"
@@ -32,6 +32,7 @@ class SortKey(StrEnum):
     PACKAGE = "package"
     ECOSYSTEM = "ecosystem"
     AGE = "age"
+    EPSS = "epss"
 
 
 @dataclass(frozen=True)
@@ -103,7 +104,7 @@ def severity_href(params: ViewParams, severity: Severity | None) -> str:
     return to_query(replace(params, severity=severity))
 
 
-_DESC_FIRST = frozenset({SortKey.SEVERITY, SortKey.AGE})
+_DESC_FIRST = frozenset({SortKey.SEVERITY, SortKey.AGE, SortKey.EPSS})
 
 
 def sort_href(params: ViewParams, key: SortKey) -> str:
@@ -162,6 +163,11 @@ def bar_cells(cov: Coverage, cells: int = BAR_CELLS) -> list[str]:
     return [state for state, n in zip(states, alloc, strict=True) for _ in range(n)]
 
 
+def fix_unknown_repo_count(alerts: Iterable[Alert]) -> int:
+    """Repos where fix status could not be fetched for at least one alert."""
+    return len({a.repo for a in alerts if a.fix_status is FixStatus.UNKNOWN})
+
+
 def affected_repo_count(alerts: Iterable[Alert]) -> int:
     return len({a.repo for a in alerts})
 
@@ -179,7 +185,17 @@ def filter_alerts(alerts: Iterable[Alert], params: ViewParams) -> list[Alert]:
 def sort_alerts(alerts: Iterable[Alert], key: SortKey, desc: bool) -> list[Alert]:
     """Deterministic sort: stable tie-break first, then the primary key."""
     ordered = sorted(alerts, key=lambda a: (a.created_at, a.repo.casefold(), a.number))
+    if key is SortKey.EPSS:
+        return _sort_epss_none_last(ordered, desc)
     return sorted(ordered, key=_SORT_KEYS[key], reverse=desc)
+
+
+def _sort_epss_none_last(ordered: list[Alert], desc: bool) -> list[Alert]:
+    """Alerts without an EPSS score go last whichever way the column sorts."""
+    scored = [a for a in ordered if a.epss is not None]
+    unscored = [a for a in ordered if a.epss is None]
+    scored.sort(key=lambda a: a.epss or 0.0, reverse=desc)
+    return scored + unscored
 
 
 def severity_counts(alerts: Iterable[Alert]) -> dict[Severity, int]:
