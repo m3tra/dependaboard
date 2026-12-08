@@ -11,7 +11,7 @@ import uvicorn
 
 from dependaboard.app import Settings, create_app
 from dependaboard.auth import AuthError, resolve_token
-from dependaboard.github import make_fetcher
+from dependaboard.github import Progress, make_fetcher
 from dependaboard.logging_setup import configure_logging
 
 HOST = "127.0.0.1"
@@ -68,8 +68,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.include_archived,
         args.env_file,
     )
-    fetcher = make_fetcher(token, args.include_forks, args.include_archived)
-    app = create_app(fetcher, Settings(port=args.port))
+    progress = Progress()
+    fetcher = make_fetcher(token, args.include_forks, args.include_archived, progress)
+    app = create_app(fetcher, Settings(port=args.port), progress=progress)
 
     if not args.no_browser:
         timer = threading.Timer(

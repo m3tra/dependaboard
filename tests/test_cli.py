@@ -105,3 +105,21 @@ def test_entry_point_exits_with_cli_code(monkeypatch):
 def test_env_file_flag_passed_to_resolve_token(fakes):
     cli.main(["--no-browser", "--env-file", "x.env"])
     assert fakes.resolve == [{"env_file": Path("x.env")}]
+
+
+def test_main_wires_one_progress_into_fetcher_and_app(fakes, monkeypatch):
+    seen = {}
+
+    def fake_make_fetcher(token, forks, archived, progress=None):
+        seen["fetcher"] = progress
+        return lambda: None
+
+    def fake_create_app(fetcher, settings, **kwargs):
+        seen["app"] = kwargs.get("progress")
+        return object()
+
+    monkeypatch.setattr("dependaboard.cli.make_fetcher", fake_make_fetcher)
+    monkeypatch.setattr("dependaboard.cli.create_app", fake_create_app)
+    assert cli.main(["--no-browser"]) == 0
+    assert seen["fetcher"] is not None
+    assert seen["fetcher"] is seen["app"]

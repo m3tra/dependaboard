@@ -11,13 +11,18 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import (
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, PackageLoader
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from dependaboard.github import Fetcher, FetchError
+from dependaboard.github import Fetcher, FetchError, Progress
 from dependaboard.models import RepoStatus, Snapshot, safe_repo_settings_url
 from dependaboard.view import (
     SortKey,
@@ -38,7 +43,8 @@ ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
-        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+        "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; "
+        "base-uri 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -102,11 +108,15 @@ def is_same_origin(request: Request, settings: Settings) -> bool:
 class SnapshotCache:
     """Holds the latest snapshot; concurrent refreshes collapse into one fetch."""
 
-    def __init__(self, fetcher: Fetcher) -> None:
+    def __init__(self, fetcher: Fetcher, progress: Progress | None = None) -> None:
         self._fetcher = fetcher
         self._lock = asyncio.Lock()
         self._snapshot: Snapshot | None = None
         self._generation = 0
+        self._task: asyncio.Task[None] | None = None
+        self.progress = progress if progress is not None else Progress()
+        self.state = "idle"
+        self.message = ""
 
     async def get(self) -> Snapshot:
         if self._snapshot is not None:
@@ -121,6 +131,34 @@ class SnapshotCache:
             self._snapshot = await self._fetcher()
             self._generation += 1
             return self._snapshot
+
+    def start_refresh(self) -> None:
+        """Run refresh() in the background; a running refresh is not restarted."""
+        if self._task is not None and not self._task.done():
+            return
+        self.state = "running"
+        self.message = ""
+        self._task = asyncio.create_task(self._run_refresh())
+
+    async def _run_refresh(self) -> None:
+        try:
+            await self.refresh()
+        except FetchError as err:
+            log.warning("Background refresh failed: %s", err.status.value)
+            self.state, self.message = "error", err.message
+        except Exception:
+            log.exception("Background refresh crashed")
+            self.state, self.message = "error", GENERIC_ERROR
+        else:
+            self.state = "done"
+
+    def status(self) -> dict[str, object]:
+        return {
+            "state": self.state,
+            "done": self.progress.done,
+            "total": self.progress.total,
+            "message": self.message,
+        }
 
 
 def _index_context(
@@ -187,13 +225,28 @@ async def add_security_headers(request: Request, call_next: Handler) -> Response
     return response
 
 
+def _add_progress_routes(app: FastAPI, settings: Settings) -> None:
+    @app.post("/refresh/start")
+    async def refresh_start(request: Request) -> Response:
+        if not is_same_origin(request, settings):
+            log.warning("Rejected cross-origin POST %r", request.url.path)
+            return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
+        app.state.cache.start_refresh()
+        return JSONResponse(app.state.cache.status(), status_code=HTTPStatus.ACCEPTED)
+
+    @app.get("/refresh/status")
+    async def refresh_status() -> Response:
+        return JSONResponse(app.state.cache.status())
+
+
 def create_app(
     fetcher: Fetcher,
     settings: Settings,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    progress: Progress | None = None,
 ) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.cache = SnapshotCache(fetcher)
+    app.state.cache = SnapshotCache(fetcher, progress)
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     env = Environment(
@@ -230,6 +283,8 @@ def create_app(
         except FetchError as err:
             return error_page(request, err)
         return RedirectResponse("/", status_code=HTTPStatus.SEE_OTHER)
+
+    _add_progress_routes(app, settings)
 
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception) -> Response:

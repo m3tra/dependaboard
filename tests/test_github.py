@@ -8,6 +8,7 @@ from dependaboard import github
 from dependaboard.github import (
     FetchError,
     GitHubClient,
+    Progress,
     build_client,
     classify_error,
     is_allowed_next_url,
@@ -454,3 +455,39 @@ async def test_make_fetcher_returns_snapshot():
     snap = await github.make_fetcher("t", True, True)()
     assert isinstance(snap, Snapshot)
     assert len(snap.alerts) == 1
+
+
+def test_progress_counts():
+    p = Progress()
+    assert (p.total, p.done) == (0, 0)
+    p.reset(5)
+    p.advance()
+    p.advance()
+    assert (p.total, p.done) == (5, 2)
+    p.reset(3)
+    assert (p.total, p.done) == (3, 0)
+
+
+@respx.mock
+async def test_fetch_snapshot_reports_progress():
+    respx.get(REPOS_URL).respond(
+        200, json=[repo_json(name="a"), repo_json(name="b"), repo_json(name="c")]
+    )
+    respx.get(alerts_url("a")).respond(200, json=[alert_json()])
+    respx.get(alerts_url("b")).respond(
+        403, json={"message": "Dependabot alerts are disabled for this repository."}
+    )
+    respx.get(alerts_url("c")).respond(500)
+    progress = Progress()
+    async with build_client("t") as client:
+        await GitHubClient(client).fetch_snapshot(True, True, progress)
+    assert (progress.total, progress.done) == (3, 3)
+
+
+@respx.mock
+async def test_make_fetcher_forwards_progress():
+    respx.get(REPOS_URL).respond(200, json=[repo_json(name="a")])
+    respx.get(alerts_url("a")).respond(200, json=[])
+    progress = Progress()
+    await github.make_fetcher("t", True, True, progress)()
+    assert (progress.total, progress.done) == (1, 1)

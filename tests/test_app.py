@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -9,12 +10,13 @@ from fastapi.testclient import TestClient
 
 from dependaboard.app import (
     ALLOWED_HOSTS,
+    GENERIC_ERROR,
     SECURITY_HEADERS,
     Settings,
     SnapshotCache,
     create_app,
 )
-from dependaboard.github import FetchError
+from dependaboard.github import FetchError, Progress
 from dependaboard.models import Alert, RepoResult, RepoStatus, Severity, Snapshot
 
 BASE_URL = "http://127.0.0.1:8000"
@@ -459,7 +461,8 @@ def test_error_502_non_auth_has_no_hint(status: RepoStatus) -> None:
 
 EXPECTED_CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
-    "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; "
+    "base-uri 'none'"
 )
 JSON_BLOCK_RE = re.compile(
     r'<script type="application/json" id="chart-data">(.*?)</script>', re.DOTALL
@@ -745,3 +748,132 @@ def test_rendered_pages_have_no_inline_style(client: TestClient) -> None:
     for body in bodies:
         assert "style=" not in body
         assert "<style" not in body
+
+
+# --- refresh progress ---------------------------------------------------
+
+
+class Gate:
+    """Fetcher that blocks until released, to observe the running state."""
+
+    def __init__(self, outcome: Snapshot | Exception) -> None:
+        self.outcome = outcome
+        self.calls = 0
+        self.release = asyncio.Event()
+
+    async def __call__(self) -> Snapshot:
+        self.calls += 1
+        await self.release.wait()
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+
+def _wait_for_state(client: TestClient, wanted: str) -> dict:
+    for _ in range(200):
+        status = client.get("/refresh/status").json()
+        if status["state"] == wanted:
+            return status
+        time.sleep(0.01)
+    pytest.fail(f"state never became {wanted}: {status}")
+
+
+def test_status_idle_before_any_refresh(client: TestClient) -> None:
+    response = client.get("/refresh/status")
+    assert response.status_code == 200
+    assert response.json() == {"state": "idle", "done": 0, "total": 0, "message": ""}
+
+
+def test_start_refresh_runs_and_reports_done(snapshot: Snapshot) -> None:
+    stub = Stub(snapshot)
+    with TestClient(create_app(stub, Settings(port=8000)), base_url=BASE_URL) as client:
+        response = client.post("/refresh/start", headers={"Origin": BASE_URL})
+        assert response.status_code == 202
+        _wait_for_state(client, "done")
+        assert stub.calls == 1
+        assert client.get("/").status_code == 200
+        assert stub.calls == 1
+
+
+def test_start_collapses_double_start(snapshot: Snapshot) -> None:
+    gate = Gate(snapshot)
+    with TestClient(create_app(gate, Settings(port=8000)), base_url=BASE_URL) as client:
+        headers = {"Origin": BASE_URL}
+        first = client.post("/refresh/start", headers=headers)
+        second = client.post("/refresh/start", headers=headers)
+        assert first.status_code == second.status_code == 202
+        assert _wait_for_state(client, "running")["state"] == "running"
+        assert client.portal is not None
+        client.portal.call(gate.release.set)
+        _wait_for_state(client, "done")
+        assert gate.calls == 1
+
+
+def test_start_failure_with_fetch_error_shows_its_message() -> None:
+    stub = Stub(FetchError(RepoStatus.ERROR, "boom"))
+    with TestClient(create_app(stub, Settings(port=8000)), base_url=BASE_URL) as client:
+        client.post("/refresh/start", headers={"Origin": BASE_URL})
+        status = _wait_for_state(client, "error")
+        assert status["message"] == "boom"
+
+
+def test_start_failure_with_unexpected_error_is_generic_and_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stub = Stub(RuntimeError("secret-detail"))
+    with (
+        caplog.at_level(logging.ERROR, logger="dependaboard"),
+        TestClient(create_app(stub, Settings(port=8000)), base_url=BASE_URL) as client,
+    ):
+        client.post("/refresh/start", headers={"Origin": BASE_URL})
+        status = _wait_for_state(client, "error")
+        body = client.get("/refresh/status").text
+    assert status["message"] == GENERIC_ERROR
+    assert "secret-detail" not in body
+    assert any(r.exc_info for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "http://evil.com"},
+        {},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Origin": "null", "Sec-Fetch-Site": "cross-site"},
+    ],
+)
+def test_start_csrf_rejected(
+    client: TestClient, stub: Stub, headers: dict[str, str]
+) -> None:
+    response = client.post("/refresh/start", headers=headers)
+    assert response.status_code == 403
+    assert stub.calls == 0
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{"Origin": BASE_URL}, {"Origin": "null", "Sec-Fetch-Site": "same-origin"}],
+)
+def test_start_csrf_allowed(snapshot: Snapshot, headers: dict[str, str]) -> None:
+    stub = Stub(snapshot)
+    with TestClient(create_app(stub, Settings(port=8000)), base_url=BASE_URL) as client:
+        assert client.post("/refresh/start", headers=headers).status_code == 202
+        _wait_for_state(client, "done")
+
+
+def test_status_reports_progress_values(snapshot: Snapshot) -> None:
+    progress = Progress()
+    progress.reset(4)
+    progress.advance()
+    client = TestClient(
+        create_app(Stub(snapshot), Settings(port=8000), progress=progress),
+        base_url=BASE_URL,
+    )
+    status = client.get("/refresh/status").json()
+    assert (status["done"], status["total"]) == (1, 4)
+
+
+def test_csp_includes_connect_src_self(client: TestClient) -> None:
+    csp = client.get("/").headers["Content-Security-Policy"]
+    assert "connect-src 'self'" in csp
+    assert csp.split("; ")[0] == "default-src 'none'"

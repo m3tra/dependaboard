@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
 from urllib.parse import urlparse
@@ -107,6 +108,21 @@ def classify_error(response: httpx.Response) -> FetchError:
     return FetchError(RepoStatus.ERROR, f"GitHub returned HTTP {code}")
 
 
+@dataclass
+class Progress:
+    """Mutable repo counter shared between the fetcher and the status endpoint."""
+
+    total: int = 0
+    done: int = 0
+
+    def reset(self, total: int) -> None:
+        self.total = total
+        self.done = 0
+
+    def advance(self) -> None:
+        self.done += 1
+
+
 class GitHubClient:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
@@ -207,16 +223,24 @@ class GitHubClient:
         return RepoResult(name, RepoStatus.OK, alerts)
 
     async def fetch_snapshot(
-        self, include_forks: bool, include_archived: bool
+        self,
+        include_forks: bool,
+        include_archived: bool,
+        progress: Progress | None = None,
     ) -> Snapshot:
         started = time.perf_counter()
         logger.info("Snapshot fetch started")
         repos = await self.list_owned_repos(include_forks, include_archived)
+        if progress is not None:
+            progress.reset(len(repos))
         semaphore = asyncio.Semaphore(CONCURRENCY)
 
         async def limited(repo: Repo) -> RepoResult:
             async with semaphore:
-                return await self.fetch_repo_alerts(repo)
+                result = await self.fetch_repo_alerts(repo)
+            if progress is not None:
+                progress.advance()
+            return result
 
         results = await asyncio.gather(*(limited(repo) for repo in repos))
         ordered = tuple(sorted(results, key=lambda r: r.repo))
@@ -233,11 +257,16 @@ class GitHubClient:
 type Fetcher = Callable[[], Awaitable[Snapshot]]
 
 
-def make_fetcher(token: str, include_forks: bool, include_archived: bool) -> Fetcher:
+def make_fetcher(
+    token: str,
+    include_forks: bool,
+    include_archived: bool,
+    progress: Progress | None = None,
+) -> Fetcher:
     async def fetch() -> Snapshot:
         async with build_client(token) as client:
             return await GitHubClient(client).fetch_snapshot(
-                include_forks, include_archived
+                include_forks, include_archived, progress
             )
 
     return fetch
