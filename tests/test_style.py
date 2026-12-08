@@ -140,7 +140,14 @@ def test_hex_colours_only_in_root_blocks():
         ".summary",
         ".panel",
         ".panel-warn",
-        "details.alerts-off",
+        ".coverage",
+        ".coverage-bar",
+        ".coverage-legend",
+        ".coverage-list",
+        ".seg",
+        ".seg-on",
+        ".seg-off",
+        ".seg-unknown",
         ".empty",
         *[f".sev-{s}" for s in SEVERITIES],
     ],
@@ -190,3 +197,22 @@ def test_tile_text_on_tint(scheme, sev):
     assert contrast(t["--text"], tint) >= 4.5  # tile-label colour
     assert contrast(t[f"--sev-{sev}"], tint) >= 4.5  # tile-value colour
     assert re.search(rf"\.tile-{sev}\s+\.tile-label\s*\{{[^}}]*var\(--text\)", CSS)
+
+
+@pytest.mark.parametrize("scheme", [dark, light])
+@pytest.mark.parametrize("token", ["--accent", "--sev-high", "--sev-unknown"])
+def test_bar_cell_colours_nontext_contrast(scheme, token):
+    t = scheme()
+    assert contrast(t[token], t["--panel"]) >= 3.0
+
+
+@pytest.mark.parametrize(
+    ("cls", "token"),
+    [
+        ("seg-on", "--accent"),
+        ("seg-off", "--sev-high"),
+        ("seg-unknown", "--sev-unknown"),
+    ],
+)
+def test_bar_cell_classes_use_expected_tokens(cls, token):
+    assert re.search(rf"\.{cls}\s*\{{[^}}]*var\({token}\)", CSS)

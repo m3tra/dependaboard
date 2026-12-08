@@ -18,12 +18,14 @@ from jinja2 import Environment, PackageLoader
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from dependaboard.github import Fetcher, FetchError
-from dependaboard.models import RepoStatus, Snapshot
+from dependaboard.models import RepoStatus, Snapshot, safe_repo_settings_url
 from dependaboard.view import (
     SortKey,
     affected_repo_count,
     age_days,
+    bar_cells,
     chart_data,
+    coverage,
     filter_alerts,
     parse_view_params,
     severity_counts,
@@ -122,6 +124,7 @@ def _index_context(
     snapshot: Snapshot, request: Request, now: datetime
 ) -> dict[str, object]:
     alerts = snapshot.alerts
+    cov = coverage(snapshot.results)
     repos = sorted({a.repo for a in alerts} | {r.repo for r in snapshot.results})
     ecosystems = sorted({a.ecosystem for a in alerts})
     params = parse_view_params(request.query_params, repos, ecosystems)
@@ -131,7 +134,9 @@ def _index_context(
         "params": params,
         "repos": repos,
         "ecosystems": ecosystems,
-        "disabled": snapshot.repos_with(RepoStatus.ALERTS_DISABLED),
+        "coverage": cov,
+        "bar": bar_cells(cov),
+        "settings_url": safe_repo_settings_url,
         "problems": [r for r in snapshot.results if r.status in _PROBLEM_STATUSES],
         "fetched_at": snapshot.fetched_at,
         "now": now,

@@ -63,7 +63,7 @@ A `FetchError` becomes `error.html` with status 502. Any other exception becomes
 
 `app._index_context` passes to `index.html`, besides the filtered alerts and chart data: `overall_counts` (unfiltered severity counts), `total_open`, `affected_repos`, `severity_href` and `sort_href` (view helpers that build allow-listed query strings), `sort_keys` and `filtered` (true when any filter is active).
 
-`index.html` renders severity chips as links (`aria-current` on the active one), sortable header links (`aria-sort`), a collapsed `<details class="alerts-off">` for repos with alerts disabled, a `panel-warn` for repo problems, and an empty state with a "Clear filters" link. The severity select is not in the GET form; a hidden input keeps the active severity. Filtering reloads the page ([ADR 0006](../adr/0006-ui-dark-console-overview.md)).
+`index.html` renders severity chips as links (`aria-current` on the active one), sortable header links (`aria-sort`), a "Dependabot coverage" panel (`coverage` and `bar` context keys: on/off/unknown counts, a 20-cell bar, collapsed lists with safe settings links via `settings_url`) and an "Alerts on" tile, a `panel-warn` for repo problems, and an empty state with a "Clear filters" link. The severity select is not in the GET form; a hidden input keeps the active severity. Filtering reloads the page ([ADR 0006](../adr/0006-ui-dark-console-overview.md), [ADR 0007](../adr/0007-dependabot-coverage-panel.md)).
 
 `style.css` defines colour tokens on `:root` (dark) and in `prefers-color-scheme: light`. `charts.js` reads them with `getComputedStyle` on load; `.chart-box` fixes the height and charts use `maintainAspectRatio: false`.
 

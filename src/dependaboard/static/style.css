@@ -396,23 +396,61 @@ th[aria-sort="descending"] .sort::after {
   padding-left: 1.25rem;
 }
 
-details.alerts-off {
+.coverage h2 {
+  margin-top: 0;
+}
+
+.coverage-legend {
+  margin: 0 0 0.5rem;
   color: var(--muted);
   font-size: 0.9rem;
 }
 
-details.alerts-off > summary {
+.coverage-bar {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 0.75rem;
+}
+
+.seg {
+  flex: 1;
+  height: 0.75rem;
+  border-radius: 2px;
+}
+
+.seg-on {
+  background: var(--accent);
+}
+
+.seg-off {
+  background: var(--sev-high);
+}
+
+.seg-unknown {
+  background: var(--sev-unknown);
+}
+
+.coverage-list {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.coverage-list + .coverage-list {
+  margin-top: 0.5rem;
+}
+
+.coverage-list > summary {
   cursor: pointer;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: 8px;
 }
 
-details.alerts-off > summary:hover {
+.coverage-list > summary:hover {
   border-color: var(--accent);
 }
 
-details.alerts-off[open] > summary {
+.coverage-list[open] > summary {
   margin-bottom: 0.5rem;
 }
 

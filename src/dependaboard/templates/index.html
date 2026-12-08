@@ -21,6 +21,7 @@
     <p class="tile tile-{{ sev.value }}"><span class="tile-value">{{ count }}</span> <span class="tile-label">{{ sev.value|capitalize }}</span></p>
     {% endfor %}
     <p class="tile"><span class="tile-value">{{ affected_repos }} / {{ total_repos }}</span> <span class="tile-label">Repos affected</span></p>
+    <p class="tile"><span class="tile-value">{{ coverage.on|length }} / {{ total_repos }}</span> <span class="tile-label">Alerts on</span></p>
   </div>
 </section>
 
@@ -155,25 +156,44 @@
 <p class="empty">No open alerts.</p>
 {% endif %}
 
+<section class="panel coverage" aria-labelledby="coverage-heading">
+  <h2 id="coverage-heading">Dependabot coverage</h2>
+  <p class="coverage-legend">{{ coverage.on|length }} on &middot; {{ coverage.off|length }} off &middot; {{ coverage.unknown|length }} unknown</p>
+  {% if bar %}
+  <div class="coverage-bar" role="img" aria-label="{{ coverage.on|length }} on, {{ coverage.off|length }} off, {{ coverage.unknown|length }} unknown">
+    {% for state in bar %}<span class="seg seg-{{ state }}"></span>{% endfor %}
+  </div>
+  {% endif %}
+  {% if coverage.off %}
+  <details class="coverage-list">
+    <summary>Alerts off ({{ coverage.off|length }})</summary>
+    <ul>
+      {% for result in coverage.off %}
+      <li>{{ result.repo }}{% set url = settings_url(result.repo) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Enable</a>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% if coverage.on %}
+  <details class="coverage-list">
+    <summary>Alerts on ({{ coverage.on|length }})</summary>
+    <ul>
+      {% for result in coverage.on %}
+      <li>{{ result.repo }} &middot; {{ result.alerts|length }} open</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+
 {% if problems %}
 <section class="panel panel-warn" aria-labelledby="problems-heading">
   <h2 id="problems-heading">Repositories with problems</h2>
   <ul>
     {% for result in problems %}
-    <li>{{ result.repo }}: {{ result.status.value|replace("_", " ") }}{% if result.message %} ({{ result.message }}){% endif %}</li>
+    <li>{{ result.repo }}: {{ result.status.value|replace("_", " ") }}{% if result.message %} ({{ result.message }}){% endif %}{% set url = settings_url(result.repo) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Settings</a>{% endif %}</li>
     {% endfor %}
   </ul>
 </section>
-{% endif %}
-
-{% if disabled %}
-<details class="alerts-off">
-  <summary>Alerts off ({{ disabled|length }})</summary>
-  <ul>
-    {% for result in disabled %}
-    <li>{{ result.repo }}</li>
-    {% endfor %}
-  </ul>
-</details>
 {% endif %}
 {% endblock %}

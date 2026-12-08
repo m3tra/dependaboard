@@ -18,3 +18,4 @@
 - **Secondary rate limit**: GitHub's abuse throttle on rapid or concurrent requests, reported as 403/429 with a message or `retry-after` header.
 - **Severity**: `critical`, `high`, `medium`, `low` or `unknown` (anything unrecognized).
 - **Snapshot**: immutable result of one full fetch (`models.Snapshot`): per-repo results plus `fetched_at`. Cached in memory until Refresh.
+- **Coverage**: how many repos have Dependabot alerts **on** (status `ok`), **off** (`alerts_disabled`) or **unknown** (`forbidden`, `error`, `rate_limited`). Unknown is never counted as off.

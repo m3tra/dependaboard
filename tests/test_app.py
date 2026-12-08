@@ -594,18 +594,107 @@ def test_sort_header_links_flip_direction(client: TestClient) -> None:
     assert 'aria-sort="descending"' in body
 
 
-def test_alerts_off_is_collapsed_details() -> None:
+def _mixed_client() -> TestClient:
     client, _ = build_client(
         make_snapshot(
-            RepoResult("o/a", RepoStatus.ALERTS_DISABLED),
-            RepoResult("o/b", RepoStatus.ALERTS_DISABLED),
+            RepoResult("me/on1", RepoStatus.OK, (make_alert(repo="me/on1"),)),
+            RepoResult("me/on2", RepoStatus.OK),
+            RepoResult("me/off1", RepoStatus.ALERTS_DISABLED),
+            RepoResult("me/off2", RepoStatus.ALERTS_DISABLED),
+            RepoResult("me/off3", RepoStatus.ALERTS_DISABLED),
+            RepoResult("me/denied", RepoStatus.FORBIDDEN, message="No access"),
         )
     )
-    body = client.get("/").text
-    assert re.search(
-        r'<details class="alerts-off">\s*<summary>Alerts off \(2\)</summary>', body
+    return client
+
+
+def _coverage_section(body: str) -> str:
+    match = re.search(
+        r'<section class="panel coverage".*?</section>', body, flags=re.DOTALL
     )
-    assert '<details class="alerts-off" open' not in body
+    assert match, "coverage panel missing"
+    return match.group(0)
+
+
+def test_coverage_tile_and_counts() -> None:
+    body = _mixed_client().get("/").text
+    assert re.search(
+        r'tile-value">2 / 6</span>\s*<span class="tile-label">Alerts on', body
+    )
+    section = _coverage_section(body)
+    assert "Dependabot coverage" in section
+    assert "2 on" in section
+    assert "3 off" in section
+    assert "1 unknown" in section
+
+
+def test_off_repos_link_to_settings() -> None:
+    section = _coverage_section(_mixed_client().get("/").text)
+    for name in ("off1", "off2", "off3"):
+        assert re.search(
+            rf'<a href="https://github.com/me/{name}/settings/security_analysis"'
+            r'[^>]*rel="noopener noreferrer"',
+            section,
+        )
+    assert "me/on1/settings" not in section
+    assert "me/on2/settings" not in section
+
+
+def test_coverage_lists_collapsed_and_old_details_gone() -> None:
+    body = _mixed_client().get("/").text
+    assert "alerts-off" not in body
+    section = _coverage_section(body)
+    details = re.findall(r"<details[^>]*>", section)
+    assert len(details) == 2
+    assert all("open" not in tag for tag in details)
+
+
+def test_unknown_repos_in_visible_problems_panel_not_counted_as_off() -> None:
+    body = _mixed_client().get("/").text
+    assert "3 off" in _coverage_section(body)
+    panel = re.search(
+        r'<section class="panel panel-warn".*?</section>', body, flags=re.DOTALL
+    )
+    assert panel
+    assert "me/denied" in panel.group(0)
+    assert "<details" not in panel.group(0)
+    assert "me/denied" not in "".join(
+        re.findall(r"<details.*?</details>", body, flags=re.DOTALL)
+    )
+
+
+def test_hostile_repo_name_no_link_and_escaped() -> None:
+    hostile = 'me/x"><script>alert(1)</script>'
+    client, _ = build_client(
+        make_snapshot(RepoResult(hostile, RepoStatus.ALERTS_DISABLED))
+    )
+    body = client.get("/").text
+    assert "<script>alert(1)</script>" not in body
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
+    assert "settings/security_analysis" not in body
+
+
+def test_empty_snapshot_coverage_renders() -> None:
+    client, _ = build_client(make_snapshot())
+    response = client.get("/")
+    assert response.status_code == 200
+    assert re.search(
+        r'tile-value">0 / 0</span>\s*<span class="tile-label">Alerts on', response.text
+    )
+    assert 'class="seg' not in response.text
+
+
+def test_bar_has_20_cells_and_no_inline_style() -> None:
+    response = _mixed_client().get("/")
+    assert (
+        len(re.findall(r'<span class="seg seg-(?:on|off|unknown)">', response.text))
+        == 20
+    )
+    assert "style=" not in response.text
+    assert (
+        response.headers["Content-Security-Policy"]
+        == SECURITY_HEADERS["Content-Security-Policy"]
+    )
 
 
 def test_problems_panel_only_when_problems(client: TestClient) -> None:
