@@ -72,7 +72,7 @@
     <a class="chip" href="{{ severity_href(params, sev) }}"{% if params.severity == sev %} aria-current="true"{% endif %}>{{ sev.value|capitalize }} {{ count }}</a>
     {% endfor %}
   </nav>
-  <form method="get" action="/" class="filters">
+  <form method="get" action="/" class="filters" aria-label="Filter alerts">
     {% if params.severity %}<input type="hidden" name="severity" value="{{ params.severity.value }}">{% endif %}
     <div class="field">
       <label for="repo">Repository</label>

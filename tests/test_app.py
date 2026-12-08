@@ -616,9 +616,7 @@ def test_problems_panel_only_when_problems(client: TestClient) -> None:
 
 def test_empty_filtered_state_offers_clear_link(client: TestClient) -> None:
     body = client.get("/?severity=critical").text
-    assert 'class="empty"' in body
-    assert 'href="/"' in body
-    assert "Clear filters" in body
+    assert re.search(r'class="empty"[^>]*>[^<]*<a href="/">Clear filters</a>', body)
 
 
 def test_long_summary_has_escaped_title() -> None:
@@ -634,10 +632,24 @@ def test_hostile_repo_name_escaped_in_hrefs() -> None:
     repo = 'o/"><script>'
     client, _ = build_client(snapshot_with(make_alert(repo=repo)))
     body = client.get("/", params={"repo": repo}).text
-    assert "<script>" not in body.split('id="chart-data"')[0]
+    page = re.sub(
+        r'<script type="application/json" id="chart-data">.*?</script>',
+        "",
+        body,
+        flags=re.S,
+    )
+    assert "<script>" not in page
+    assert re.search(r"<option[^>]*>o/&#34;&gt;&lt;script&gt;</option>", page)
+    assert re.search(r'<a class="chip" href="[^"]*repo=o%2F%22%3E%3Cscript%3E', page)
 
 
 def test_rendered_pages_have_no_inline_style(client: TestClient) -> None:
-    for body in (client.get("/").text, client.get("/?severity=nope").text):
+    failing, _ = build_client(FetchError(RepoStatus.ERROR, "boom"))
+    bodies = (
+        client.get("/").text,
+        client.get("/?severity=nope").text,
+        failing.get("/").text,
+    )
+    for body in bodies:
         assert "style=" not in body
         assert "<style" not in body
