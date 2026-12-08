@@ -7,11 +7,15 @@ from datetime import datetime
 from enum import StrEnum
 from urllib.parse import urlencode
 
-from dependaboard.models import Alert, Severity
+from dependaboard.models import Alert, RepoResult, RepoStatus, Severity
 
 _DIR_ASC = "asc"
 _DIR_DESC = "desc"
 OTHER_LABEL = "Other"
+BAR_CELLS = 20
+_UNKNOWN_STATUSES = frozenset(
+    {RepoStatus.FORBIDDEN, RepoStatus.ERROR, RepoStatus.RATE_LIMITED}
+)
 TOP_REPOS = 15
 AGE_BUCKETS: tuple[tuple[str, int | None], ...] = (
     ("<7d", 7),
@@ -106,6 +110,52 @@ def sort_href(params: ViewParams, key: SortKey) -> str:
     if key == params.sort:
         return to_query(replace(params, desc=not params.desc))
     return to_query(replace(params, sort=key, desc=key in _DESC_FIRST))
+
+
+@dataclass(frozen=True)
+class Coverage:
+    on: tuple[RepoResult, ...]
+    off: tuple[RepoResult, ...]
+    unknown: tuple[RepoResult, ...]
+
+    @property
+    def total(self) -> int:
+        return len(self.on) + len(self.off) + len(self.unknown)
+
+
+def coverage(results: Iterable[RepoResult]) -> Coverage:
+    """Split repos into alerts on / off / unknown. Unknown is never counted as off."""
+    results = list(results)
+    on = sorted(
+        (r for r in results if r.status is RepoStatus.OK),
+        key=lambda r: (-len(r.alerts), r.repo),
+    )
+    off = sorted(
+        (r for r in results if r.status is RepoStatus.ALERTS_DISABLED),
+        key=lambda r: r.repo,
+    )
+    unknown = sorted(
+        (r for r in results if r.status in _UNKNOWN_STATUSES), key=lambda r: r.repo
+    )
+    return Coverage(tuple(on), tuple(off), tuple(unknown))
+
+
+def bar_cells(cov: Coverage, cells: int = BAR_CELLS) -> list[str]:
+    """Allocate `cells` bar cells to on/off/unknown (largest remainder, min 1 each)."""
+    if cov.total == 0:
+        return []
+    states = ("on", "off", "unknown")
+    counts = [len(cov.on), len(cov.off), len(cov.unknown)]
+    quotas = [c * cells / cov.total for c in counts]
+    alloc = [int(q) for q in quotas]
+    by_remainder = sorted(range(3), key=lambda i: quotas[i] - alloc[i], reverse=True)
+    for i in by_remainder[: cells - sum(alloc)]:
+        alloc[i] += 1
+    for i in range(3):
+        if counts[i] and alloc[i] == 0:
+            alloc[alloc.index(max(alloc))] -= 1
+            alloc[i] = 1
+    return [state for state, n in zip(states, alloc, strict=True) for _ in range(n)]
 
 
 def affected_repo_count(alerts: Iterable[Alert]) -> int:

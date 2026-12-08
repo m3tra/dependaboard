@@ -5,14 +5,18 @@ from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 
-from dependaboard.models import Alert, Severity
+from dependaboard.models import Alert, RepoResult, RepoStatus, Severity
 from dependaboard.view import (
     AGE_BUCKETS,
+    BAR_CELLS,
     TOP_REPOS,
+    Coverage,
     SortKey,
     ViewParams,
     affected_repo_count,
     age_days,
+    bar_cells,
+    coverage,
     filter_alerts,
     parse_view_params,
     severity_counts,
@@ -293,3 +297,99 @@ def test_chart_data_empty():
     assert data["ecosystems"] == {"labels": [], "counts": []}
     assert data["age"]["counts"] == [0, 0, 0, 0]
     assert json.dumps(data)
+
+
+def _res(repo: str, status: RepoStatus, n_alerts: int = 0) -> RepoResult:
+    alerts = tuple(
+        Alert(
+            repo=repo,
+            number=i,
+            package="p",
+            ecosystem="pip",
+            severity=Severity.LOW,
+            summary="s",
+            ghsa_id="g",
+            manifest_path="m",
+            created_at=T0,
+            patched_version=None,
+            html_url=None,
+        )
+        for i in range(n_alerts)
+    )
+    return RepoResult(repo, status, alerts)
+
+
+def _cov(on: int, off: int, unknown: int) -> Coverage:
+    results = (
+        [_res(f"o/on{i}", RepoStatus.OK) for i in range(on)]
+        + [_res(f"o/off{i}", RepoStatus.ALERTS_DISABLED) for i in range(off)]
+        + [_res(f"o/unk{i}", RepoStatus.ERROR) for i in range(unknown)]
+    )
+    return coverage(results)
+
+
+def test_coverage_partitions_by_status():
+    cov = coverage(
+        [
+            _res("o/ok", RepoStatus.OK),
+            _res("o/off", RepoStatus.ALERTS_DISABLED),
+            _res("o/forbidden", RepoStatus.FORBIDDEN),
+            _res("o/error", RepoStatus.ERROR),
+            _res("o/limited", RepoStatus.RATE_LIMITED),
+        ]
+    )
+    assert [r.repo for r in cov.on] == ["o/ok"]
+    assert [r.repo for r in cov.off] == ["o/off"]
+    assert {r.repo for r in cov.unknown} == {"o/forbidden", "o/error", "o/limited"}
+    assert cov.total == 5
+
+
+def test_coverage_sorting():
+    cov = coverage(
+        [
+            _res("o/b", RepoStatus.OK, 1),
+            _res("o/a", RepoStatus.OK, 1),
+            _res("o/c", RepoStatus.OK, 3),
+            _res("o/z", RepoStatus.ALERTS_DISABLED),
+            _res("o/m", RepoStatus.ALERTS_DISABLED),
+        ]
+    )
+    assert [r.repo for r in cov.on] == ["o/c", "o/a", "o/b"]
+    assert [r.repo for r in cov.off] == ["o/m", "o/z"]
+
+
+def test_coverage_empty():
+    cov = coverage([])
+    assert (cov.on, cov.off, cov.unknown) == ((), (), ())
+    assert cov.total == 0
+
+
+def test_bar_cells_length_and_grouping():
+    cells = bar_cells(_cov(14, 26, 0))
+    assert len(cells) == BAR_CELLS == 20
+    assert cells == ["on"] * 7 + ["off"] * 13
+
+
+def test_bar_cells_single_state():
+    assert bar_cells(_cov(0, 5, 0)) == ["off"] * 20
+
+
+def test_bar_cells_minimum_one_cell():
+    cells = bar_cells(_cov(1, 39, 0))
+    assert len(cells) == 20
+    assert cells.count("on") >= 1
+    assert cells.count("off") >= 1
+
+
+def test_bar_cells_empty():
+    assert bar_cells(_cov(0, 0, 0)) == []
+
+
+@pytest.mark.parametrize("triple", [(1, 1, 38), (3, 0, 17), (14, 26, 0), (7, 7, 7)])
+def test_bar_cells_always_sums(triple):
+    on, off, unknown = triple
+    cells = bar_cells(_cov(on, off, unknown))
+    assert len(cells) == 20
+    for state, n in (("on", on), ("off", off), ("unknown", unknown)):
+        assert (cells.count(state) >= 1) == (n > 0)
+    assert cells == sorted(cells, key=["on", "off", "unknown"].index)

@@ -11,6 +11,7 @@ from dependaboard.models import (
     parse_alert,
     parse_repo,
     safe_github_url,
+    safe_repo_settings_url,
 )
 from tests.conftest import alert_json, repo_json
 
@@ -160,3 +161,18 @@ def test_severity_rank_order():
         > Severity.LOW.rank
         > Severity.UNKNOWN.rank
     )
+
+
+def test_settings_url_valid():
+    assert (
+        safe_repo_settings_url("me/app")
+        == "https://github.com/me/app/settings/security_analysis"
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["app", "a/b/c", "../app", "me/..", "", 'me/x" onmouseover=', "me/app\n", None, 42],
+)
+def test_settings_url_rejects(value):
+    assert safe_repo_settings_url(value) is None

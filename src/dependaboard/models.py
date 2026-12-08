@@ -9,6 +9,7 @@ from enum import StrEnum
 logger = logging.getLogger(__name__)
 
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+_SLUG_PARTS = 2
 _DOT_SEGMENTS = {".", ".."}
 _DEPENDENCY = "dependency"
 _ADVISORY = "security_advisory"
@@ -113,6 +114,19 @@ def safe_github_url(value: object) -> str | None:
     ):
         return value
     return None
+
+
+def safe_repo_settings_url(full_name: object) -> str | None:
+    """Link to a repo's security settings, only for a well-formed owner/name."""
+    if not isinstance(full_name, str):
+        return None
+    parts = full_name.split("/")
+    if len(parts) != _SLUG_PARTS:
+        return None
+    for part in parts:
+        if part in _DOT_SEGMENTS or not REPO_NAME_RE.fullmatch(part):
+            return None
+    return f"https://github.com/{parts[0]}/{parts[1]}/settings/security_analysis"
 
 
 def parse_repo(raw: object) -> Repo | None:
