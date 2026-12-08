@@ -14,7 +14,7 @@ The app holds a GitHub token and serves a page from the user's machine. OWASP To
 | A03 Injection | Jinja2 autoescape on, no `|safe`. Query params are allow-listed (`view.parse_view_params`). `html_url` rendered only under `https://github.com/` (`models.safe_github_url`). Repo names are regex-checked before entering URL paths. Charts get data via a JSON data block and are drawn on canvas. |
 | A04 Insecure design | Read-only scope (REST GET, plus one fixed read-only GraphQL query, [ADR 0010](0010-read-only-graphql.md)), least-privilege token (ADR 0003), bounded work: 50 pages per listing, 8 concurrent requests, explicit timeouts. |
 | A05 Misconfiguration | CSP, `nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on every response. No `/docs`, `/redoc` or OpenAPI. No debug mode. |
-| A06 Vulnerable components | `uv.lock` plus `.github/dependabot.yml` (uv, github-actions). Vendored Chart.js is hash-pinned and updated by hand. |
+| A06 Vulnerable components | `uv.lock` plus `.github/dependabot.yml` (uv, pre-commit). Vendored Chart.js is hash-pinned and updated by hand. |
 | A07 Auth failures | No app login (localhost only). 401 from GitHub shows "Token rejected". |
 | A08 Integrity failures | Chart.js pinned by SHA-256 in a test; lockfile for Python deps. |
 | A09 Logging failures | `RedactingFormatter` masks the token (raw, URL-encoded and base64 forms) in the final log text, tracebacks included, without mutating the shared log record, and never raises. Only the request path is logged, never the query string (uvicorn access log is off for this reason). httpx/httpcore are set to WARNING because they log full URLs. |

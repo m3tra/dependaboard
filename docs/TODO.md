@@ -17,10 +17,7 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 - `static/vendor/chart.umd.min.js` (last line): the `sourceMappingURL` comment causes a 404 in devtools. The vendored file is kept unmodified on purpose.
 
 ## Misc
-- An unhandled 500 is logged 3 times (request log, `log.exception`, uvicorn).
-- `.github/dependabot.yml` has no `pre-commit` ecosystem entry, and the `github-actions` entry has no workflows yet.
 - Starlette's TestClient emits a deprecation warning ("install `httpx2` instead"), so test output isn't pristine.
-- Charts show filtered data (repo, ecosystem, dev and transitive checkboxes) while tiles and severity chips show snapshot totals; consider a caption if confusing.
 - No favicon; browsers log a harmless `/favicon.ico` 404.
 
 ## v2 ideas

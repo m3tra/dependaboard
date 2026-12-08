@@ -155,6 +155,7 @@ def test_hex_colours_only_in_root_blocks():
         ".seg-unknown",
         ".empty",
         ".tag",
+        ".chart-note",
         ".field-check",
         ".notice",
         ".fix-failed",

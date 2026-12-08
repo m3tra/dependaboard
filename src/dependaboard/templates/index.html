@@ -47,6 +47,9 @@
 
 <section class="charts" aria-labelledby="charts-heading">
   <h2 id="charts-heading" class="visually-hidden">Charts</h2>
+  {% if filtered %}
+  <p class="chart-note">Charts show the {{ alerts|length }} of {{ total_open }} alerts that match the filters. The tiles and severity chips count all {{ total_open }} open alerts.</p>
+  {% endif %}
   <div class="chart-grid">
     <figure class="chart-card">
       <figcaption>By severity</figcaption>

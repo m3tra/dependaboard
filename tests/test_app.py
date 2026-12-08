@@ -1922,3 +1922,54 @@ async def test_errors_not_logged_by_the_handler_still_propagate(
         await app({"type": "lifespan"}, nothing, nothing)
     # Once the handler has logged and answered, the same error is swallowed.
     await app({"type": "http", "dependaboard.logged": True}, nothing, nothing)
+
+
+def _filter_client() -> TestClient:
+    alerts = (
+        make_alert(number=1, package="a", scope="development"),
+        make_alert(number=2, package="b"),
+        make_alert(number=3, package="c"),
+    )
+    client, _ = build_client(make_snapshot(RepoResult("me/app", RepoStatus.OK, alerts)))
+    return client
+
+
+def _chart_note(body: str) -> str | None:
+    match = re.search(r'<p class="chart-note">(.*?)</p>', body, flags=re.S)
+    return match.group(1) if match else None
+
+
+def test_chart_note_absent_when_nothing_is_filtered() -> None:
+    assert _chart_note(_filter_client().get("/").text) is None
+
+
+@pytest.mark.parametrize("query", ["dev=0", "transitive=0&dev=0", "severity=high"])
+def test_chart_note_explains_filtered_charts(query: str) -> None:
+    body = _filter_client().get(f"/?{query}").text
+    note = _chart_note(body)
+    assert note is not None
+    assert "filters" in note
+    assert "all 3 open" in note
+
+
+def test_chart_note_counts_shown_alerts() -> None:
+    note = _chart_note(_filter_client().get("/?dev=0").text)
+    assert note is not None
+    assert "2 of 3" in note
+
+
+def test_chart_note_sits_inside_charts_section() -> None:
+    body = _filter_client().get("/?dev=0").text
+    charts = body.split('<section class="charts"')[1].split("</section>")[0]
+    assert 'class="chart-note"' in charts
+
+
+def test_chart_note_shown_for_empty_filtered_result() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("me/app", RepoStatus.OK, (make_alert(scope="development"),))
+        )
+    )
+    note = _chart_note(client.get("/?dev=0").text)
+    assert note is not None
+    assert "0 of 1" in note
