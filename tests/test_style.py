@@ -134,7 +134,7 @@ def test_hex_colours_only_in_root_blocks():
         ".table-wrap",
         ".table",
         ".sort",
-        "[aria-sort]",
+        "th[aria-sort]",
         ".badge",
         ".pkg",
         ".summary",
@@ -146,9 +146,47 @@ def test_hex_colours_only_in_root_blocks():
     ],
 )
 def test_template_classes_are_styled(selector):
-    assert selector in CSS
+    pattern = re.escape(selector) + r"(?![\w-])"
+    assert re.search(pattern, CSS)
 
 
 def test_charts_have_fixed_height_and_table_scrolls():
     assert re.search(r"\.chart-box\s*\{[^}]*height:\s*160px", CSS)
     assert re.search(r"\.table-wrap\s*\{[^}]*overflow-x:\s*auto", CSS)
+
+
+def mix(fg: str, bg: str, pct: int) -> str:
+    parts = (
+        round(
+            int(fg[i : i + 2], 16) * pct / 100
+            + int(bg[i : i + 2], 16) * (100 - pct) / 100
+        )
+        for i in (1, 3, 5)
+    )
+    return "#" + "".join(f"{p:02x}" for p in parts)
+
+
+def tint_pct(sev: str) -> int:
+    pattern = rf"color-mix\(in srgb, var\(--sev-{sev}\) (\d+)%"
+    found = {int(p) for p in re.findall(pattern, CSS)}
+    assert len(found) == 1, f"expected one tint percentage for {sev}"
+    return found.pop()
+
+
+@pytest.mark.parametrize("scheme", [dark, light])
+@pytest.mark.parametrize("sev", SEVERITIES)
+def test_badge_text_on_own_tint(scheme, sev):
+    t = scheme()
+    for surface in ("--panel", "--bg"):
+        tint = mix(t[f"--sev-{sev}"], t[surface], tint_pct(sev))
+        assert contrast(t[f"--sev-{sev}"], tint) >= 4.5
+
+
+@pytest.mark.parametrize("scheme", [dark, light])
+@pytest.mark.parametrize("sev", ["critical", "high"])
+def test_tile_text_on_tint(scheme, sev):
+    t = scheme()
+    tint = mix(t[f"--sev-{sev}"], t["--panel"], tint_pct(sev))
+    assert contrast(t["--text"], tint) >= 4.5  # tile-label colour
+    assert contrast(t[f"--sev-{sev}"], tint) >= 4.5  # tile-value colour
+    assert re.search(rf"\.tile-{sev}\s+\.tile-label\s*\{{[^}}]*var\(--text\)", CSS)

@@ -87,7 +87,7 @@ h2 {
 
 .brand {
   font-size: 1.15rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
 }
 
 .brand a {
@@ -161,6 +161,10 @@ button:hover {
   color: var(--sev-critical);
 }
 
+.tile-critical .tile-label {
+  color: var(--text);
+}
+
 .tile-high {
   border-color: var(--sev-high);
   background: color-mix(in srgb, var(--sev-high) 15%, var(--panel));
@@ -170,7 +174,15 @@ button:hover {
   color: var(--sev-high);
 }
 
+.tile-high .tile-label {
+  color: var(--text);
+}
+
 /* Charts */
+.charts {
+  margin-bottom: 1rem;
+}
+
 .chart-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
@@ -299,22 +311,22 @@ button:hover {
   color: var(--accent);
 }
 
-[aria-sort] {
+th[aria-sort] {
   color: var(--text);
 }
 
-[aria-sort="ascending"] .sort::after {
+th[aria-sort="ascending"] .sort::after {
   content: " \25B2";
   font-size: 0.7em;
 }
 
-[aria-sort="descending"] .sort::after {
+th[aria-sort="descending"] .sort::after {
   content: " \25BC";
   font-size: 0.7em;
 }
 
 .pkg {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
 }
 
 .summary {
