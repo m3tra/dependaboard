@@ -1,14 +1,42 @@
 (function () {
   "use strict";
 
-  const SEVERITY_COLORS = {
-    critical: "#8f0b24",
-    high: "#a33b00",
-    medium: "#6e4e00",
-    low: "#0a5a8c",
-    unknown: "#57606a",
+  const SEVERITY_TOKENS = {
+    critical: "--sev-critical",
+    high: "--sev-high",
+    medium: "--sev-medium",
+    low: "--sev-low",
+    unknown: "--sev-unknown",
   };
-  const NEUTRAL_COLOR = "#0b5cad";
+
+  // Empty string (tokens not loaded) becomes undefined so Chart.js uses its defaults.
+  function token(name) {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return value === "" ? undefined : value;
+  }
+
+  function severityColor(severity) {
+    if (!Object.prototype.hasOwnProperty.call(SEVERITY_TOKENS, severity)) {
+      return token("--accent");
+    }
+    return token(SEVERITY_TOKENS[severity]);
+  }
+
+  function applyTheme() {
+    const defaults = window.Chart.defaults;
+    const muted = token("--muted");
+    const border = token("--border");
+    if (muted !== undefined) {
+      defaults.color = muted;
+    }
+    const text = token("--text");
+    if (text !== undefined) {
+      defaults.plugins.legend.labels.color = text;
+    }
+    if (border !== undefined) {
+      defaults.borderColor = border;
+    }
+  }
 
   function readData() {
     const element = document.getElementById("chart-data");
@@ -28,7 +56,7 @@
 
   function colorsFor(labels) {
     return labels.map(function (label) {
-      return SEVERITY_COLORS[label] || NEUTRAL_COLOR;
+      return severityColor(label);
     });
   }
 
@@ -60,7 +88,7 @@
       return {
         label: severity.charAt(0).toUpperCase() + severity.slice(1),
         data: repos.series[severity],
-        backgroundColor: SEVERITY_COLORS[severity] || NEUTRAL_COLOR,
+        backgroundColor: severityColor(severity),
       };
     });
     new window.Chart(target, {
@@ -85,6 +113,7 @@
     if (data === null) {
       return;
     }
+    applyTheme();
     barChart(
       "chart-severity",
       data.severity.labels,
@@ -92,8 +121,8 @@
       colorsFor(data.severity.labels)
     );
     repoChart(data.repos);
-    barChart("chart-ecosystems", data.ecosystems.labels, data.ecosystems.counts, NEUTRAL_COLOR);
-    barChart("chart-age", data.age.labels, data.age.counts, NEUTRAL_COLOR);
+    barChart("chart-ecosystems", data.ecosystems.labels, data.ecosystems.counts, token("--accent"));
+    barChart("chart-age", data.age.labels, data.age.counts, token("--accent"));
   }
 
   init();

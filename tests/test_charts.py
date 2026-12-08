@@ -1,4 +1,5 @@
 import hashlib
+import re
 from pathlib import Path
 
 STATIC = Path(__file__).parent.parent / "src" / "dependaboard" / "static"
@@ -25,3 +26,27 @@ def test_charts_js_has_no_dangerous_sinks() -> None:
         assert sink not in source, sink
     assert "var " not in source
     assert "==" not in source.replace("===", "").replace("!==", "")
+
+
+def test_charts_js_reads_theme_tokens() -> None:
+    source = (STATIC / "charts.js").read_text(encoding="utf-8")
+    assert "getComputedStyle" in source
+    for name in (
+        "--sev-critical",
+        "--sev-high",
+        "--sev-medium",
+        "--sev-low",
+        "--sev-unknown",
+        "--text",
+        "--muted",
+        "--border",
+        "--accent",
+    ):
+        assert name in source
+
+
+def test_charts_js_has_no_hardcoded_colors() -> None:
+    source = (STATIC / "charts.js").read_text(encoding="utf-8")
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", source)
+    assert "rgb(" not in source
+    assert not re.search(r"\b(rgba?|hsla?)\(", source)

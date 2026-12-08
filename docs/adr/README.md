@@ -29,3 +29,4 @@ Trade-offs, follow-ups.
 | [0003](0003-token-sources-env-dotenv-gh.md) | Token sources: env, .env, gh | Accepted |
 | [0004](0004-charts-vendored-chartjs.md) | Charts via vendored Chart.js | Accepted |
 | [0005](0005-quality-gates-ruff-ty-coverage.md) | Quality gates | Accepted |
+| [0006](0006-ui-dark-console-overview.md) | Dark console UI with overview layout | Accepted |

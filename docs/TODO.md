@@ -30,12 +30,13 @@ Deferred review items (all low severity) and v2 ideas. Line numbers are as of th
 - `static/vendor/chart.umd.min.js:14` the `sourceMappingURL` comment causes a 404 in devtools. The vendored file is kept unmodified on purpose.
 
 ## Misc
-- The default sort direction is desc for text keys, so Package and Repo sort Z to A.
+- The Apply form's Direction select defaults to Descending, so a fresh Package or Repo sort via Apply runs Z to A. Header links start text columns ascending.
 - An unhandled 500 is logged 3 times (request log, `log.exception`, uvicorn).
 - `.github/dependabot.yml` has no `pre-commit` ecosystem entry, and the `github-actions` entry has no workflows yet.
 - The `127.0.0.1` and API host literals are duplicated across modules (`app.py:31`, `app.py:63`, `cli.py:17`, `github.py:24-25`).
 - Starlette's TestClient emits a deprecation warning about httpx usage, so test output isn't pristine.
-- The charts haven't been browser-checked against the real CSP by a human.
+- Charts show filtered data while tiles and chips show snapshot totals; consider a caption if confusing.
+- No favicon; browsers log a harmless `/favicon.ico` 404.
 
 ## v2 ideas
 - Dismiss action (needs a write token and a new ADR; v1 is read-only per ADR 0001).

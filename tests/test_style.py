@@ -1,0 +1,192 @@
+import re
+from pathlib import Path
+
+import pytest
+
+import dependaboard
+
+CSS = (Path(dependaboard.__file__).parent / "static" / "style.css").read_text("utf-8")
+TOKENS = [
+    "--bg",
+    "--panel",
+    "--border",
+    "--text",
+    "--muted",
+    "--accent",
+    "--sev-critical",
+    "--sev-high",
+    "--sev-medium",
+    "--sev-low",
+    "--sev-unknown",
+]
+SEVERITIES = ("critical", "high", "medium", "low", "unknown")
+LIGHT_MEDIA = "@media (prefers-color-scheme: light)"
+
+
+def tokens(block: str) -> dict[str, str]:
+    return dict(re.findall(r"(--[\w-]+):\s*(#[0-9a-fA-F]{6})\s*;", block))
+
+
+def dark() -> dict[str, str]:
+    match = re.search(r":root\s*\{([^}]*)\}", CSS)
+    assert match, "dark :root block missing"
+    return tokens(match.group(1))
+
+
+def light() -> dict[str, str]:
+    start = CSS.index(LIGHT_MEDIA)
+    match = re.search(r":root\s*\{([^}]*)\}", CSS[start:])
+    assert match, "light :root block missing"
+    return tokens(match.group(1))
+
+
+def luminance(color: str) -> float:
+    def channel(value: int) -> float:
+        c = value / 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (channel(int(color[i : i + 2], 16)) for i in (1, 3, 5))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a: str, b: str) -> float:
+    hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_dark_defaults_match_spec():
+    t = dark()
+    assert set(TOKENS) <= t.keys()
+    assert (t["--bg"], t["--panel"], t["--border"], t["--text"], t["--muted"]) == (
+        "#0d1117",
+        "#161b22",
+        "#30363d",
+        "#e6edf3",
+        "#8b949e",
+    )
+
+
+def test_light_scheme_overrides_every_token():
+    assert set(TOKENS) <= light().keys()
+
+
+@pytest.mark.parametrize("scheme", [dark, light])
+@pytest.mark.parametrize(
+    ("fg", "bg"),
+    [
+        ("--text", "--bg"),
+        ("--text", "--panel"),
+        ("--muted", "--bg"),
+        ("--muted", "--panel"),
+        ("--accent", "--panel"),
+        *[(f"--sev-{s}", "--panel") for s in SEVERITIES],
+    ],
+)
+def test_aa_contrast(scheme, fg, bg):
+    t = scheme()
+    assert contrast(t[fg], t[bg]) >= 4.5
+
+
+def test_contrast_helper_known_values():
+    assert contrast("#000000", "#ffffff") == pytest.approx(21.0)
+    assert contrast("#777777", "#ffffff") == pytest.approx(4.48, abs=0.01)
+
+
+def test_no_external_resources():
+    assert "@import" not in CSS
+    assert "url(" not in CSS
+    assert "http" not in CSS
+
+
+def test_accessibility_hooks_present():
+    assert ":focus-visible" in CSS
+    assert "prefers-reduced-motion" in CSS
+    assert ".visually-hidden" in CSS
+
+
+def test_hex_colours_only_in_root_blocks():
+    rest = re.sub(r":root\s*\{[^}]*\}", "", CSS)
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", rest)
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        ".site-header",
+        ".brand",
+        ".header-meta",
+        ".tiles",
+        ".tile",
+        ".tile-critical",
+        ".tile-high",
+        ".tile-label",
+        ".tile-value",
+        ".chart-grid",
+        ".chart-card",
+        ".chart-box",
+        ".filter-bar",
+        ".chips",
+        ".chip",
+        '.chip[aria-current="true"]',
+        ".filters",
+        ".field",
+        ".hint",
+        ".table-wrap",
+        ".table",
+        ".sort",
+        "th[aria-sort]",
+        ".badge",
+        ".pkg",
+        ".summary",
+        ".panel",
+        ".panel-warn",
+        "details.alerts-off",
+        ".empty",
+        *[f".sev-{s}" for s in SEVERITIES],
+    ],
+)
+def test_template_classes_are_styled(selector):
+    pattern = re.escape(selector) + r"(?![\w-])"
+    assert re.search(pattern, CSS)
+
+
+def test_charts_have_fixed_height_and_table_scrolls():
+    assert re.search(r"\.chart-box\s*\{[^}]*height:\s*160px", CSS)
+    assert re.search(r"\.table-wrap\s*\{[^}]*overflow-x:\s*auto", CSS)
+
+
+def mix(fg: str, bg: str, pct: int) -> str:
+    parts = (
+        round(
+            int(fg[i : i + 2], 16) * pct / 100
+            + int(bg[i : i + 2], 16) * (100 - pct) / 100
+        )
+        for i in (1, 3, 5)
+    )
+    return "#" + "".join(f"{p:02x}" for p in parts)
+
+
+def tint_pct(sev: str) -> int:
+    pattern = rf"color-mix\(in srgb, var\(--sev-{sev}\) (\d+)%"
+    found = {int(p) for p in re.findall(pattern, CSS)}
+    assert len(found) == 1, f"expected one tint percentage for {sev}"
+    return found.pop()
+
+
+@pytest.mark.parametrize("scheme", [dark, light])
+@pytest.mark.parametrize("sev", SEVERITIES)
+def test_badge_text_on_own_tint(scheme, sev):
+    t = scheme()
+    for surface in ("--panel", "--bg"):
+        tint = mix(t[f"--sev-{sev}"], t[surface], tint_pct(sev))
+        assert contrast(t[f"--sev-{sev}"], tint) >= 4.5
+
+
+@pytest.mark.parametrize("scheme", [dark, light])
+@pytest.mark.parametrize("sev", ["critical", "high"])
+def test_tile_text_on_tint(scheme, sev):
+    t = scheme()
+    tint = mix(t[f"--sev-{sev}"], t["--panel"], tint_pct(sev))
+    assert contrast(t["--text"], tint) >= 4.5  # tile-label colour
+    assert contrast(t[f"--sev-{sev}"], tint) >= 4.5  # tile-value colour
+    assert re.search(rf"\.tile-{sev}\s+\.tile-label\s*\{{[^}}]*var\(--text\)", CSS)

@@ -1,6 +1,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 
@@ -10,11 +11,15 @@ from dependaboard.view import (
     TOP_REPOS,
     SortKey,
     ViewParams,
+    affected_repo_count,
     age_days,
     filter_alerts,
     parse_view_params,
     severity_counts,
+    severity_href,
     sort_alerts,
+    sort_href,
+    to_query,
 )
 from dependaboard.view import (
     chart_data as _chart_data,
@@ -145,6 +150,71 @@ def test_age_days_never_negative():
     future = mk("o/a", Severity.LOW, T0 + timedelta(days=2))
     assert age_days(future, T0) == 0
     assert age_days(mk("o/a", Severity.LOW, T0), T0 + timedelta(days=7, hours=5)) == 7
+
+
+def test_to_query_default_is_root():
+    assert to_query(ViewParams()) == "/"
+
+
+def test_to_query_orders_and_omits_defaults():
+    p = ViewParams(
+        severity=Severity.HIGH, repo="m3tra/POS2", sort=SortKey.AGE, desc=False
+    )
+    assert to_query(p) == "/?severity=high&repo=m3tra%2FPOS2&sort=age&dir=asc"
+
+
+@pytest.mark.parametrize("repo", ["o/a.b-c_d", "o/..x", "o/name with space"])
+def test_query_round_trips_through_parser(repo):
+    p = ViewParams(
+        severity=Severity.LOW,
+        repo=repo,
+        ecosystem="rust-crates",
+        sort=SortKey.PACKAGE,
+        desc=False,
+    )
+    href = to_query(p)
+    query = dict(parse_qsl(urlsplit(href).query))
+    assert parse_view_params(query, [repo], ["rust-crates"]) == p
+
+
+def test_severity_href_keeps_other_filters():
+    p = ViewParams(repo="o/r", ecosystem="pip", sort=SortKey.REPO, desc=False)
+    assert (
+        severity_href(p, Severity.CRITICAL)
+        == "/?severity=critical&repo=o%2Fr&ecosystem=pip&sort=repo&dir=asc"
+    )
+    assert severity_href(ViewParams(severity=Severity.HIGH), None) == "/"
+
+
+def test_sort_href_flips_active_column():
+    assert sort_href(ViewParams(), SortKey.SEVERITY) == "/?dir=asc"
+    assert (
+        sort_href(ViewParams(sort=SortKey.REPO, desc=False), SortKey.REPO)
+        == "/?sort=repo"
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        (SortKey.AGE, "/?sort=age"),
+        (SortKey.PACKAGE, "/?sort=package&dir=asc"),
+    ],
+)
+def test_sort_href_new_column_default_direction(key, expected):
+    assert sort_href(ViewParams(severity=Severity.LOW), key) == expected.replace(
+        "/?", "/?severity=low&"
+    )
+
+
+def test_affected_repo_count_distinct():
+    alerts = [
+        mk("o/a", Severity.LOW, T0),
+        mk("o/a", Severity.LOW, T0, n=2),
+        mk("o/b", Severity.LOW, T0, n=3),
+    ]
+    assert affected_repo_count(alerts) == 2
+    assert affected_repo_count([]) == 0
 
 
 def chart_data(alerts: list[Alert], now: datetime) -> dict[str, Any]:

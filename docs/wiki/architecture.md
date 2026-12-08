@@ -10,7 +10,7 @@
 | `logging_setup.py` | `configure_logging`, `RedactingFilter` |
 | `github.py` | `GitHubClient`, pagination guard, error classification, `make_fetcher` |
 | `models.py` | `Alert`, `Repo`, `RepoResult`, `Snapshot`, `Severity`, `RepoStatus`, tolerant parsers |
-| `view.py` | Pure logic: allow-listed query params, filter, sort, counts, `chart_data` |
+| `view.py` | Pure logic: allow-listed query params, filter, sort, counts, `chart_data`; link helpers `to_query`, `severity_href`, `sort_href`; `affected_repo_count` |
 | `app.py` | `create_app`, `SnapshotCache`, CSRF check, middleware, routes |
 | `templates/`, `static/` | `index.html`, `error.html`, `base.html`; `style.css`, `charts.js`, vendored Chart.js |
 
@@ -58,6 +58,14 @@ sequenceDiagram
 Middleware order: the security-headers middleware is outermost, then the request log, then `TrustedHostMiddleware` (so even a rejected bad Host gets the headers).
 
 A `FetchError` becomes `error.html` with status 502. Any other exception becomes a generic 500 page.
+
+## Template context and UI
+
+`app._index_context` passes to `index.html`, besides the filtered alerts and chart data: `overall_counts` (unfiltered severity counts), `total_open`, `affected_repos`, `severity_href` and `sort_href` (view helpers that build allow-listed query strings), `sort_keys` and `filtered` (true when any filter is active).
+
+`index.html` renders severity chips as links (`aria-current` on the active one), sortable header links (`aria-sort`), a collapsed `<details class="alerts-off">` for repos with alerts disabled, a `panel-warn` for repo problems, and an empty state with a "Clear filters" link. The severity select is not in the GET form; a hidden input keeps the active severity. Filtering reloads the page ([ADR 0006](../adr/0006-ui-dark-console-overview.md)).
+
+`style.css` defines colour tokens on `:root` (dark) and in `prefers-color-scheme: light`. `charts.js` reads them with `getComputedStyle` on load; `.chart-box` fixes the height and charts use `maintainAspectRatio: false`.
 
 ## Fetch flow
 
