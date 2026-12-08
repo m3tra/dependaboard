@@ -2,9 +2,10 @@
 
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
+from urllib.parse import urlencode
 
 from dependaboard.models import Alert, Severity
 
@@ -75,6 +76,40 @@ def parse_view_params(
         sort=SortKey.SEVERITY if sort is None else sort,
         desc=direction != _DIR_ASC,
     )
+
+
+def to_query(params: ViewParams) -> str:
+    """Root-relative href for params; default-valued fields are omitted."""
+    pairs: list[tuple[str, str]] = []
+    if params.severity is not None:
+        pairs.append(("severity", params.severity.value))
+    if params.repo is not None:
+        pairs.append(("repo", params.repo))
+    if params.ecosystem is not None:
+        pairs.append(("ecosystem", params.ecosystem))
+    if params.sort is not SortKey.SEVERITY:
+        pairs.append(("sort", params.sort.value))
+    if not params.desc:
+        pairs.append(("dir", _DIR_ASC))
+    return "/?" + urlencode(pairs) if pairs else "/"
+
+
+def severity_href(params: ViewParams, severity: Severity | None) -> str:
+    return to_query(replace(params, severity=severity))
+
+
+_DESC_FIRST = frozenset({SortKey.SEVERITY, SortKey.AGE})
+
+
+def sort_href(params: ViewParams, key: SortKey) -> str:
+    """Re-clicking the active column flips direction; a new column uses its default."""
+    if key == params.sort:
+        return to_query(replace(params, desc=not params.desc))
+    return to_query(replace(params, sort=key, desc=key in _DESC_FIRST))
+
+
+def affected_repo_count(alerts: Iterable[Alert]) -> int:
+    return len({a.repo for a in alerts})
 
 
 def filter_alerts(alerts: Iterable[Alert], params: ViewParams) -> list[Alert]:
