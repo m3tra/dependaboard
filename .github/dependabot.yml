@@ -4,7 +4,9 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-  - package-ecosystem: "github-actions"
+  - package-ecosystem: "pre-commit"
     directory: "/"
     schedule:
       interval: weekly
+  # Add a "github-actions" entry together with the first workflow file;
+  # tests/test_repo_config.py fails if it is configured without one.
