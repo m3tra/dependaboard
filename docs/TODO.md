@@ -17,7 +17,7 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 - No favicon; browsers log a harmless `/favicon.ico` 404.
 
 ## v2 ideas
-- Show which alerts had a failed Dependabot fix-PR attempt, plus how long ago. GraphQL `RepositoryVulnerabilityAlert.dependabotUpdate { error { title body errorType } }` has the failure but no timestamp, so "how long ago" is unavailable. GraphQL is POST-only, so this needs a new ADR relaxing ADR 0001's GET-only rule (read-only queries, no mutations).
+- Reachability: REST alerts now carry a `reachability` verdict (is a vulnerable function reachable from the repo's code). Show it as another risk signal. GitHub exposes no timestamp for failed Dependabot fixes, so "how long ago" stays unavailable.
 - Dismiss action (needs a write token and a new ADR; v1 is read-only per ADR 0001).
 - Trend history: persist snapshots and chart alert counts over time.
 - Organization repos and repos where the user is a collaborator.

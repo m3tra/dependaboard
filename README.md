@@ -1,6 +1,6 @@
 # dependaboard
 
-A local, read-only dashboard for Dependabot alerts. It lists every open alert across the GitHub repos you own, with filters, sorting and four charts. Nothing is ever written to GitHub.
+A local, read-only dashboard for Dependabot alerts. It lists every open alert across the GitHub repos you own, with filters, sorting and four charts. Nothing is ever written to GitHub. The table also flags alerts whose Dependabot fix attempt failed (⚠), tags dev-only and transitive dependencies, and shows EPSS exploit likelihood.
 
 ## Install
 

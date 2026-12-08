@@ -12,7 +12,7 @@ The app holds a GitHub token and serves a page from the user's machine. OWASP To
 | A01 Broken access control | Bind 127.0.0.1 only (`cli.HOST`). `TrustedHostMiddleware` allows `127.0.0.1` and `localhost` (stops DNS rebinding). `POST /refresh` needs a same-origin `Origin`, else `Sec-Fetch-Site: same-origin`, else `Referer` (`app.is_same_origin`); otherwise 403. |
 | A02 Cryptographic failures | HTTPS only to `api.github.com` with default TLS verification. The token is never written to disk. |
 | A03 Injection | Jinja2 autoescape on, no `|safe`. Query params are allow-listed (`view.parse_view_params`). `html_url` rendered only under `https://github.com/` (`models.safe_github_url`). Repo names are regex-checked before entering URL paths. Charts get data via a JSON data block and are drawn on canvas. |
-| A04 Insecure design | Read-only scope, least-privilege token (ADR 0003), bounded work: 50 pages per listing, 8 concurrent requests, explicit timeouts. |
+| A04 Insecure design | Read-only scope (REST GET, plus one fixed read-only GraphQL query, [ADR 0010](0010-read-only-graphql.md)), least-privilege token (ADR 0003), bounded work: 50 pages per listing, 8 concurrent requests, explicit timeouts. |
 | A05 Misconfiguration | CSP, `nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` on every response. No `/docs`, `/redoc` or OpenAPI. No debug mode. |
 | A06 Vulnerable components | `uv.lock` plus `.github/dependabot.yml` (uv, github-actions). Vendored Chart.js is hash-pinned and updated by hand. |
 | A07 Auth failures | No app login (localhost only). 401 from GitHub shows "Token rejected". |

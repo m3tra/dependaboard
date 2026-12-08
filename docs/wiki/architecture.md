@@ -63,7 +63,7 @@ A `FetchError` becomes `error.html` with status 502. Any other exception becomes
 
 `app._index_context` passes to `index.html`, besides the filtered alerts and chart data: `overall_counts` (unfiltered severity counts), `total_open`, `affected_repos`, `severity_href` and `sort_href` (view helpers that build allow-listed query strings), `sort_keys` and `filtered` (true when any filter is active).
 
-`index.html` renders severity chips as links (`aria-current` on the active one), sortable header links (`aria-sort`), a "Dependabot coverage" panel (`coverage` and `bar` context keys: on/off/unknown counts, a 20-cell bar, collapsed lists with safe settings links via `settings_url`) and an "Alerts on" tile, a `panel-warn` for repo problems, and an empty state with a "Clear filters" link. The severity select is not in the GET form; a hidden input keeps the active severity. Filtering reloads the page ([ADR 0006](../adr/0006-ui-dark-console-overview.md), [ADR 0007](../adr/0007-dependabot-coverage-panel.md)).
+`index.html` renders severity chips as links (`aria-current` on the active one), sortable header links (`aria-sort`), a "Dependabot coverage" panel (`coverage` and `bar` context keys: on/off/unknown counts, a 20-cell bar, collapsed lists with safe settings links via `settings_url`) and an "Alerts on" tile, a `panel-warn` for repo problems, and an empty state with a "Clear filters" link. The table has a Fix column (warning symbol for a failed Dependabot fix, `?` when unknown, title as hover text), `dev` and `transitive` tags on the package, "no fix" when unpatched, and a sortable EPSS column (CVSS in its hover text). `fix_unknown_repos` drives a "Fix status unavailable for N repos" notice. The severity select is not in the GET form; a hidden input keeps the active severity. Filtering reloads the page ([ADR 0006](../adr/0006-ui-dark-console-overview.md), [ADR 0007](../adr/0007-dependabot-coverage-panel.md)).
 
 `style.css` defines colour tokens on `:root` (dark) and in `prefers-color-scheme: light`. `charts.js` reads them with `getComputedStyle` on load; `.chart-box` fixes the height and charts use `maintainAspectRatio: false`.
 
@@ -81,8 +81,8 @@ flowchart TD
     G --> H
 ```
 
-- `GitHubClient._get` is the only method that sends HTTP. Pages are capped at 50 per listing; 100 items per page.
-- `fetch_repo_alerts` never raises: one bad repo never breaks the page.
+- `GitHubClient._get` and `_post_query` (one shared `_request` path) are the only methods that send HTTP. `_post_query` only posts the constant `FIX_QUERY` to `/graphql` ([ADR 0010](../adr/0010-read-only-graphql.md)). Pages are capped at 50 per listing; 100 items per page.
+- `fetch_repo_alerts` never raises: one bad repo never breaks the page. After REST succeeds it calls `fetch_fix_failures` (GraphQL, cursor-paginated) and merges `FixStatus` by alert number; any GraphQL failure leaves that repo's alerts `unknown` and never fails the repo. Repos with no alerts skip the call.
 - After a rate limit, `GitHubClient.rate_limited` is sticky and remaining repos get `rate_limited` without further requests. Any 403 carrying `retry-after` counts as a rate limit (GitHub uses it for secondary limits), so the run halts rather than keep hitting the API.
 - A listing failure (for example a bad token on `/user/repos`) raises `FetchError` and the whole page shows the error.
 

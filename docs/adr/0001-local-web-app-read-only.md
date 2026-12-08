@@ -1,7 +1,7 @@
 # 0001. Local, read-only web app
 
 ## Status
-Accepted
+Accepted. Amended by [0010](0010-read-only-graphql.md).
 
 ## Context
 The user wants one view of Dependabot alerts across all owned repos, with sorting, filtering and charts. Options: a terminal table, a static HTML report, or a local web app.
