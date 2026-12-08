@@ -54,3 +54,28 @@ def repo_json(owner: str = "me", name: str = "app", **overrides: object) -> dict
     }
     data.update(overrides)
     return data
+
+
+GRAPHQL_URL = "https://api.github.com/graphql"
+
+
+def gql_node(number: object, title: str | None = None, *, error: object = None) -> dict:
+    """One `vulnerabilityAlerts` node; `title` set means a failed Dependabot update."""
+    if title is not None:
+        error = {"title": title, "errorType": "x", "body": "SECRET-BODY"}
+    return {"number": number, "dependabotUpdate": {"error": error} if error else None}
+
+
+def graphql_page(
+    nodes: list, has_next: bool = False, cursor: str | None = None
+) -> dict:
+    return {
+        "data": {
+            "repository": {
+                "vulnerabilityAlerts": {
+                    "pageInfo": {"hasNextPage": has_next, "endCursor": cursor},
+                    "nodes": nodes,
+                }
+            }
+        }
+    }

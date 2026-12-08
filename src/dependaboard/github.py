@@ -4,7 +4,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from http import HTTPStatus
 from urllib.parse import urlparse
@@ -12,10 +12,14 @@ from urllib.parse import urlparse
 import httpx
 
 from dependaboard.models import (
+    Alert,
+    FixFailure,
+    FixStatus,
     Repo,
     RepoResult,
     RepoStatus,
     Snapshot,
+    make_fix_failure,
     parse_alert,
     parse_repo,
 )
@@ -34,6 +38,16 @@ _MSG_UNEXPECTED = "Unexpected response from GitHub"
 _MSG_RATE_LIMITED = "GitHub rate limit reached"
 _RATELIMIT_HEADER = "x-ratelimit-remaining"
 _MS_PER_SECOND = 1000
+GRAPHQL_PATH = "/graphql"
+# The only GraphQL document this app sends. Read-only; variables carry all input.
+FIX_QUERY = """query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    vulnerabilityAlerts(first: 100, states: [OPEN], after: $cursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number dependabotUpdate { error { title errorType } } }
+    }
+  }
+}"""
 
 
 class FetchError(Exception):
@@ -123,13 +137,69 @@ class Progress:
         self.done += 1
 
 
+def _fix_node(node: object) -> tuple[int, FixFailure | None] | None:
+    """Alert number and its fix failure (None when the update has no error)."""
+    if not isinstance(node, dict):
+        return None
+    number = node.get("number")
+    if not isinstance(number, int) or isinstance(number, bool):
+        return None
+    update = node.get("dependabotUpdate")
+    error = update.get("error") if isinstance(update, dict) else None
+    if not isinstance(error, dict):
+        return number, None
+    return number, make_fix_failure(error.get("title"))
+
+
+def _read_fix_page(
+    data: dict[str, object], failures: dict[int, FixFailure | None]
+) -> str | None:
+    """Add one page of nodes to `failures`; return the next cursor, if any."""
+    repository = data.get("repository")
+    connection = (
+        repository.get("vulnerabilityAlerts") if isinstance(repository, dict) else None
+    )
+    if not isinstance(connection, dict) or not isinstance(
+        connection.get("nodes"), list
+    ):
+        raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
+    for node in connection["nodes"]:
+        parsed = _fix_node(node)
+        if parsed is not None:
+            failures[parsed[0]] = parsed[1]
+    page_info = connection.get("pageInfo")
+    if not isinstance(page_info, dict) or page_info.get("hasNextPage") is not True:
+        return None
+    cursor = page_info.get("endCursor")
+    return cursor if isinstance(cursor, str) else None
+
+
+def _merge_fix_status(
+    alerts: tuple[Alert, ...], failures: dict[int, FixFailure | None]
+) -> tuple[Alert, ...]:
+    merged: list[Alert] = []
+    for alert in alerts:
+        if alert.number not in failures:
+            merged.append(alert)
+            continue
+        failure = failures[alert.number]
+        status = FixStatus.OK if failure is None else FixStatus.FAILED
+        merged.append(replace(alert, fix_status=status, fix_failure=failure))
+    return tuple(merged)
+
+
 class GitHubClient:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
         self.rate_limited = False
 
-    async def _get(
-        self, url: str, params: Mapping[str, str | int] | None = None
+    async def _request(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: Mapping[str, str | int] | None = None,
+        json: Mapping[str, object] | None = None,
     ) -> httpx.Response:
         if self.rate_limited:
             raise FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
@@ -139,7 +209,7 @@ class GitHubClient:
             logger.warning("Invalid request URL")
             raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED) from exc
         try:
-            response = await self._client.get(url, params=params)
+            response = await self._client.request(method, url, params=params, json=json)
         except httpx.TimeoutException as exc:
             logger.warning("Timeout fetching %s", path)
             raise FetchError(RepoStatus.ERROR, "GitHub request timed out") from exc
@@ -149,7 +219,8 @@ class GitHubClient:
                 RepoStatus.ERROR, "Network error talking to GitHub"
             ) from exc
         logger.debug(
-            "GET %s -> %d (ratelimit remaining: %s)",
+            "%s %s -> %d (ratelimit remaining: %s)",
+            method,
             path,
             response.status_code,
             response.headers.get(_RATELIMIT_HEADER),
@@ -160,6 +231,32 @@ class GitHubClient:
                 self.rate_limited = True
             raise error
         return response
+
+    async def _get(
+        self, url: str, params: Mapping[str, str | int] | None = None
+    ) -> httpx.Response:
+        return await self._request("GET", url, params=params)
+
+    async def _post_query(
+        self, query: str, variables: Mapping[str, str | None]
+    ) -> dict[str, object]:
+        """Send a read-only GraphQL query and return its `data` object."""
+        response = await self._request(
+            "POST", GRAPHQL_PATH, json={"query": query, "variables": variables}
+        )
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED) from exc
+        if not isinstance(body, dict):
+            raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
+        if body.get("errors"):
+            logger.warning("GraphQL response carried errors")
+            raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
+        data = body.get("data")
+        if not isinstance(data, dict):
+            raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
+        return data
 
     async def _get_paginated(
         self, path: str, params: Mapping[str, str | int]
@@ -204,6 +301,43 @@ class GitHubClient:
             repos.append(repo)
         return repos
 
+    async def fetch_fix_failures(self, repo: Repo) -> dict[int, FixFailure | None]:
+        """Map each open alert number to its failed fix attempt, or None."""
+        failures: dict[int, FixFailure | None] = {}
+        cursor: str | None = None
+        for _ in range(MAX_PAGES):
+            data = await self._post_query(
+                FIX_QUERY,
+                {"owner": repo.owner, "name": repo.name, "cursor": cursor},
+            )
+            cursor = _read_fix_page(data, failures)
+            if cursor is None:
+                return failures
+        logger.warning(
+            "Stopped fix-status pagination for %s after %d pages",
+            repo.full_name,
+            MAX_PAGES,
+        )
+        return failures
+
+    async def _enrich(self, repo: Repo, alerts: tuple[Alert, ...]) -> tuple[Alert, ...]:
+        """Add fix status. Best effort: on any failure the alerts stay UNKNOWN."""
+        if not alerts:
+            return alerts
+        try:
+            failures = await self.fetch_fix_failures(repo)
+        except FetchError as err:
+            logger.warning(
+                "Fix status for %s unavailable: %s", repo.full_name, err.status.value
+            )
+            return alerts
+        except Exception:
+            logger.exception(
+                "Unexpected error fetching fix status for %s", repo.full_name
+            )
+            return alerts
+        return _merge_fix_status(alerts, failures)
+
     async def fetch_repo_alerts(self, repo: Repo) -> RepoResult:
         """Fetch open alerts for one repo. Never raises."""
         name = repo.full_name
@@ -220,7 +354,7 @@ class GitHubClient:
         except Exception:
             logger.exception("Unexpected error fetching alerts for %s", name)
             return RepoResult(name, RepoStatus.ERROR, (), "Unexpected error")
-        return RepoResult(name, RepoStatus.OK, alerts)
+        return RepoResult(name, RepoStatus.OK, await self._enrich(repo, alerts))
 
     async def fetch_snapshot(
         self,

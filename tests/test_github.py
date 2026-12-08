@@ -1,3 +1,4 @@
+import json
 import logging
 from datetime import timedelta
 
@@ -7,6 +8,7 @@ import respx
 
 from dependaboard import github
 from dependaboard.github import (
+    FIX_QUERY,
     FetchError,
     GitHubClient,
     Progress,
@@ -14,8 +16,14 @@ from dependaboard.github import (
     classify_error,
     is_allowed_next_url,
 )
-from dependaboard.models import Repo, RepoStatus, Snapshot
-from tests.conftest import alert_json, repo_json
+from dependaboard.models import FixStatus, Repo, RepoStatus, Snapshot
+from tests.conftest import (
+    GRAPHQL_URL,
+    alert_json,
+    gql_node,
+    graphql_page,
+    repo_json,
+)
 
 REPOS_URL = "https://api.github.com/user/repos"
 
@@ -314,6 +322,7 @@ async def test_fetch_repo_alerts_ok(caplog):
     route = respx.get(alerts_url("app")).respond(
         200, json=[alert_json(number=1), {"number": "bad"}, alert_json(number=2)]
     )
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1), gql_node(2)]))
     with caplog.at_level(logging.WARNING):
         async with build_client("t") as client:
             result = await GitHubClient(client).fetch_repo_alerts(make_repo())
@@ -379,6 +388,7 @@ async def test_one_repo_failure_does_not_affect_others():
     respx.get(alerts_url("a")).respond(200, json=[alert_json()])
     respx.get(alerts_url("b")).respond(500)
     respx.get(alerts_url("c")).respond(200, json=[alert_json()])
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
     async with build_client("t") as client:
         snap = await GitHubClient(client).fetch_snapshot(True, True)
     by_name = {r.repo: r for r in snap.results}
@@ -446,23 +456,10 @@ async def test_snapshot_results_sorted_by_repo_name():
 
 
 @respx.mock
-async def test_only_get_requests_are_sent():
-    respx.get(REPOS_URL).respond(
-        200, json=[repo_json(name="a"), repo_json(name="b"), repo_json(name="c")]
-    )
-    respx.get(url__startswith="https://api.github.com/repos/").respond(
-        200, json=[alert_json()]
-    )
-    async with build_client("t") as client:
-        await GitHubClient(client).fetch_snapshot(True, True)
-    assert len(respx.calls) == 4
-    assert all(call.request.method == "GET" for call in respx.calls)
-
-
-@respx.mock
 async def test_make_fetcher_returns_snapshot():
     respx.get(REPOS_URL).respond(200, json=[repo_json(name="a")])
     respx.get(alerts_url("a")).respond(200, json=[alert_json()])
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
     snap = await github.make_fetcher("t", True, True)()
     assert isinstance(snap, Snapshot)
     assert len(snap.alerts) == 1
@@ -489,6 +486,7 @@ async def test_fetch_snapshot_reports_progress():
         403, json={"message": "Dependabot alerts are disabled for this repository."}
     )
     respx.get(alerts_url("c")).respond(500)
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
     progress = Progress()
     async with build_client("t") as client:
         await GitHubClient(client).fetch_snapshot(True, True, progress)
@@ -502,3 +500,219 @@ async def test_make_fetcher_forwards_progress():
     progress = Progress()
     await github.make_fetcher("t", True, True, progress)()
     assert (progress.total, progress.done) == (1, 1)
+
+
+def _gql_body(call) -> dict:
+    return json.loads(call.request.content)
+
+
+@respx.mock
+async def test_fix_status_ok_failed_and_missing():
+    respx.get(alerts_url("app")).respond(
+        200, json=[alert_json(number=1), alert_json(number=2), alert_json(number=3)]
+    )
+    respx.post(GRAPHQL_URL).respond(
+        200, json=graphql_page([gql_node(1), gql_node(2, "Could not update")])
+    )
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    by_number = {a.number: a for a in result.alerts}
+    assert by_number[1].fix_status is FixStatus.OK
+    assert by_number[1].fix_failure is None
+    assert by_number[2].fix_status is FixStatus.FAILED
+    assert by_number[2].fix_failure is not None
+    assert by_number[2].fix_failure.title == "Could not update"
+    assert by_number[3].fix_status is FixStatus.UNKNOWN
+
+
+@respx.mock
+async def test_zero_alert_repo_skips_graphql():
+    respx.get(alerts_url("app")).respond(200, json=[])
+    gql = respx.post(GRAPHQL_URL).respond(200, json=graphql_page([]))
+    async with build_client("t") as client:
+        await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert gql.called is False
+
+
+@respx.mock
+async def test_graphql_variables_are_passed_not_interpolated():
+    respx.get(alerts_url("a.b-c")).respond(200, json=[alert_json()])
+    gql = respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
+    async with build_client("t") as client:
+        await GitHubClient(client).fetch_repo_alerts(make_repo("a.b-c"))
+    body = _gql_body(gql.calls[0])
+    assert body["variables"] == {"owner": "me", "name": "a.b-c", "cursor": None}
+    assert body["query"] == FIX_QUERY
+    assert "a.b-c" not in body["query"]
+
+
+@respx.mock
+async def test_fix_failures_paginate():
+    respx.get(alerts_url("app")).respond(
+        200, json=[alert_json(number=1), alert_json(number=2)]
+    )
+    gql = respx.post(GRAPHQL_URL).mock(
+        side_effect=[
+            httpx.Response(
+                200, json=graphql_page([gql_node(1)], has_next=True, cursor="C1")
+            ),
+            httpx.Response(200, json=graphql_page([gql_node(2, "Boom")])),
+        ]
+    )
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert [_gql_body(c)["variables"]["cursor"] for c in gql.calls] == [None, "C1"]
+    assert [a.fix_status for a in result.alerts] == [FixStatus.OK, FixStatus.FAILED]
+
+
+@respx.mock
+async def test_fix_failures_page_cap(monkeypatch, caplog):
+    monkeypatch.setattr(github, "MAX_PAGES", 3)
+    respx.get(alerts_url("app")).respond(200, json=[alert_json()])
+    gql = respx.post(GRAPHQL_URL).respond(
+        200, json=graphql_page([gql_node(1)], has_next=True, cursor="C")
+    )
+    with caplog.at_level(logging.WARNING):
+        async with build_client("t") as client:
+            await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert gql.call_count == 3
+    assert any("pages" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("flag", ["yes", 1, None, "true"])
+@respx.mock
+async def test_fix_failures_only_paginate_on_real_true(flag):
+    respx.get(alerts_url("app")).respond(200, json=[alert_json()])
+    page = graphql_page([gql_node(1)], cursor="C1")
+    page["data"]["repository"]["vulnerabilityAlerts"]["pageInfo"]["hasNextPage"] = flag
+    gql = respx.post(GRAPHQL_URL).respond(200, json=page)
+    async with build_client("t") as client:
+        await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert gql.call_count == 1
+
+
+_ERR = "SECRET-ERROR-TEXT"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, json={"errors": [{"message": _ERR}]}),
+        httpx.Response(
+            200,
+            json={**graphql_page([gql_node(1)]), "errors": [{"message": _ERR}]},
+        ),
+        httpx.Response(200, json={"data": None}),
+        httpx.Response(200, json={"data": {"repository": None}}),
+        httpx.Response(200, content=b"not json"),
+        httpx.Response(200, json=[]),
+        httpx.Response(401),
+        httpx.Response(403),
+        httpx.Response(500),
+        httpx.ReadTimeout("slow"),
+    ],
+    ids=[
+        "errors",
+        "partial-data-with-errors",
+        "no-data",
+        "no-repository",
+        "bad-json",
+        "json-list",
+        "401",
+        "403",
+        "500",
+        "timeout",
+    ],
+)
+@respx.mock
+async def test_graphql_failure_leaves_unknown_and_keeps_rest(response, caplog):
+    respx.get(alerts_url("app")).respond(200, json=[alert_json()])
+    if isinstance(response, Exception):
+        respx.post(GRAPHQL_URL).mock(side_effect=response)
+    else:
+        respx.post(GRAPHQL_URL).mock(return_value=response)
+    with caplog.at_level(logging.DEBUG):
+        async with build_client("tok-123") as client:
+            result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.OK
+    assert [a.fix_status for a in result.alerts] == [FixStatus.UNKNOWN]
+    assert "me/app" in caplog.text
+    assert _ERR not in caplog.text
+    assert "tok-123" not in caplog.text
+
+
+@respx.mock
+async def test_graphql_rate_limit_sets_flag_and_later_repos_report_it():
+    respx.get(alerts_url("a")).respond(200, json=[alert_json()])
+    respx.get(alerts_url("b")).respond(200, json=[alert_json()])
+    respx.post(GRAPHQL_URL).respond(403, headers={"x-ratelimit-remaining": "0"})
+    async with build_client("t") as client:
+        gh = GitHubClient(client)
+        first = await gh.fetch_repo_alerts(make_repo("a"))
+        second = await gh.fetch_repo_alerts(make_repo("b"))
+        assert gh.rate_limited is True
+    assert first.status is RepoStatus.OK
+    assert [a.fix_status for a in first.alerts] == [FixStatus.UNKNOWN]
+    assert second.status is RepoStatus.RATE_LIMITED
+
+
+@respx.mock
+async def test_hostile_title_truncated_and_body_never_kept(caplog):
+    respx.get(alerts_url("app")).respond(200, json=[alert_json()])
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1, "x" * 10_000)]))
+    with caplog.at_level(logging.DEBUG):
+        async with build_client("t") as client:
+            result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    failure = result.alerts[0].fix_failure
+    assert failure is not None
+    assert len(failure.title) == 200
+    assert "SECRET-BODY" not in repr(result)
+    assert "SECRET-BODY" not in caplog.text
+
+
+@respx.mock
+async def test_malformed_nodes_skipped():
+    respx.get(alerts_url("app")).respond(
+        200, json=[alert_json(number=1), alert_json(number=4), alert_json(number=5)]
+    )
+    nodes = [
+        None,
+        "x",
+        {"number": "1"},
+        {"number": True},
+        gql_node(4, error="oops"),
+        gql_node(5, error={"title": 7}),
+    ]
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page(nodes))
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    by_number = {a.number: a for a in result.alerts}
+    assert by_number[1].fix_status is FixStatus.UNKNOWN  # {"number": True} is not 1
+    assert by_number[4].fix_status is FixStatus.OK
+    assert by_number[5].fix_status is FixStatus.FAILED
+    assert by_number[5].fix_failure is not None
+    assert by_number[5].fix_failure.title == "Dependabot update failed"
+
+
+@respx.mock
+async def test_only_get_and_read_only_graphql_requests_are_sent():
+    respx.get(REPOS_URL).respond(
+        200, json=[repo_json(name="a"), repo_json(name="b"), repo_json(name="c")]
+    )
+    respx.get(url__startswith="https://api.github.com/repos/").respond(
+        200, json=[alert_json()]
+    )
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
+    async with build_client("t") as client:
+        await GitHubClient(client).fetch_snapshot(True, True)
+    assert len(respx.calls) == 7
+    for call in respx.calls:
+        if call.request.method == "GET":
+            continue
+        assert call.request.method == "POST"
+        assert str(call.request.url) == GRAPHQL_URL
+        body = _gql_body(call)
+        assert body["query"] == FIX_QUERY
+        assert body["query"].lstrip().startswith("query")
+        assert "mutation" not in body["query"].lower()
+        assert set(body["variables"]) == {"owner", "name", "cursor"}
