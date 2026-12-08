@@ -716,3 +716,19 @@ async def test_only_get_and_read_only_graphql_requests_are_sent():
         assert body["query"].lstrip().startswith("query")
         assert "mutation" not in body["query"].lower()
         assert set(body["variables"]) == {"owner", "name", "cursor"}
+
+
+@respx.mock
+async def test_unexpected_fix_status_error_leaves_unknown(monkeypatch, caplog):
+    respx.get(alerts_url("app")).respond(200, json=[alert_json()])
+
+    async def boom(self, repo):
+        raise RuntimeError
+
+    monkeypatch.setattr(GitHubClient, "fetch_fix_failures", boom)
+    with caplog.at_level(logging.WARNING):
+        async with build_client("t") as client:
+            result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.OK
+    assert [a.fix_status for a in result.alerts] == [FixStatus.UNKNOWN]
+    assert "Unexpected error fetching fix status for me/app" in caplog.text
