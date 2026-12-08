@@ -85,7 +85,10 @@ def _origin_of(url: str) -> str | None:
 def is_same_origin(request: Request, settings: Settings) -> bool:
     """CSRF guard: Origin, else Sec-Fetch-Site, else Referer; never raises."""
     origin = request.headers.get("origin")
-    if origin is not None:
+    # Browsers send "Origin: null" on same-origin POSTs under Referrer-Policy:
+    # no-referrer, so a null origin defers to Sec-Fetch-Site (set by the browser,
+    # not forgeable by pages), which is "cross-site" for a sandboxed attacker page.
+    if origin is not None and origin != "null":
         return origin in settings.allowed_origins
     fetch_site = request.headers.get("sec-fetch-site")
     if fetch_site is not None:

@@ -314,6 +314,8 @@ def test_docs_and_openapi_disabled(client: TestClient, path: str) -> None:
     [
         {"Origin": "http://evil.com"},
         {"Origin": "null"},
+        {"Origin": "null", "Sec-Fetch-Site": "cross-site"},
+        {"Origin": "null", "Sec-Fetch-Site": "same-site"},
         {},
         {"Sec-Fetch-Site": "cross-site"},
         {"Referer": "http://evil.com/"},
@@ -333,6 +335,7 @@ def test_refresh_csrf_rejected(
     "headers",
     [
         {"Origin": "http://localhost:8000"},
+        {"Origin": "null", "Sec-Fetch-Site": "same-origin"},
         {"Sec-Fetch-Site": "same-origin"},
         {"Referer": "http://127.0.0.1:8000/"},
     ],
