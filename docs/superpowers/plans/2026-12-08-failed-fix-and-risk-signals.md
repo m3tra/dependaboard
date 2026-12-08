@@ -140,7 +140,6 @@ query($owner: String!, $name: String!, $cursor: String) {
   - `test_sort_epss_desc_and_asc_none_last`: alerts with epss `0.5`, `None`, `2.0`, `None`: desc order `2.0, 0.5, None, None`; asc `0.5, 2.0, None, None`; ties between the Nones are deterministic.
   - `test_sort_epss_in_query_roundtrip`: `parse_view_params({"sort": "epss"})` yields `SortKey.EPSS`; `sort_href` from another column gives `sort=epss` with descending default; unknown sort value still falls back to default.
   - `test_fix_unknown_repo_count`: two alerts UNKNOWN in one repo plus one in another plus one `OK`/`FAILED` repo gives `2`; empty gives `0`.
-  - In `tests/test_app.py`: `test_index_context_has_fix_unknown_repos` rendering with a stub snapshot (assert the number through the rendered notice is Task 4; here assert only via a context-level helper test if the file exposes one, otherwise skip this and rely on Task 4).
 - [ ] **Step 2: Run to verify failure**
   Run: `uv run pytest tests/test_view.py -q`
   Expected: FAIL
