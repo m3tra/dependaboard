@@ -1,13 +1,18 @@
 [project]
 name = "dependaboard"
 version = "0.1.0"
-description = "Add your description here"
+description = "Local read-only dashboard for Dependabot alerts across your GitHub repos"
 readme = "README.md"
 authors = [
     { name = "m3tra", email = "m3tra1337@gmail.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "fastapi>=0.165.2",
+    "httpx>=0.29.0",
+    "jinja2>=3.1.6",
+    "uvicorn>=0.56.0",
+]
 
 [project.scripts]
 dependaboard = "dependaboard:main"
@@ -15,3 +20,39 @@ dependaboard = "dependaboard:main"
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "respx>=0.23.1",
+    "ruff>=0.17.6",
+    "ty>=1.3.0",
+]
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF", "PT"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.coverage.run]
+branch = true
+source = ["dependaboard"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
