@@ -12,8 +12,8 @@ from dependaboard.github import (
     classify_error,
     is_allowed_next_url,
 )
-from dependaboard.models import RepoStatus
-from tests.conftest import repo_json
+from dependaboard.models import Repo, RepoStatus, Snapshot
+from tests.conftest import alert_json, repo_json
 
 REPOS_URL = "https://api.github.com/user/repos"
 
@@ -297,3 +297,150 @@ async def test_get_invalid_url_becomes_fetch_error():
         with pytest.raises(FetchError) as exc:
             await GitHubClient(client)._get("https://api.github.com:bad/x")
     assert exc.value.status is RepoStatus.ERROR
+
+
+def alerts_url(name: str, owner: str = "me") -> str:
+    return f"https://api.github.com/repos/{owner}/{name}/dependabot/alerts"
+
+
+def make_repo(name: str = "app", owner: str = "me") -> Repo:
+    return Repo(owner=owner, name=name, fork=False, archived=False)
+
+
+@respx.mock
+async def test_fetch_repo_alerts_ok(caplog):
+    route = respx.get(alerts_url("app")).respond(
+        200, json=[alert_json(number=1), {"number": "bad"}, alert_json(number=2)]
+    )
+    with caplog.at_level(logging.WARNING):
+        async with build_client("t") as client:
+            result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.OK
+    assert result.repo == "me/app"
+    assert [a.number for a in result.alerts] == [1, 2]
+    assert route.calls[0].request.url.params["state"] == "open"
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+@respx.mock
+async def test_fetch_repo_alerts_empty_ok():
+    respx.get(alerts_url("app")).respond(200, json=[])
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.OK
+    assert result.alerts == ()
+
+
+@respx.mock
+async def test_fetch_repo_alerts_disabled(caplog):
+    respx.get(alerts_url("app")).respond(
+        403, json={"message": "Dependabot alerts are disabled for this repository."}
+    )
+    with caplog.at_level(logging.WARNING):
+        async with build_client("t") as client:
+            result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.ALERTS_DISABLED
+    assert result.alerts == ()
+    assert "me/app" in caplog.text
+
+
+@respx.mock
+async def test_fetch_repo_alerts_unexpected_exception_becomes_error(monkeypatch):
+    respx.get(alerts_url("app")).respond(200, json=[alert_json()])
+
+    def boom(raw, repo):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(github, "parse_alert", boom)
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.ERROR
+    assert result.message == "Unexpected error"
+    assert result.alerts == ()
+
+
+@respx.mock
+async def test_one_repo_failure_does_not_affect_others():
+    respx.get(REPOS_URL).respond(
+        200, json=[repo_json(name="a"), repo_json(name="b"), repo_json(name="c")]
+    )
+    respx.get(alerts_url("a")).respond(200, json=[alert_json()])
+    respx.get(alerts_url("b")).respond(500)
+    respx.get(alerts_url("c")).respond(200, json=[alert_json()])
+    async with build_client("t") as client:
+        snap = await GitHubClient(client).fetch_snapshot(True, True)
+    by_name = {r.repo: r for r in snap.results}
+    assert by_name["me/a"].status is RepoStatus.OK
+    assert len(by_name["me/a"].alerts) == 1
+    assert by_name["me/b"].status is RepoStatus.ERROR
+    assert by_name["me/c"].status is RepoStatus.OK
+    assert len(by_name["me/c"].alerts) == 1
+
+
+@respx.mock
+async def test_rate_limit_short_circuits_remaining_repos(monkeypatch):
+    monkeypatch.setattr(github, "CONCURRENCY", 1)
+    respx.get(REPOS_URL).respond(
+        200, json=[repo_json(name="a"), repo_json(name="b"), repo_json(name="c")]
+    )
+    first = respx.get(alerts_url("a")).respond(429)
+    second = respx.get(alerts_url("b")).respond(200, json=[])
+    third = respx.get(alerts_url("c")).respond(200, json=[])
+    async with build_client("t") as client:
+        snap = await GitHubClient(client).fetch_snapshot(True, True)
+    assert [r.status for r in snap.results] == [RepoStatus.RATE_LIMITED] * 3
+    assert first.call_count == 1
+    assert second.called is False
+    assert third.called is False
+
+
+@respx.mock
+async def test_snapshot_with_no_repos():
+    respx.get(REPOS_URL).respond(200, json=[])
+    async with build_client("t") as client:
+        snap = await GitHubClient(client).fetch_snapshot(True, True)
+    assert snap.results == ()
+    assert snap.fetched_at.tzinfo is not None
+
+
+@respx.mock
+async def test_snapshot_listing_failure_propagates():
+    respx.get(REPOS_URL).respond(401)
+    async with build_client("t") as client:
+        with pytest.raises(FetchError) as exc:
+            await GitHubClient(client).fetch_snapshot(True, True)
+    assert exc.value.status is RepoStatus.FORBIDDEN
+
+
+@respx.mock
+async def test_snapshot_results_sorted_by_repo_name():
+    respx.get(REPOS_URL).respond(
+        200, json=[repo_json(name="z"), repo_json(name="a"), repo_json(name="m")]
+    )
+    respx.get(url__startswith="https://api.github.com/repos/").respond(200, json=[])
+    async with build_client("t") as client:
+        snap = await GitHubClient(client).fetch_snapshot(True, True)
+    assert [r.repo for r in snap.results] == ["me/a", "me/m", "me/z"]
+
+
+@respx.mock
+async def test_only_get_requests_are_sent():
+    respx.get(REPOS_URL).respond(
+        200, json=[repo_json(name="a"), repo_json(name="b"), repo_json(name="c")]
+    )
+    respx.get(url__startswith="https://api.github.com/repos/").respond(
+        200, json=[alert_json()]
+    )
+    async with build_client("t") as client:
+        await GitHubClient(client).fetch_snapshot(True, True)
+    assert len(respx.calls) == 4
+    assert all(call.request.method == "GET" for call in respx.calls)
+
+
+@respx.mock
+async def test_make_fetcher_returns_snapshot():
+    respx.get(REPOS_URL).respond(200, json=[repo_json(name="a")])
+    respx.get(alerts_url("a")).respond(200, json=[alert_json()])
+    snap = await github.make_fetcher("t", True, True)()
+    assert isinstance(snap, Snapshot)
+    assert len(snap.alerts) == 1

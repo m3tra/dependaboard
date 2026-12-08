@@ -1,13 +1,23 @@
 """Read-only GitHub client. `GitHubClient._get` is the only method that sends HTTP."""
 
+import asyncio
 import logging
-from collections.abc import Mapping
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC, datetime
 from http import HTTPStatus
 from urllib.parse import urlparse
 
 import httpx
 
-from dependaboard.models import Repo, RepoStatus, parse_repo
+from dependaboard.models import (
+    Repo,
+    RepoResult,
+    RepoStatus,
+    Snapshot,
+    parse_alert,
+    parse_repo,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +32,7 @@ _HTTPS_PORT = 443
 _MSG_UNEXPECTED = "Unexpected response from GitHub"
 _MSG_RATE_LIMITED = "GitHub rate limit reached"
 _RATELIMIT_HEADER = "x-ratelimit-remaining"
+_MS_PER_SECOND = 1000
 
 
 class FetchError(Exception):
@@ -176,3 +187,57 @@ class GitHubClient:
                 continue
             repos.append(repo)
         return repos
+
+    async def fetch_repo_alerts(self, repo: Repo) -> RepoResult:
+        """Fetch open alerts for one repo. Never raises."""
+        name = repo.full_name
+        try:
+            raw = await self._get_paginated(
+                f"/repos/{repo.owner}/{repo.name}/dependabot/alerts",
+                {"state": "open"},
+            )
+            parsed = (parse_alert(entry, name) for entry in raw)
+            alerts = tuple(alert for alert in parsed if alert is not None)
+        except FetchError as err:
+            logger.warning("Alerts for %s unavailable: %s", name, err.status.value)
+            return RepoResult(name, err.status, (), err.message)
+        except Exception:
+            logger.exception("Unexpected error fetching alerts for %s", name)
+            return RepoResult(name, RepoStatus.ERROR, (), "Unexpected error")
+        return RepoResult(name, RepoStatus.OK, alerts)
+
+    async def fetch_snapshot(
+        self, include_forks: bool, include_archived: bool
+    ) -> Snapshot:
+        started = time.perf_counter()
+        logger.info("Snapshot fetch started")
+        repos = await self.list_owned_repos(include_forks, include_archived)
+        semaphore = asyncio.Semaphore(CONCURRENCY)
+
+        async def limited(repo: Repo) -> RepoResult:
+            async with semaphore:
+                return await self.fetch_repo_alerts(repo)
+
+        results = await asyncio.gather(*(limited(repo) for repo in repos))
+        ordered = tuple(sorted(results, key=lambda r: r.repo))
+        snapshot = Snapshot(ordered, datetime.now(UTC))
+        logger.info(
+            "Snapshot fetch finished: %d repos, %d alerts, %d ms",
+            len(ordered),
+            len(snapshot.alerts),
+            (time.perf_counter() - started) * _MS_PER_SECOND,
+        )
+        return snapshot
+
+
+type Fetcher = Callable[[], Awaitable[Snapshot]]
+
+
+def make_fetcher(token: str, include_forks: bool, include_archived: bool) -> Fetcher:
+    async def fetch() -> Snapshot:
+        async with build_client(token) as client:
+            return await GitHubClient(client).fetch_snapshot(
+                include_forks, include_archived
+            )
+
+    return fetch
