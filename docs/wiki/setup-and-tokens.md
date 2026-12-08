@@ -19,7 +19,7 @@ Resolution order (see ADR 0003): env var, `.env`, `gh`.
 
 ```bash
 export GITHUB_TOKEN=github_pat_...
-# or, in a git-ignored .env next to where you run the command:
+# or copy the template (cp .env.example .env) and fill in, git-ignored, next to where you run the command:
 GITHUB_TOKEN=github_pat_...
 # or another path:
 uv run dependaboard --env-file ~/secrets/dependaboard.env
@@ -33,7 +33,7 @@ If neither is set and `gh` is installed, `gh auth token` is used and a warning i
 
 ## Malformed token
 
-Whatever the source (env var, `.env` or `gh`), the token is stripped and must be non-empty, printable and free of whitespace. Otherwise the CLI stops with `GITHUB_TOKEN is malformed (contains whitespace or control characters)` and exit code 2. It does not fall through to the next source, and the message never shows the token. Typical causes are a pasted line break, a stray space inside the value or a multi-line quoted value in `.env`. Values in `.env` are taken literally: `${VAR}` is not expanded.
+Whatever the source (env var, `.env` or `gh`), the token is stripped and must be non-empty, printable and free of whitespace. Otherwise the CLI stops with `GitHub token is malformed (contains whitespace or control characters)` and exit code 2. It does not fall through to the next source, and the message never shows the token. Typical causes are a pasted line break, a stray space inside the value or a multi-line quoted value in `.env`. Values in `.env` are taken literally: `${VAR}` is not expanded.
 
 ## Failure
 

@@ -12,6 +12,7 @@ wheels/
 # Secrets
 .env
 .env.*
+!.env.example
 
 # Tooling output
 .coverage

@@ -20,7 +20,7 @@ Create a fine-grained personal access token at <https://github.com/settings/pers
 Then provide it in one of these ways. The first match wins:
 
 1. Environment variable: `export GITHUB_TOKEN=github_pat_...`
-2. A git-ignored `.env` file in the working directory containing `GITHUB_TOKEN=...`. Use `--env-file PATH` to point elsewhere. The file is read directly and never loaded into `os.environ`.
+2. A git-ignored `.env` file in the working directory containing `GITHUB_TOKEN=...` (start from `cp .env.example .env`). Use `--env-file PATH` to point elsewhere. The file is read directly and never loaded into `os.environ`.
 3. Fallback: the `gh` CLI (`gh auth token`). Its token usually has broader scopes than needed, so dependaboard logs a warning. Prefer options 1 or 2.
 
 A classic token needs the `security_events` scope (or `repo` for private repos). With `gh`, run `gh auth refresh -s security_events`.
