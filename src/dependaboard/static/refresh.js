@@ -12,13 +12,27 @@
     return;
   }
   const button = form.querySelector("button");
+  const cancel = document.getElementById("refresh-cancel");
 
   function show(message) {
     text.textContent = message;
   }
 
+  function setCancel(visible) {
+    if (cancel) {
+      cancel.hidden = !visible;
+      cancel.disabled = false;
+    }
+  }
+
+  // Set once the UI has reported a failure, so a poll still in flight cannot
+  // overwrite that message; cleared when a new refresh starts.
+  let stopped = false;
+
   function fail(message) {
+    stopped = true;
     show(message);
+    setCancel(false);
     if (button) {
       button.disabled = false;
     }
@@ -42,10 +56,15 @@
         return response.json();
       })
       .then(function (status) {
+        if (stopped) {
+          return;
+        }
         if (status.state === "done") {
           window.location.reload();
         } else if (status.state === "error") {
           fail("Refresh failed: " + (status.message || "unknown error"));
+        } else if (status.state === "cancelled") {
+          fail("Refresh cancelled");
         } else if (status.state === "running") {
           render(status);
           window.setTimeout(function () {
@@ -56,6 +75,9 @@
         }
       })
       .catch(function () {
+        if (stopped) {
+          return;
+        }
         if (failures + 1 >= MAX_POLL_FAILURES) {
           fail("Refresh failed, check the server");
           return;
@@ -66,12 +88,30 @@
       });
   }
 
+  if (cancel) {
+    cancel.addEventListener("click", function () {
+      cancel.disabled = true;
+      window
+        .fetch("/refresh/cancel", { method: "POST", headers: { Accept: "application/json" } })
+        .then(function (response) {
+          if (!response.ok) {
+            throw new Error("cancel " + response.status);
+          }
+        })
+        .catch(function () {
+          fail("Cancel failed, check the server");
+        });
+    });
+  }
+
   form.addEventListener("submit", function (event) {
     event.preventDefault();
     if (button) {
       button.disabled = true;
     }
+    stopped = false;
     region.hidden = false;
+    setCancel(true);
     bar.max = 1;
     bar.value = 0;
     show("Starting refresh…");

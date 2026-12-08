@@ -21,7 +21,13 @@ const nodes = {
   "refresh-status": el({}),
   "refresh-progress": el({}),
   "refresh-text": el({}),
+  "refresh-cancel": el({
+    disabled: false,
+    listeners: {},
+    addEventListener(name, fn) { this.listeners[name] = fn; },
+  }),
 };
+let cancelled = false;
 
 const statuses = {
   done: [{ state: "running", done: 1, total: 4 }, { state: "done", done: 4, total: 4 }],
@@ -29,6 +35,9 @@ const statuses = {
   zero: [{ state: "running", done: 0, total: 0 }, { state: "done", done: 0, total: 0 }],
   idle: [{ state: "idle", done: 0, total: 0 }],
   progress: [{ state: "running", done: 3, total: 10 }, { state: "done", done: 10, total: 10 }],
+  cancel: [{ state: "running", done: 1, total: 4 }],
+  "cancel-fails": [{ state: "running", done: 1, total: 4 }],
+  "cancel-race": [{ state: "running", done: 1, total: 4 }, { state: "done", done: 4, total: 4 }],
 }[scenario] ?? [];
 let statusIndex = 0;
 
@@ -38,10 +47,17 @@ function fakeFetch(url) {
     const status = scenario === "start-fails" ? 403 : 202;
     return Promise.resolve({ ok: status === 202, status, json: async () => ({}) });
   }
+  if (url === "/refresh/cancel") {
+    const status = scenario === "cancel-fails" ? 403 : 200;
+    cancelled = status === 200 && scenario !== "cancel-race";
+    return Promise.resolve({ ok: status === 200, status, json: async () => ({}) });
+  }
   if (scenario === "poll-fails") {
     return Promise.reject(new Error("network"));
   }
-  const next = statuses[Math.min(statusIndex, statuses.length - 1)];
+  const next = cancelled
+    ? { state: "cancelled", done: 1, total: 4 }
+    : statuses[Math.min(statusIndex, statuses.length - 1)];
   statusIndex += 1;
   return Promise.resolve({ ok: true, status: 200, json: async () => next });
 }
@@ -65,13 +81,20 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 if (form.listeners.submit) {
   let prevented = false;
   form.listeners.submit({ preventDefault: () => { prevented = true; } });
+  const cancelBtn = nodes["refresh-cancel"];
+  log.cancelShownOnStart = cancelBtn.hidden === false;
   for (let i = 0; i < 40; i += 1) {
     await settle();
-    while (timers.length) { timers.shift()(); await settle(); }
+    if (scenario.startsWith("cancel") && i === 3) {
+      cancelBtn.listeners.click();
+    }
+    for (const tick of timers.splice(0)) { tick(); await settle(); }
   }
   log.prevented = prevented;
 }
 log.listener = Boolean(form.listeners.submit);
+log.cancelHidden = nodes["refresh-cancel"].hidden;
+log.cancelDisabled = nodes["refresh-cancel"].disabled;
 log.text = nodes["refresh-text"].textContent;
 log.buttonDisabled = button.disabled;
 log.regionHidden = nodes["refresh-status"].hidden;

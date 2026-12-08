@@ -144,6 +144,7 @@ def test_hex_colours_only_in_root_blocks():
         ".refresh-status",
         ".refresh-progress",
         ".refresh-text",
+        ".refresh-cancel",
         ".coverage-strip",
         ".coverage-bar",
         ".coverage-legend",

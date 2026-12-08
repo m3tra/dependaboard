@@ -109,6 +109,10 @@ def is_same_origin(request: Request, settings: Settings) -> bool:
     return _origin_of(referer) in settings.allowed_origins
 
 
+class RefreshCancelled(Exception):
+    """The shared fetch was cancelled by the user while a caller waited on it."""
+
+
 class SnapshotCache:
     """Holds the latest snapshot; concurrent refreshes collapse into one fetch."""
 
@@ -134,6 +138,9 @@ class SnapshotCache:
             self.state, self.message = "error", err.message
             raise
         except asyncio.CancelledError:
+            # A newer fetch may already own the state; only the current one reports.
+            if asyncio.current_task() is self._inflight:
+                self.state, self.message = "cancelled", ""
             raise
         except Exception:
             log.exception("Refresh crashed")
@@ -156,12 +163,33 @@ class SnapshotCache:
 
     async def refresh(self) -> Snapshot:
         """Fetch once; callers that arrive mid-fetch share its result or error."""
-        # shield: cancelling one waiter must not cancel the fetch the others share.
-        return await asyncio.shield(self._ensure_fetch())
+        task = self._ensure_fetch()
+        try:
+            # shield: cancelling one waiter must not cancel the shared fetch.
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # Fetch cancelled under a live waiter: report it. A cancelled waiter
+            # (its own task is being cancelled) must keep propagating.
+            current = asyncio.current_task()
+            if task.cancelled() and not (current and current.cancelling()):
+                raise RefreshCancelled from None
+            raise
 
     def start_refresh(self) -> None:
         """Start a fetch in the background; a running one is not restarted."""
         self._ensure_fetch()
+
+    def cancel(self) -> bool:
+        """Cancel the running fetch, if any; the previous snapshot is kept."""
+        task = self._inflight
+        if task is None or task.done():
+            return False
+        self.state, self.message = "cancelled", ""
+        task.cancel()
+        # Detach now so a refresh started right away gets a fresh fetch instead of
+        # joining this dying one.
+        self._inflight = None
+        return True
 
     async def aclose(self) -> None:
         """Cancel a running fetch (app shutdown)."""
@@ -254,9 +282,66 @@ def _add_progress_routes(app: FastAPI, settings: Settings) -> None:
         app.state.cache.start_refresh()
         return JSONResponse(app.state.cache.status(), status_code=HTTPStatus.ACCEPTED)
 
+    @app.post("/refresh/cancel")
+    async def refresh_cancel(request: Request) -> Response:
+        if not is_same_origin(request, settings):
+            log.warning("Rejected cross-origin POST %r", request.url.path)
+            return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
+        app.state.cache.cancel()
+        return JSONResponse(app.state.cache.status())
+
     @app.get("/refresh/status")
     async def refresh_status() -> Response:
         return JSONResponse(app.state.cache.status())
+
+
+def _add_page_routes(
+    app: FastAPI,
+    settings: Settings,
+    templates: Jinja2Templates,
+    clock: Callable[[], datetime],
+) -> None:
+    def error_page(request: Request, err: FetchError) -> Response:
+        hint = AUTH_HINT if err.status is RepoStatus.FORBIDDEN else ""
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {"message": err.message, "hint": hint},
+            status_code=HTTPStatus.BAD_GATEWAY,
+        )
+
+    def cancelled_page(request: Request) -> Response:
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {"message": "Refresh cancelled. Retry to load the alerts.", "hint": ""},
+            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+        )
+
+    @app.get("/")
+    async def index(request: Request) -> Response:
+        try:
+            snapshot = await app.state.cache.get()
+        except FetchError as err:
+            return error_page(request, err)
+        except RefreshCancelled:
+            return cancelled_page(request)
+        return templates.TemplateResponse(
+            request, "index.html", _index_context(snapshot, request, clock())
+        )
+
+    @app.post("/refresh")
+    async def refresh(request: Request) -> Response:
+        if not is_same_origin(request, settings):
+            log.warning("Rejected cross-origin POST %r", request.url.path)
+            return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
+        try:
+            await app.state.cache.refresh()
+        except FetchError as err:
+            return error_page(request, err)
+        except RefreshCancelled:
+            pass
+        return RedirectResponse("/", status_code=HTTPStatus.SEE_OTHER)
 
 
 def create_app(
@@ -281,36 +366,7 @@ def create_app(
     )
     templates = Jinja2Templates(env=env)
 
-    def error_page(request: Request, err: FetchError) -> Response:
-        hint = AUTH_HINT if err.status is RepoStatus.FORBIDDEN else ""
-        return templates.TemplateResponse(
-            request,
-            "error.html",
-            {"message": err.message, "hint": hint},
-            status_code=HTTPStatus.BAD_GATEWAY,
-        )
-
-    @app.get("/")
-    async def index(request: Request) -> Response:
-        try:
-            snapshot = await app.state.cache.get()
-        except FetchError as err:
-            return error_page(request, err)
-        return templates.TemplateResponse(
-            request, "index.html", _index_context(snapshot, request, clock())
-        )
-
-    @app.post("/refresh")
-    async def refresh(request: Request) -> Response:
-        if not is_same_origin(request, settings):
-            log.warning("Rejected cross-origin POST %r", request.url.path)
-            return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
-        try:
-            await app.state.cache.refresh()
-        except FetchError as err:
-            return error_page(request, err)
-        return RedirectResponse("/", status_code=HTTPStatus.SEE_OTHER)
-
+    _add_page_routes(app, settings, templates, clock)
     _add_progress_routes(app, settings)
 
     @app.exception_handler(Exception)

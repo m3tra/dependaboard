@@ -450,6 +450,14 @@ th[aria-sort="descending"] .sort::after {
   white-space: nowrap;
 }
 
+.refresh-cancel {
+  flex: none;
+}
+
+.refresh-cancel[hidden] {
+  display: none;
+}
+
 .coverage-strip {
   display: flex;
   flex-wrap: wrap;

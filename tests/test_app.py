@@ -5,6 +5,7 @@ import re
 import time
 from datetime import UTC, datetime, timedelta, timezone
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from starlette.requests import Request
@@ -13,6 +14,7 @@ from dependaboard.app import (
     ALLOWED_HOSTS,
     GENERIC_ERROR,
     SECURITY_HEADERS,
+    RefreshCancelled,
     Settings,
     SnapshotCache,
     create_app,
@@ -1246,3 +1248,187 @@ async def test_unexpected_fetch_crash_reports_generic_error() -> None:
         await cache.refresh()
     assert cache.state == "error"
     assert cache.message == GENERIC_ERROR
+
+
+# --- cancel --------------------------------------------------------------
+
+
+async def test_cancel_stops_running_fetch_and_keeps_old_snapshot(
+    snapshot: Snapshot,
+) -> None:
+    outcomes = [snapshot, None]
+    gate = asyncio.Event()
+
+    async def fetcher() -> Snapshot:
+        outcome = outcomes.pop(0)
+        if outcome is None:
+            await gate.wait()
+        return snapshot
+
+    cache = SnapshotCache(fetcher)
+    await cache.refresh()
+    cache.start_refresh()
+    await asyncio.sleep(0)
+    assert cache.cancel() is True
+    assert cache.state == "cancelled"
+    assert await cache.get() == snapshot
+
+
+async def test_cancel_when_nothing_running_is_a_noop(snapshot: Snapshot) -> None:
+    cache = SnapshotCache(Stub(snapshot))
+    assert cache.cancel() is False
+    assert cache.state == "idle"
+    await cache.refresh()
+    assert cache.cancel() is False
+    assert cache.state == "done"
+
+
+async def test_waiters_get_refresh_cancelled_when_fetch_is_cancelled(
+    snapshot: Snapshot,
+) -> None:
+    cache = SnapshotCache(Gate(snapshot))
+    waiter = asyncio.create_task(cache.refresh())
+    await asyncio.sleep(0)
+    cache.cancel()
+    with pytest.raises(RefreshCancelled):
+        await waiter
+
+
+async def test_cancelling_a_waiter_itself_still_raises_cancelled_error(
+    snapshot: Snapshot,
+) -> None:
+    cache = SnapshotCache(Gate(snapshot))
+    waiter = asyncio.create_task(cache.refresh())
+    await asyncio.sleep(0)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    assert cache.state == "running"
+    await cache.aclose()
+
+
+async def test_refresh_works_again_after_a_cancel(snapshot: Snapshot) -> None:
+    calls = 0
+    gate = asyncio.Event()
+
+    async def fetcher() -> Snapshot:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await gate.wait()
+        return snapshot
+
+    cache = SnapshotCache(fetcher)
+    cache.start_refresh()
+    await asyncio.sleep(0)
+    cache.cancel()
+    assert await cache.refresh() == snapshot
+    assert (calls, cache.state) == (2, "done")
+
+
+def test_cancel_endpoint_cancels_running_refresh(snapshot: Snapshot) -> None:
+    gate = Gate(snapshot)
+    with TestClient(create_app(gate, Settings(port=8000)), base_url=BASE_URL) as client:
+        client.post("/refresh/start", headers={"Origin": BASE_URL})
+        _wait_for_state(client, "running")
+        response = client.post("/refresh/cancel", headers={"Origin": BASE_URL})
+        assert response.status_code == 200
+        assert response.json()["state"] == "cancelled"
+        assert client.get("/refresh/status").json()["state"] == "cancelled"
+
+
+def test_cancel_endpoint_when_idle_is_ok_and_changes_nothing(
+    client: TestClient,
+) -> None:
+    response = client.post("/refresh/cancel", headers={"Origin": BASE_URL})
+    assert response.status_code == 200
+    assert response.json()["state"] == "idle"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{"Origin": "http://evil.com"}, {"Origin": "null"}, {}],
+)
+def test_cancel_endpoint_csrf_rejected(
+    snapshot: Snapshot, headers: dict[str, str]
+) -> None:
+    gate = Gate(snapshot)
+    with TestClient(create_app(gate, Settings(port=8000)), base_url=BASE_URL) as client:
+        client.post("/refresh/start", headers={"Origin": BASE_URL})
+        _wait_for_state(client, "running")
+        response = client.post("/refresh/cancel", headers=headers)
+        assert response.status_code == 403
+        assert client.get("/refresh/status").json()["state"] == "running"
+
+
+def test_get_cancel_not_allowed(client: TestClient) -> None:
+    assert client.get("/refresh/cancel").status_code == 405
+
+
+async def _async_client(app) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=app)
+    return httpx.AsyncClient(transport=transport, base_url=BASE_URL)
+
+
+async def _cancel_while_blocked(method: str, path: str, snapshot: Snapshot):
+    gate = Gate(snapshot)
+    app = create_app(gate, Settings(port=8000))
+    async with await _async_client(app) as client:
+        pending = asyncio.create_task(
+            client.request(method, path, headers={"Origin": BASE_URL})
+        )
+        for _ in range(100):
+            if gate.calls:
+                break
+            await asyncio.sleep(0.01)
+        cancel = await client.post("/refresh/cancel", headers={"Origin": BASE_URL})
+        assert cancel.status_code == 200
+        return await pending
+
+
+async def test_blocked_first_load_shows_cancelled_page(snapshot: Snapshot) -> None:
+    response = await _cancel_while_blocked("GET", "/", snapshot)
+    assert response.status_code == 503
+    assert "cancelled" in response.text.lower()
+
+
+async def test_blocked_legacy_refresh_redirects_when_cancelled(
+    snapshot: Snapshot,
+) -> None:
+    response = await _cancel_while_blocked("POST", "/refresh", snapshot)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+
+
+async def test_dying_fetch_does_not_overwrite_state_of_the_new_one(
+    snapshot: Snapshot,
+) -> None:
+    gate = asyncio.Event()
+
+    async def fetcher() -> Snapshot:
+        await gate.wait()
+        return snapshot
+
+    cache = SnapshotCache(fetcher)
+    cache.start_refresh()
+    await asyncio.sleep(0)
+    cache.cancel()
+    cache.start_refresh()  # new fetch before the cancelled one has unwound
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert cache.state == "running"
+    gate.set()
+    await cache.refresh()
+    assert cache.state == "done"
+
+
+async def test_waiter_cancelled_together_with_fetch_still_gets_cancelled_error(
+    snapshot: Snapshot,
+) -> None:
+    cache = SnapshotCache(Gate(snapshot))
+    waiter = asyncio.create_task(cache.refresh())
+    await asyncio.sleep(0)
+    cache.cancel()
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter

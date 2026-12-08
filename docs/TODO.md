@@ -7,7 +7,6 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 
 ## Refresh and coverage
 - The very first page load blocks on the fetch and shows no progress; only the Refresh button is dynamic.
-- No cancel button for a running refresh.
 
 ## Static assets
 - `static/vendor/chart.umd.min.js` (last line): the `sourceMappingURL` comment causes a 404 in devtools. The vendored file is kept unmodified on purpose.

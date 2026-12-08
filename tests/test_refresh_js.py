@@ -76,3 +76,30 @@ def test_missing_fetch_leaves_legacy_form_alone():
     out = run("no-fetch")
     assert out["listener"] is False
     assert out["fetches"] == []
+
+
+def test_cancel_button_shown_while_refreshing():
+    out = run("progress")
+    assert out["cancelShownOnStart"] is True
+
+
+def test_cancel_posts_and_reports_cancelled_then_reenables_refresh():
+    out = run("cancel")
+    assert "/refresh/cancel" in out["fetches"]
+    assert out["text"] == "Refresh cancelled"
+    assert out["buttonDisabled"] is False
+    assert out["cancelHidden"] is True
+    assert out["reloads"] == 0
+
+
+def test_cancel_rejected_shows_failure():
+    out = run("cancel-fails")
+    assert "/refresh/cancel" in out["fetches"]
+    assert out["text"] == "Cancel failed, check the server"
+    assert out["buttonDisabled"] is False
+    assert out["cancelHidden"] is True
+
+
+def test_cancel_lost_race_to_completion_still_reloads():
+    out = run("cancel-race")
+    assert out["reloads"] == 1
