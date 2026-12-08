@@ -40,7 +40,9 @@ from dependaboard.view import (
     sort_href,
 )
 
-ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+LOCAL_IP = "127.0.0.1"
+ALLOWED_HOSTS = [LOCAL_IP, "localhost"]
+_DEFAULT_HTTP_PORT = 80
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
@@ -72,9 +74,9 @@ class Settings:
 
     @property
     def allowed_origins(self) -> frozenset[str]:
-        return frozenset(
-            {f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"}
-        )
+        # Browsers omit the port from the Origin header when it is the default.
+        suffix = "" if self.port == _DEFAULT_HTTP_PORT else f":{self.port}"
+        return frozenset(f"http://{host}{suffix}" for host in ALLOWED_HOSTS)
 
 
 def _origin_of(url: str) -> str | None:
@@ -86,7 +88,8 @@ def _origin_of(url: str) -> str | None:
         return None
     if not parts.scheme or not host:
         return None
-    return f"{parts.scheme}://{host}" + (f":{port}" if port else "")
+    default = _DEFAULT_HTTP_PORT if parts.scheme == "http" else None
+    return f"{parts.scheme}://{host}" + (f":{port}" if port and port != default else "")
 
 
 def is_same_origin(request: Request, settings: Settings) -> bool:
@@ -111,9 +114,8 @@ class SnapshotCache:
 
     def __init__(self, fetcher: Fetcher, progress: Progress | None = None) -> None:
         self._fetcher = fetcher
-        self._lock = asyncio.Lock()
         self._snapshot: Snapshot | None = None
-        self._generation = 0
+        self._inflight: asyncio.Task[Snapshot] | None = None
         self._task: asyncio.Task[None] | None = None
         self.progress = progress if progress is not None else Progress()
         self.state = "idle"
@@ -124,14 +126,23 @@ class SnapshotCache:
             return self._snapshot
         return await self.refresh()
 
+    def _fetching(self) -> bool:
+        return self._inflight is not None and not self._inflight.done()
+
+    async def _fetch(self) -> Snapshot:
+        self._snapshot = await self._fetcher()
+        return self._snapshot
+
     async def refresh(self) -> Snapshot:
-        generation = self._generation
-        async with self._lock:
-            if self._generation != generation and self._snapshot is not None:
-                return self._snapshot
-            self._snapshot = await self._fetcher()
-            self._generation += 1
-            return self._snapshot
+        """Fetch once; callers that arrive mid-fetch share its result or error."""
+        task = self._inflight
+        if task is None or task.done():
+            task = asyncio.create_task(self._fetch())
+            # Mark the error retrieved even if every waiter was cancelled.
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            self._inflight = task
+        # shield: cancelling one waiter must not cancel the fetch the others share.
+        return await asyncio.shield(task)
 
     def start_refresh(self) -> None:
         """Run refresh() in the background; a running refresh is not restarted."""
@@ -139,7 +150,7 @@ class SnapshotCache:
             return
         self.state = "running"
         self.message = ""
-        if not self._lock.locked():
+        if not self._fetching():
             self.progress.reset(0)
         self._task = asyncio.create_task(self._run_refresh())
 
@@ -157,12 +168,14 @@ class SnapshotCache:
 
     async def aclose(self) -> None:
         """Cancel a running background refresh (app shutdown)."""
-        task = self._task
-        if task is None or task.done():
-            return
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        pending = [
+            t for t in (self._task, self._inflight) if t is not None and not t.done()
+        ]
+        for task in pending:
+            task.cancel()
+        for task in pending:
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     def status(self) -> dict[str, object]:
         return {
@@ -191,7 +204,7 @@ def _index_context(
         "bar": bar_cells(cov),
         "settings_url": safe_repo_settings_url,
         "problems": [r for r in snapshot.results if r.status in _PROBLEM_STATUSES],
-        "fetched_at": snapshot.fetched_at,
+        "fetched_at": snapshot.fetched_at.astimezone(UTC),
         "now": now,
         "charts": chart_data(shown, now),
         "age_days": age_days,

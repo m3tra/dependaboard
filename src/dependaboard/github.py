@@ -23,7 +23,7 @@ from dependaboard.models import (
 logger = logging.getLogger(__name__)
 
 API_BASE = "https://api.github.com"
-API_HOST = "api.github.com"
+API_HOST = urlparse(API_BASE).hostname
 API_VERSION = "2022-11-28"
 MAX_PAGES = 50
 CONCURRENCY = 8

@@ -5,18 +5,6 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 ## Logging
 - `RedactingFormatter` does not match base64 of the token at other alignments (token embedded after a prefix, e.g. `user:token` basic auth). The token is never sent in such a form by this app.
 
-## GitHub client
-- `github.py` (`retry-after` check): any 403 with `retry-after` sets a sticky `rate_limited` that halts the whole run. GitHub uses it for secondary limits, so this is accepted.
-
-## App and templates
-- `SnapshotCache.refresh` (`app.py`): after a failed fetch, queued refresh waiters retry one by one (harmless locally).
-- `index.html` header: the "UTC" label assumes `fetched_at` is UTC (true today).
-- `models.safe_github_url` accepts odd paths under `https://github.com/` (link target only). Templates trust the model's sanitized `html_url`.
-- `app.py` `ALLOWED_HOSTS` and `Settings.allowed_origins` assume a port above 1023; a portless origin (port 80) is not handled. The CLI forbids ports below 1024.
-
-## CLI
-- `cli.py` (`threading.Timer` + `webbrowser.open`): the browser opens after 1 s even if uvicorn fails to bind. See [troubleshooting](wiki/troubleshooting.md).
-
 ## Refresh and coverage
 - Legacy blocking `POST /refresh` (the no-JS fallback) never updates the `SnapshotCache` status state, so `/refresh/status` can read stale `idle`/`done`.
 - The very first page load blocks on the fetch and shows no progress; only the Refresh button is dynamic.
@@ -30,7 +18,6 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 - The Apply form's Direction select defaults to Descending, so a fresh Package or Repo sort via Apply runs Z to A. Header links start text columns ascending.
 - An unhandled 500 is logged 3 times (request log, `log.exception`, uvicorn).
 - `.github/dependabot.yml` has no `pre-commit` ecosystem entry, and the `github-actions` entry has no workflows yet.
-- The `127.0.0.1` and API host literals are duplicated across modules (`app.py` `ALLOWED_HOSTS` and `Settings.allowed_origins`, `cli.py` `HOST`, `github.py` `API_BASE`/`API_HOST`).
 - Starlette's TestClient emits a deprecation warning about httpx usage, so test output isn't pristine.
 - Charts show filtered data while tiles and chips show snapshot totals; consider a caption if confusing.
 - No favicon; browsers log a harmless `/favicon.ico` 404.

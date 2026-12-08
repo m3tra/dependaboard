@@ -3,22 +3,25 @@
 import argparse
 import logging
 import threading
+import time
 import webbrowser
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Protocol
 
 import uvicorn
 
-from dependaboard.app import Settings, create_app
+from dependaboard.app import LOCAL_IP, Settings, create_app
 from dependaboard.auth import AuthError, resolve_token
 from dependaboard.github import Progress, make_fetcher
 from dependaboard.logging_setup import configure_logging
 
-HOST = "127.0.0.1"
+HOST = LOCAL_IP
 DEFAULT_PORT = 8000
 MIN_PORT = 1024
 MAX_PORT = 65535
-BROWSER_DELAY_SECONDS = 1.0
+BROWSER_WAIT_SECONDS = 10.0
+BROWSER_POLL_SECONDS = 0.1
 EXIT_AUTH_ERROR = 2
 _MSG_BAD_PORT = f"port must be an integer between {MIN_PORT} and {MAX_PORT}"
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
@@ -50,6 +53,36 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+class _ServerState(Protocol):
+    """The two uvicorn.Server flags the browser opener reads."""
+
+    @property
+    def started(self) -> bool: ...
+
+    @property
+    def should_exit(self) -> bool: ...
+
+
+def _open_when_started(
+    server: _ServerState,
+    url: str,
+    timeout: float = BROWSER_WAIT_SECONDS,
+    interval: float = BROWSER_POLL_SECONDS,
+) -> None:
+    """Open the browser once the server is bound, not on a fixed delay.
+
+    If the server fails to bind it never sets `started`, so nothing opens.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and not server.should_exit:
+        if server.started:
+            webbrowser.open(url)
+            return
+        time.sleep(interval)
+    if not server.should_exit:
+        log.warning("Server did not start within %.0fs; browser not opened", timeout)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     redactor = configure_logging(args.log_level)
@@ -72,18 +105,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     fetcher = make_fetcher(token, args.include_forks, args.include_archived, progress)
     app = create_app(fetcher, Settings(port=args.port), progress=progress)
 
-    if not args.no_browser:
-        timer = threading.Timer(
-            BROWSER_DELAY_SECONDS,
-            webbrowser.open,
-            args=[f"http://{HOST}:{args.port}/"],
-        )
-        timer.daemon = True
-        timer.start()
-
     # access_log off: uvicorn logs the full request line (query string included);
     # the dependaboard.http middleware logs the path only.
-    uvicorn.run(
+    config = uvicorn.Config(
         app,
         host=HOST,
         port=args.port,
@@ -91,4 +115,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         server_header=False,
         access_log=False,
     )
+    server = uvicorn.Server(config)
+    if not args.no_browser:
+        threading.Thread(
+            target=_open_when_started,
+            args=(server, f"http://{HOST}:{args.port}/"),
+            daemon=True,
+        ).start()
+    server.run()
     return 0

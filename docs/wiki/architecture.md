@@ -5,7 +5,7 @@
 | Module | Role |
 |---|---|
 | `__init__.py` | `main()` entry point, calls `cli.main` |
-| `cli.py` | argparse flags, token resolution, logging setup, browser timer, `uvicorn.run` |
+| `cli.py` | argparse flags, token resolution, logging setup, `uvicorn.Server`, browser opener thread |
 | `auth.py` | `resolve_token`: env, `.env`, `gh` |
 | `logging_setup.py` | `configure_logging`, `RedactingFormatter` |
 | `github.py` | `GitHubClient`, pagination guard, error classification, `make_fetcher` |
@@ -26,7 +26,7 @@ flowchart LR
     C --> D[redactor.add_secret]
     D --> E[make_fetcher]
     E --> F[create_app]
-    F --> G[Timer: open browser after 1s]
+    F --> G[Thread: open browser once the server is bound]
     F --> H[uvicorn.run 127.0.0.1]
 ```
 
@@ -83,12 +83,12 @@ flowchart TD
 
 - `GitHubClient._get` is the only method that sends HTTP. Pages are capped at 50 per listing; 100 items per page.
 - `fetch_repo_alerts` never raises: one bad repo never breaks the page.
-- After a rate limit, `GitHubClient.rate_limited` is sticky and remaining repos get `rate_limited` without further requests.
+- After a rate limit, `GitHubClient.rate_limited` is sticky and remaining repos get `rate_limited` without further requests. Any 403 carrying `retry-after` counts as a rate limit (GitHub uses it for secondary limits), so the run halts rather than keep hitting the API.
 - A listing failure (for example a bad token on `/user/repos`) raises `FetchError` and the whole page shows the error.
 
 ## Snapshot cache
 
-`SnapshotCache` keeps one `Snapshot` in memory. `get()` returns it, or fetches on first use. `refresh()` takes an `asyncio.Lock` and a generation counter: concurrent refreshes that were waiting while another one succeeded return that result instead of fetching again. Nothing is persisted.
+`SnapshotCache` keeps one `Snapshot` in memory. `get()` returns it, or fetches on first use. `refresh()` runs one shared fetch task: callers that arrive while it is running await the same task (shielded, so cancelling one caller does not cancel the fetch) and get the same snapshot or the same error instead of fetching again. `aclose()` cancels it on shutdown. Nothing is persisted.
 
 ## Refresh progress
 `SnapshotCache` runs `POST /refresh/start` as a background task and exposes `GET /refresh/status` (`state` idle, running, done or error, plus `done`, `total`, `message`). `github.Progress` is fed by `fetch_snapshot` and shared with the app by `cli.main`. `static/refresh.js` polls the status and reloads when done ([ADR 0008](../adr/0008-refresh-progress-polling.md)). The coverage strip (legend and bar) sits in the top stats area; the On/Off lists live in a "Coverage details" panel below.

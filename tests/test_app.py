@@ -3,10 +3,11 @@ import json
 import logging
 import re
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from dependaboard.app import (
     ALLOWED_HOSTS,
@@ -15,6 +16,7 @@ from dependaboard.app import (
     Settings,
     SnapshotCache,
     create_app,
+    is_same_origin,
 )
 from dependaboard.github import FetchError, Progress
 from dependaboard.models import Alert, RepoResult, RepoStatus, Severity, Snapshot
@@ -1061,3 +1063,111 @@ def test_lifespan_closes_cache_on_shutdown(snapshot: Snapshot) -> None:
     with TestClient(app, base_url=BASE_URL):
         assert closed == []
     assert closed == [True]
+
+
+async def test_concurrent_waiters_share_one_failed_fetch() -> None:
+    gate = asyncio.Event()
+    calls = 0
+
+    async def failing() -> Snapshot:
+        nonlocal calls
+        calls += 1
+        await gate.wait()
+        raise FetchError(RepoStatus.ERROR, "boom")
+
+    cache = SnapshotCache(failing)
+    first = asyncio.create_task(cache.refresh())
+    second = asyncio.create_task(cache.refresh())
+    await asyncio.sleep(0)
+    gate.set()
+    results = await asyncio.gather(first, second, return_exceptions=True)
+    assert calls == 1
+    assert all(isinstance(r, FetchError) for r in results)
+
+
+async def test_cancelled_waiter_does_not_cancel_shared_fetch(
+    snapshot: Snapshot,
+) -> None:
+    gate = asyncio.Event()
+    calls = 0
+
+    async def slow() -> Snapshot:
+        nonlocal calls
+        calls += 1
+        await gate.wait()
+        return snapshot
+
+    cache = SnapshotCache(slow)
+    first = asyncio.create_task(cache.refresh())
+    second = asyncio.create_task(cache.refresh())
+    await asyncio.sleep(0)
+    first.cancel()
+    await asyncio.sleep(0)
+    gate.set()
+    assert await second == snapshot
+    assert calls == 1
+    assert await cache.get() == snapshot
+
+
+async def test_aclose_cancels_the_shared_fetch() -> None:
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def slow() -> Snapshot:
+        started.set()
+        never: asyncio.Future[Snapshot] = asyncio.get_running_loop().create_future()
+        try:
+            return await never
+        finally:
+            cancelled.set()
+
+    cache = SnapshotCache(slow)
+    cache.start_refresh()
+    await started.wait()
+    await cache.aclose()
+    assert cancelled.is_set()
+
+
+def test_fetched_time_is_shown_in_utc() -> None:
+    plus_two = timezone(timedelta(hours=2))
+    snap = Snapshot((), datetime(2026, 12, 1, 12, 30, tzinfo=plus_two))
+    client, _ = build_client(snap)
+    assert "fetched 10:30 UTC" in client.get("/").text
+
+
+def _request(headers: dict[str, str]) -> Request:
+    scope = {
+        "type": "http",
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+    }
+    return Request(scope)
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "http://127.0.0.1"},
+        {"Origin": "http://localhost"},
+        {"Referer": "http://127.0.0.1/page"},
+        {"Referer": "http://localhost:80/page"},
+    ],
+)
+def test_portless_origin_allowed_on_port_80(headers: dict[str, str]) -> None:
+    assert is_same_origin(_request(headers), Settings(port=80)) is True
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "http://127.0.0.1:8000"},
+        {"Origin": "http://evil.com"},
+        {"Referer": "http://127.0.0.1:8080/page"},
+    ],
+)
+def test_other_ports_rejected_on_port_80(headers: dict[str, str]) -> None:
+    assert is_same_origin(_request(headers), Settings(port=80)) is False
+
+
+def test_portless_origin_rejected_on_other_ports() -> None:
+    settings = Settings(port=8000)
+    assert is_same_origin(_request({"Origin": "http://127.0.0.1"}), settings) is False

@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from urllib.parse import unquote
 
 logger = logging.getLogger(__name__)
 
@@ -105,15 +106,30 @@ def _str_or(value: object, default: str = "") -> str:
     return value if isinstance(value, str) else default
 
 
+_GITHUB_ORIGIN = "https://github.com"
+# Plain path characters only: no query, fragment, space, backslash or userinfo.
+_GITHUB_PATH_RE = re.compile(r"/[A-Za-z0-9_.~%/-]*")
+
+
 def safe_github_url(value: object) -> str | None:
-    """Return value only if it is a printable URL under https://github.com/."""
-    if (
-        isinstance(value, str)
-        and value.startswith("https://github.com/")
-        and value.isprintable()
-    ):
-        return value
-    return None
+    """Return value only if it is a plain https://github.com/ path URL.
+
+    Rejects query strings, fragments, whitespace, backslashes, empty segments
+    (`//`) and dot segments (`.`, `..`, including their `%2e` forms), so the link
+    target cannot be steered to another host or path by a crafted value.
+    """
+    if not isinstance(value, str) or not value.startswith(_GITHUB_ORIGIN + "/"):
+        return None
+    path = value[len(_GITHUB_ORIGIN) :]
+    if not _GITHUB_PATH_RE.fullmatch(path):
+        return None
+    segments = path[1:].split("/")
+    # A single trailing slash is fine; any other empty segment is not.
+    if "" in segments[:-1]:
+        return None
+    if any(unquote(seg) in _DOT_SEGMENTS for seg in segments):
+        return None
+    return value
 
 
 def safe_repo_settings_url(full_name: object) -> str | None:

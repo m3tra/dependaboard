@@ -22,7 +22,7 @@ If listing repos fails (bad token, network), you get a 502 page with the message
 
 ## Browser opens but the page does not load
 
-The browser opens one second after start, whether or not the server managed to bind. If the port is already taken, uvicorn logs the bind error and exits, and the browser may show a connection error or, worse, another app on that port. Pick a free port: `--port 8765`. Ports below 1024 are rejected.
+The browser opens only after the server has bound its port (it waits up to 10 s). If the port is already taken, uvicorn logs the bind error and exits, and no browser window opens. Pick a free port: `--port 8765`. Ports below 1024 are rejected.
 
 If the page loads before data is ready, wait: the first load fetches every repo before rendering.
 

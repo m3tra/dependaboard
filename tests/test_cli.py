@@ -10,19 +10,29 @@ from dependaboard import cli
 from dependaboard.auth import AuthError
 
 
-class _ImmediateTimer:
-    def __init__(self, _interval, function, args=()):
-        self._function = function
+class _FakeServer:
+    """Stands in for uvicorn.Server; `started` is True as if already bound."""
+
+    def __init__(self, started=True, should_exit=False):
+        self.started = started
+        self.should_exit = should_exit
+
+
+class _ImmediateThread:
+    def __init__(self, target, args=(), daemon=None):
+        self._target = target
         self._args = args
-        self.daemon = False
+        self.daemon = daemon
 
     def start(self):
-        self._function(*self._args)
+        self._target(*self._args)
 
 
 @pytest.fixture
 def fakes(monkeypatch):
-    state = SimpleNamespace(run=[], open=[], resolve=[], token="tok_abc", err=None)
+    state = SimpleNamespace(
+        run=[], open=[], resolve=[], events=[], token="tok_abc", err=None
+    )
 
     def fake_resolve(**kwargs):
         state.resolve.append(kwargs)
@@ -30,13 +40,31 @@ def fakes(monkeypatch):
             raise state.err
         return state.token
 
-    def fake_run(app, **kwargs):
-        state.run.append(kwargs)
+    class FakeConfig:
+        def __init__(self, app, **kwargs):
+            state.run.append(kwargs)
+
+    class FakeServer(_FakeServer):
+        def __init__(self, config):
+            super().__init__()
+
+        def run(self):
+            state.events.append("server.run")
+
+    class RecordingThread(_ImmediateThread):
+        def start(self):
+            state.events.append("thread.start")
+            super().start()
+
+    def fake_open(url):
+        state.events.append("browser.open")
+        state.open.append(url)
 
     monkeypatch.setattr("dependaboard.cli.resolve_token", fake_resolve)
-    monkeypatch.setattr("dependaboard.cli.uvicorn.run", fake_run)
-    monkeypatch.setattr("dependaboard.cli.webbrowser.open", state.open.append)
-    monkeypatch.setattr("dependaboard.cli.threading.Timer", _ImmediateTimer)
+    monkeypatch.setattr("dependaboard.cli.uvicorn.Config", FakeConfig)
+    monkeypatch.setattr("dependaboard.cli.uvicorn.Server", FakeServer)
+    monkeypatch.setattr("dependaboard.cli.webbrowser.open", fake_open)
+    monkeypatch.setattr("dependaboard.cli.threading.Thread", RecordingThread)
     return state
 
 
@@ -123,3 +151,59 @@ def test_main_wires_one_progress_into_fetcher_and_app(fakes, monkeypatch):
     assert cli.main(["--no-browser"]) == 0
     assert seen["fetcher"] is not None
     assert seen["fetcher"] is seen["app"]
+
+
+def test_browser_waits_for_server_to_start(fakes):
+    cli.main([])
+    assert fakes.events == ["thread.start", "browser.open", "server.run"]
+
+
+def test_browser_thread_is_daemon(fakes, monkeypatch):
+    seen = []
+
+    class SpyThread(_ImmediateThread):
+        def __init__(self, target, args=(), daemon=None):
+            super().__init__(target, args, daemon)
+            seen.append(daemon)
+
+    monkeypatch.setattr("dependaboard.cli.threading.Thread", SpyThread)
+    cli.main([])
+    assert seen == [True]
+
+
+def test_open_when_started_opens_only_after_server_is_up(monkeypatch):
+    class Server:
+        should_exit = False
+        polls = 0
+
+        @property
+        def started(self):
+            self.polls += 1
+            return self.polls >= 3
+
+    server = Server()
+    polls_at_open = []
+    monkeypatch.setattr(
+        "dependaboard.cli.webbrowser.open",
+        lambda _url: polls_at_open.append(server.polls),
+    )
+    cli._open_when_started(server, "http://x/", timeout=1, interval=0.001)
+    assert polls_at_open == [3]
+
+
+def test_open_when_started_skips_when_server_is_exiting(monkeypatch):
+    opened = []
+    monkeypatch.setattr("dependaboard.cli.webbrowser.open", opened.append)
+    server = _FakeServer(started=False, should_exit=True)
+    cli._open_when_started(server, "http://x/", timeout=1, interval=0.001)
+    assert opened == []
+
+
+def test_open_when_started_gives_up_after_timeout(monkeypatch, caplog):
+    opened = []
+    monkeypatch.setattr("dependaboard.cli.webbrowser.open", opened.append)
+    server = _FakeServer(started=False)
+    with caplog.at_level(logging.WARNING):
+        cli._open_when_started(server, "http://x/", timeout=0.02, interval=0.005)
+    assert opened == []
+    assert "browser" in caplog.text.lower()
