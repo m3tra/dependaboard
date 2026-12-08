@@ -21,6 +21,7 @@ from dependaboard.github import Fetcher, FetchError
 from dependaboard.models import RepoStatus, Snapshot
 from dependaboard.view import (
     age_days,
+    chart_data,
     filter_alerts,
     parse_view_params,
     severity_counts,
@@ -131,9 +132,41 @@ def _index_context(
         "problems": [r for r in snapshot.results if r.status in _PROBLEM_STATUSES],
         "fetched_at": snapshot.fetched_at,
         "now": now,
+        "charts": chart_data(shown, now),
         "age_days": age_days,
         "total_repos": len(snapshot.results),
     }
+
+
+def _log_request(request: Request, status: int, start: float) -> None:
+    # %r escapes control characters in the attacker-controlled path.
+    http_log.info(
+        "%s %r -> %d (%.0f ms)",
+        request.method,
+        request.url.path,
+        status,
+        (time.perf_counter() - start) * 1000,
+    )
+
+
+Handler = Callable[[Request], Awaitable[Response]]
+
+
+async def log_requests(request: Request, call_next: Handler) -> Response:
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        _log_request(request, HTTPStatus.INTERNAL_SERVER_ERROR, start)
+        raise
+    _log_request(request, response.status_code, start)
+    return response
+
+
+async def add_security_headers(request: Request, call_next: Handler) -> Response:
+    response = await call_next(request)
+    response.headers.update(SECURITY_HEADERS)
+    return response
 
 
 def create_app(
@@ -171,7 +204,7 @@ def create_app(
     @app.post("/refresh")
     async def refresh(request: Request) -> Response:
         if not is_same_origin(request, settings):
-            log.warning("Rejected cross-origin POST %s", request.url.path)
+            log.warning("Rejected cross-origin POST %r", request.url.path)
             return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
         try:
             await app.state.cache.refresh()
@@ -194,27 +227,7 @@ def create_app(
     # Last added is outermost: headers wrap logging, which wraps the host check.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
-    @app.middleware("http")
-    async def log_requests(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        start = time.perf_counter()
-        response = await call_next(request)
-        http_log.info(
-            "%s %s -> %d (%.0f ms)",
-            request.method,
-            request.url.path,
-            response.status_code,
-            (time.perf_counter() - start) * 1000,
-        )
-        return response
-
-    @app.middleware("http")
-    async def add_security_headers(
-        request: Request, call_next: Callable[[Request], Awaitable[Response]]
-    ) -> Response:
-        response = await call_next(request)
-        response.headers.update(SECURITY_HEADERS)
-        return response
+    app.middleware("http")(log_requests)
+    app.middleware("http")(add_security_headers)
 
     return app

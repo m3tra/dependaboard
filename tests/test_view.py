@@ -1,9 +1,13 @@
+import json
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
 import pytest
 
 from dependaboard.models import Alert, Severity
 from dependaboard.view import (
+    AGE_BUCKETS,
+    TOP_REPOS,
     SortKey,
     ViewParams,
     age_days,
@@ -11,6 +15,9 @@ from dependaboard.view import (
     parse_view_params,
     severity_counts,
     sort_alerts,
+)
+from dependaboard.view import (
+    chart_data as _chart_data,
 )
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -138,3 +145,81 @@ def test_age_days_never_negative():
     future = mk("o/a", Severity.LOW, T0 + timedelta(days=2))
     assert age_days(future, T0) == 0
     assert age_days(mk("o/a", Severity.LOW, T0), T0 + timedelta(days=7, hours=5)) == 7
+
+
+def chart_data(alerts: list[Alert], now: datetime) -> dict[str, Any]:
+    return cast("dict[str, Any]", _chart_data(alerts, now))
+
+
+SEV_ORDER = ["critical", "high", "medium", "low", "unknown"]
+
+
+def test_chart_data_severity_counts_all_levels():
+    alerts = [
+        mk("o/a", Severity.HIGH, T0, n=1),
+        mk("o/a", Severity.HIGH, T0, n=2),
+        mk("o/b", Severity.LOW, T0, n=3),
+    ]
+    data = chart_data(alerts, T0)["severity"]
+    assert data["labels"] == SEV_ORDER
+    assert data["counts"] == [0, 2, 0, 1, 0]
+
+
+def test_chart_data_repos_stacked_and_sorted():
+    alerts = [
+        mk("o/b", Severity.HIGH, T0, n=1),
+        mk("o/a", Severity.LOW, T0, n=2),
+        mk("o/a", Severity.HIGH, T0, n=3),
+        mk("o/c", Severity.LOW, T0, n=4),
+    ]
+    repos = chart_data(alerts, T0)["repos"]
+    assert repos["labels"] == ["o/a", "o/b", "o/c"]
+    assert list(repos["series"]) == SEV_ORDER
+    for values in repos["series"].values():
+        assert len(values) == len(repos["labels"])
+    totals = [sum(repos["series"][s][i] for s in SEV_ORDER) for i in range(3)]
+    assert totals == [2, 1, 1]
+    assert repos["series"]["high"] == [1, 1, 0]
+
+
+def test_chart_data_groups_repos_beyond_top_into_other():
+    alerts = [mk(f"o/r{i:02d}", Severity.HIGH, T0, n=i) for i in range(17)]
+    alerts.append(mk("o/r00", Severity.LOW, T0, n=99))
+    repos = chart_data(alerts, T0)["repos"]
+    assert len(repos["labels"]) == TOP_REPOS + 1
+    assert repos["labels"][-1] == "Other"
+    assert repos["labels"][0] == "o/r00"
+    assert sum(sum(v) for v in repos["series"].values()) == len(alerts)
+    assert repos["series"]["high"][-1] == 2
+    assert all(len(v) == TOP_REPOS + 1 for v in repos["series"].values())
+
+
+def test_chart_data_ecosystems_sorted():
+    alerts = [
+        mk("o/a", Severity.HIGH, T0, eco="pip", n=1),
+        mk("o/a", Severity.HIGH, T0, eco="npm", n=2),
+        mk("o/a", Severity.HIGH, T0, eco="npm", n=3),
+        mk("o/a", Severity.HIGH, T0, eco="go", n=4),
+    ]
+    data = chart_data(alerts, T0)["ecosystems"]
+    assert data["labels"] == ["npm", "go", "pip"]
+    assert data["counts"] == [2, 1, 1]
+
+
+def test_chart_data_age_buckets_boundaries():
+    days = [0, 6, 7, 29, 30, 89, 90, 400]
+    alerts = [
+        mk("o/a", Severity.LOW, T0 - timedelta(days=d), n=i) for i, d in enumerate(days)
+    ]
+    data = chart_data(alerts, T0)["age"]
+    assert data["labels"] == [label for label, _ in AGE_BUCKETS]
+    assert data["counts"] == [2, 2, 2, 2]
+
+
+def test_chart_data_empty():
+    data = chart_data([], T0)
+    assert data["severity"]["counts"] == [0, 0, 0, 0, 0]
+    assert data["repos"]["labels"] == []
+    assert data["ecosystems"] == {"labels": [], "counts": []}
+    assert data["age"]["counts"] == [0, 0, 0, 0]
+    assert json.dumps(data)

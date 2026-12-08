@@ -1,5 +1,7 @@
 import asyncio
+import json
 import logging
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -227,21 +229,18 @@ def test_static_css_served(client: TestClient) -> None:
 
 
 async def test_failed_fetch_then_refresh_succeeds(snapshot: Snapshot) -> None:
-    gate = asyncio.Event()
     outcomes: list[Snapshot | Exception] = [
         FetchError(RepoStatus.ERROR, "boom"),
         snapshot,
     ]
 
     async def flaky() -> Snapshot:
-        await gate.wait()
         outcome = outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
 
     cache = SnapshotCache(flaky)
-    gate.set()
     with pytest.raises(FetchError):
         await cache.refresh()
     assert await cache.refresh() == snapshot
@@ -338,9 +337,30 @@ def test_refresh_csrf_rejected(
         {"Referer": "http://127.0.0.1:8000/"},
     ],
 )
-def test_refresh_csrf_allowed(client: TestClient, headers: dict[str, str]) -> None:
+def test_refresh_csrf_allowed(
+    client: TestClient, stub: Stub, headers: dict[str, str]
+) -> None:
     response = client.post("/refresh", headers=headers, follow_redirects=False)
     assert response.status_code == 303
+    assert stub.calls == 1
+
+
+def test_origin_takes_precedence_over_sec_fetch_site_reject(
+    client: TestClient, stub: Stub
+) -> None:
+    headers = {"Origin": "http://evil.com", "Sec-Fetch-Site": "same-origin"}
+    response = client.post("/refresh", headers=headers, follow_redirects=False)
+    assert response.status_code == 403
+    assert stub.calls == 0
+
+
+def test_origin_takes_precedence_over_sec_fetch_site_allow(
+    client: TestClient, stub: Stub
+) -> None:
+    headers = {"Origin": BASE_URL, "Sec-Fetch-Site": "cross-site"}
+    response = client.post("/refresh", headers=headers, follow_redirects=False)
+    assert response.status_code == 303
+    assert stub.calls == 1
 
 
 def test_refresh_csrf_rejection_logs_warning(
@@ -371,9 +391,127 @@ def test_request_log_excludes_query(
 ) -> None:
     with caplog.at_level(logging.INFO, logger="dependaboard.http"):
         client.get("/?repo=secretvalue")
-    assert "GET / -> 200" in caplog.text
+    assert "GET '/' -> 200" in caplog.text
     assert "secretvalue" not in caplog.text
 
 
 def test_get_refresh_not_allowed(client: TestClient) -> None:
     assert client.get("/refresh").status_code == 405
+
+
+CONTROL_PATH = "/%1b[2J"
+
+
+def test_request_log_escapes_control_characters(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="dependaboard.http"):
+        client.get(CONTROL_PATH)
+    assert "\x1b" not in caplog.text
+    assert r"\x1b" in caplog.text
+
+
+def test_csrf_reject_log_escapes_control_characters(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="dependaboard"):
+        client.post("/%1b[2J", headers={"Origin": "http://evil.com"})
+    assert "\x1b" not in caplog.text
+
+
+def test_unhandled_error_is_access_logged_as_500(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app = create_app(Stub(RuntimeError("boom")), Settings(port=8000))
+    client = TestClient(app, base_url=BASE_URL, raise_server_exceptions=False)
+    with caplog.at_level(logging.INFO, logger="dependaboard.http"):
+        client.get("/")
+    assert "GET '/' -> 500" in caplog.text
+
+
+def test_error_500_page_has_no_empty_hint() -> None:
+    app = create_app(Stub(RuntimeError("boom")), Settings(port=8000))
+    client = TestClient(app, base_url=BASE_URL, raise_server_exceptions=False)
+    body = client.get("/").text
+    assert 'class="hint"' not in body
+    assert "Something went wrong" in body
+
+
+def test_error_502_page_keeps_hint() -> None:
+    client, _ = build_client(FetchError(RepoStatus.ERROR, "x"))
+    assert 'class="hint"' in client.get("/").text
+
+
+EXPECTED_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+    "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+)
+JSON_BLOCK_RE = re.compile(
+    r'<script type="application/json" id="chart-data">(.*?)</script>', re.DOTALL
+)
+
+
+def chart_json(body: str) -> dict:
+    match = JSON_BLOCK_RE.search(body)
+    assert match is not None
+    return json.loads(match.group(1))
+
+
+def test_csp_allows_only_self_scripts(client: TestClient) -> None:
+    assert client.get("/").headers["Content-Security-Policy"] == EXPECTED_CSP
+
+
+def test_index_embeds_chart_data_json() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult(
+                "me/app",
+                RepoStatus.OK,
+                (
+                    make_alert(severity=Severity.HIGH),
+                    make_alert(number=2, severity=Severity.CRITICAL),
+                ),
+            )
+        )
+    )
+    assert chart_json(client.get("/").text)["severity"]["counts"] == [1, 1, 0, 0, 0]
+    filtered = client.get("/", params={"severity": "critical"}).text
+    assert chart_json(filtered)["severity"]["counts"] == [1, 0, 0, 0, 0]
+
+
+def test_chart_data_block_escapes_html() -> None:
+    evil = "</script><script>alert(1)</script>"
+    alert = make_alert(ecosystem=evil)
+    client, _ = build_client(
+        make_snapshot(RepoResult("me/app", RepoStatus.OK, (alert,)))
+    )
+    body = client.get("/").text
+    assert "</script><script>" not in body
+    assert chart_json(body)["ecosystems"]["labels"] == [evil]
+
+
+def test_index_has_no_inline_executable_script(client: TestClient) -> None:
+    body = client.get("/").text
+    tags = re.findall(r"<script\b[^>]*>", body)
+    assert tags
+    for tag in tags:
+        assert 'src="/static/' in tag or 'type="application/json"' in tag, tag
+
+
+def test_index_has_four_accessible_canvases(client: TestClient) -> None:
+    body = client.get("/").text
+    for name in ("severity", "repos", "ecosystems", "age"):
+        match = re.search(rf'<canvas id="chart-{name}"[^>]*>', body)
+        assert match is not None, name
+        assert 'role="img"' in match.group(0)
+        assert "aria-label=" in match.group(0)
+    assert body.count("</canvas>") == 4
+
+
+@pytest.mark.parametrize("name", ["vendor/chart.umd.min.js", "charts.js"])
+def test_static_chart_assets_served(client: TestClient, name: str) -> None:
+    response = client.get(f"/static/{name}")
+    assert response.status_code == 200
+    assert "javascript" in response.headers["content-type"]
+    for header, value in SECURITY_HEADERS.items():
+        assert response.headers[header] == value

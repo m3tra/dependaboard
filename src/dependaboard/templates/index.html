@@ -19,6 +19,47 @@
   </ul>
 </section>
 
+<section class="charts" aria-labelledby="charts-heading">
+  <h2 id="charts-heading">Charts</h2>
+  <div class="chart-grid">
+    <figure class="chart-card">
+      <figcaption>By severity</figcaption>
+      <div class="chart-box">
+        <canvas id="chart-severity" role="img" aria-label="Bar chart of open alerts by severity">
+          {% for label in charts.severity.labels %}{{ label|capitalize }}: {{ charts.severity.counts[loop.index0] }}{% if not loop.last %}; {% endif %}{% endfor %}
+        </canvas>
+      </div>
+    </figure>
+    <figure class="chart-card">
+      <figcaption>By repository</figcaption>
+      <div class="chart-box">
+        <canvas id="chart-repos" role="img" aria-label="Horizontal stacked bar chart of open alerts per repository, split by severity">
+          {% for label in charts.repos.labels %}{{ label }}{% if not loop.last %}; {% endif %}{% else %}No alerts{% endfor %}
+        </canvas>
+      </div>
+    </figure>
+    <figure class="chart-card">
+      <figcaption>By ecosystem</figcaption>
+      <div class="chart-box">
+        <canvas id="chart-ecosystems" role="img" aria-label="Bar chart of open alerts by ecosystem">
+          {% for label in charts.ecosystems.labels %}{{ label }}: {{ charts.ecosystems.counts[loop.index0] }}{% if not loop.last %}; {% endif %}{% else %}No alerts{% endfor %}
+        </canvas>
+      </div>
+    </figure>
+    <figure class="chart-card">
+      <figcaption>By age</figcaption>
+      <div class="chart-box">
+        <canvas id="chart-age" role="img" aria-label="Bar chart of open alerts by age bucket">
+          {% for label in charts.age.labels %}{{ label }}: {{ charts.age.counts[loop.index0] }}{% if not loop.last %}; {% endif %}{% endfor %}
+        </canvas>
+      </div>
+    </figure>
+  </div>
+</section>
+<script type="application/json" id="chart-data">{{ charts|tojson }}</script>
+<script src="/static/vendor/chart.umd.min.js" defer></script>
+<script src="/static/charts.js" defer></script>
+
 <form method="get" action="/" class="filters">
   <div class="field">
     <label for="severity">Severity</label>

@@ -4,7 +4,9 @@
 {% block content %}
 <section class="banner banner-error" role="alert">
   <p>{{ message }}</p>
+  {% if hint %}
   <p class="hint">{{ hint }}</p>
+  {% endif %}
 </section>
 <form method="post" action="/refresh">
   <button type="submit">Retry</button>

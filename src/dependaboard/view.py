@@ -1,6 +1,7 @@
 """Pure view logic: allow-listed query params, filtering, sorting, counts."""
 
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -9,6 +10,14 @@ from dependaboard.models import Alert, Severity
 
 _DIR_ASC = "asc"
 _DIR_DESC = "desc"
+OTHER_LABEL = "Other"
+TOP_REPOS = 15
+AGE_BUCKETS: tuple[tuple[str, int | None], ...] = (
+    ("<7d", 7),
+    ("7–30d", 30),  # noqa: RUF001
+    ("30–90d", 90),  # noqa: RUF001
+    (">90d", None),
+)
 
 
 class SortKey(StrEnum):
@@ -94,3 +103,53 @@ def severity_counts(alerts: Iterable[Alert]) -> dict[Severity, int]:
 def age_days(alert: Alert, now: datetime) -> int:
     """Whole days since creation, never negative; `now` must be tz-aware."""
     return max(0, (now - alert.created_at).days)
+
+
+def _severity_values() -> list[str]:
+    return [s.value for s in sorted(Severity, key=lambda s: s.rank, reverse=True)]
+
+
+def _age_bucket_index(days: int) -> int:
+    for index, (_, upper) in enumerate(AGE_BUCKETS):
+        if upper is None or days < upper:
+            return index
+    return len(AGE_BUCKETS) - 1
+
+
+def _repo_chart(alerts: Sequence[Alert]) -> dict[str, object]:
+    per_repo: dict[str, Counter[str]] = {}
+    for alert in alerts:
+        per_repo.setdefault(alert.repo, Counter())[alert.severity.value] += 1
+    ranked = sorted(per_repo, key=lambda r: (-per_repo[r].total(), r))
+    shown, rest = ranked[:TOP_REPOS], ranked[TOP_REPOS:]
+    columns = [per_repo[r] for r in shown]
+    labels = list(shown)
+    if rest:
+        columns.append(sum((per_repo[r] for r in rest), Counter()))
+        labels.append(OTHER_LABEL)
+    series = {sev: [col[sev] for col in columns] for sev in _severity_values()}
+    return {"labels": labels, "series": series}
+
+
+def _ecosystem_chart(alerts: Sequence[Alert]) -> dict[str, object]:
+    counts = Counter(a.ecosystem for a in alerts)
+    labels = sorted(counts, key=lambda e: (-counts[e], e))
+    return {"labels": labels, "counts": [counts[e] for e in labels]}
+
+
+def chart_data(alerts: Sequence[Alert], now: datetime) -> dict[str, object]:
+    """JSON-serializable aggregates (plain str/int only) for the four charts."""
+    by_severity = Counter(a.severity.value for a in alerts)
+    severities = _severity_values()
+    ages = [0] * len(AGE_BUCKETS)
+    for alert in alerts:
+        ages[_age_bucket_index(age_days(alert, now))] += 1
+    return {
+        "severity": {
+            "labels": severities,
+            "counts": [by_severity[s] for s in severities],
+        },
+        "repos": _repo_chart(alerts),
+        "ecosystems": _ecosystem_chart(alerts),
+        "age": {"labels": [label for label, _ in AGE_BUCKETS], "counts": ages},
+    }
