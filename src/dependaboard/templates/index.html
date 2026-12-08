@@ -129,6 +129,14 @@
         <option value="asc"{% if not params.desc %} selected{% endif %}>Ascending</option>
       </select>
     </div>
+    <div class="field field-check">
+      <input type="hidden" name="dev" value="0">
+      <label for="dev"><input type="checkbox" id="dev" name="dev" value="1"{% if params.show_dev %} checked{% endif %}> Dev dependencies</label>
+    </div>
+    <div class="field field-check">
+      <input type="hidden" name="transitive" value="0">
+      <label for="transitive"><input type="checkbox" id="transitive" name="transitive" value="1"{% if params.show_transitive %} checked{% endif %}> Transitive dependencies</label>
+    </div>
     <button type="submit">Apply</button>
   </form>
 </div>

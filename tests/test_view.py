@@ -462,3 +462,94 @@ def test_fix_unknown_repo_count():
     ]
     assert fix_unknown_repo_count(alerts) == 2
     assert fix_unknown_repo_count([]) == 0
+
+
+def _deps(n, scope=None, relationship=None):
+    return replace(
+        mk("o/a", Severity.HIGH, T0, n=n), scope=scope, relationship=relationship
+    )
+
+
+def test_dependency_filters_default_to_shown():
+    params = parse_view_params({}, REPOS, ECOS)
+    assert (params.show_dev, params.show_transitive) == (True, True)
+
+
+@pytest.mark.parametrize(
+    ("query", "dev", "transitive"),
+    [
+        ({"dev": "0"}, False, True),
+        ({"transitive": "0"}, True, False),
+        ({"dev": "0", "transitive": "0"}, False, False),
+        ({"dev": "1", "transitive": "1"}, True, True),
+        ({"dev": "", "transitive": "false"}, True, True),
+        ({"dev": "00", "transitive": " 0"}, True, True),
+    ],
+)
+def test_parse_dependency_filters_only_exact_zero_hides(query, dev, transitive):
+    params = parse_view_params(query, REPOS, ECOS)
+    assert (params.show_dev, params.show_transitive) == (dev, transitive)
+
+
+def test_to_query_emits_dependency_filters_only_when_hidden():
+    assert to_query(ViewParams()) == "/"
+    assert to_query(ViewParams(show_dev=False)) == "/?dev=0"
+    assert to_query(ViewParams(show_transitive=False)) == "/?transitive=0"
+    assert to_query(ViewParams(show_dev=False, show_transitive=False)) == (
+        "/?dev=0&transitive=0"
+    )
+
+
+@pytest.mark.parametrize(
+    ("dev", "transitive"), [(False, True), (True, False), (False, False)]
+)
+def test_dependency_filters_round_trip(dev, transitive):
+    params = ViewParams(show_dev=dev, show_transitive=transitive)
+    query = dict(parse_qsl(urlsplit(to_query(params)).query))
+    assert parse_view_params(query, REPOS, ECOS) == params
+
+
+def test_links_keep_dependency_filters():
+    params = ViewParams(show_dev=False)
+    assert "dev=0" in severity_href(params, Severity.LOW)
+    assert "dev=0" in sort_href(params, SortKey.PACKAGE)
+
+
+def test_filter_hides_dev_alerts_only_when_dev_unchecked():
+    dev = _deps(1, scope="development")
+    runtime = _deps(2, scope="runtime")
+    unknown = _deps(3)
+    got = filter_alerts([dev, runtime, unknown], ViewParams(show_dev=False))
+    assert got == [runtime, unknown]
+    assert filter_alerts([dev, runtime, unknown], ViewParams()) == [
+        dev,
+        runtime,
+        unknown,
+    ]
+
+
+def test_filter_hides_transitive_alerts_only_when_transitive_unchecked():
+    trans = _deps(1, relationship="transitive")
+    direct = _deps(2, relationship="direct")
+    inconclusive = _deps(3, relationship="inconclusive")
+    unknown = _deps(4)
+    got = filter_alerts(
+        [trans, direct, inconclusive, unknown], ViewParams(show_transitive=False)
+    )
+    assert got == [direct, inconclusive, unknown]
+
+
+def test_filter_alert_matching_either_unchecked_group_is_hidden():
+    both = _deps(1, scope="development", relationship="transitive")
+    dev_only = _deps(2, scope="development", relationship="direct")
+    trans_only = _deps(3, scope="runtime", relationship="transitive")
+    plain = _deps(4, scope="runtime", relationship="direct")
+    alerts = [both, dev_only, trans_only, plain]
+    assert filter_alerts(alerts, ViewParams(show_dev=False)) == [trans_only, plain]
+    assert filter_alerts(alerts, ViewParams(show_transitive=False)) == [
+        dev_only,
+        plain,
+    ]
+    assert filter_alerts(alerts, ViewParams(show_dev=False, show_transitive=False)) == [
+        plain
+    ]

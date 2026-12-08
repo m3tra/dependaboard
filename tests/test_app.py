@@ -1722,3 +1722,83 @@ def test_sort_select_labels_epss_in_capitals() -> None:
     body = _page(make_alert())
     assert '<option value="epss">EPSS</option>' in body
     assert ">Epss<" not in body
+
+
+def _dep_client() -> TestClient:
+    alerts = (
+        make_alert(number=1, package="pkg-dev", scope="development"),
+        make_alert(number=2, package="pkg-trans", relationship="transitive"),
+        make_alert(
+            number=3,
+            package="pkg-both",
+            scope="development",
+            relationship="transitive",
+        ),
+        make_alert(number=4, package="pkg-plain", scope="runtime"),
+    )
+    client, _ = build_client(make_snapshot(RepoResult("me/app", RepoStatus.OK, alerts)))
+    return client
+
+
+def _checkbox(body: str, name: str) -> str:
+    for tag in re.findall(r"<input [^>]*>", body):
+        if 'type="checkbox"' in tag and f'name="{name}"' in tag:
+            return tag
+    raise AssertionError(name)
+
+
+def test_dependency_checkboxes_default_checked() -> None:
+    body = _dep_client().get("/").text
+    for name in ("dev", "transitive"):
+        assert " checked" in _checkbox(body, name)
+        assert f'<input type="hidden" name="{name}" value="0">' in body
+    for pkg in ("pkg-dev", "pkg-trans", "pkg-both", "pkg-plain"):
+        assert pkg in body
+
+
+def test_unchecking_dev_hides_dev_rows() -> None:
+    body = _dep_client().get("/?dev=0").text
+    assert " checked" not in _checkbox(body, "dev")
+    assert " checked" in _checkbox(body, "transitive")
+    assert "pkg-dev" not in body
+    assert "pkg-both" not in body
+    assert "pkg-trans" in body
+    assert "pkg-plain" in body
+
+
+def test_unchecking_transitive_hides_transitive_rows() -> None:
+    body = _dep_client().get("/?transitive=0").text
+    assert " checked" not in _checkbox(body, "transitive")
+    assert "pkg-trans" not in body
+    assert "pkg-both" not in body
+    assert "pkg-dev" in body
+    assert "pkg-plain" in body
+
+
+def test_form_submission_shape_checked_means_shown() -> None:
+    # A browser sends the hidden 0 first, then the checkbox 1 when it is ticked.
+    body = _dep_client().get("/?dev=0&dev=1&transitive=0&transitive=1").text
+    for pkg in ("pkg-dev", "pkg-trans", "pkg-both", "pkg-plain"):
+        assert pkg in body
+
+
+@pytest.mark.parametrize(
+    ("query", "alert"),
+    [
+        ("dev=0", make_alert(scope="development")),
+        ("transitive=0", make_alert(relationship="transitive")),
+    ],
+)
+def test_hiding_everything_shows_clear_filters(query: str, alert: Alert) -> None:
+    client, _ = build_client(
+        make_snapshot(RepoResult("me/app", RepoStatus.OK, (alert,)))
+    )
+    body = client.get(f"/?{query}").text
+    assert "No alerts match these filters" in body
+    assert 'href="/"' in body
+
+
+def test_dependency_filters_survive_severity_chip_and_sort_links() -> None:
+    body = _dep_client().get("/?dev=0&transitive=0").text
+    assert re.search(r'class="chip" href="/\?[^"]*dev=0', body)
+    assert re.search(r'class="sort" href="/\?[^"]*transitive=0', body)

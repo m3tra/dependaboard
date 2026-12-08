@@ -273,7 +273,15 @@ def _index_context(
         "severity_href": severity_href,
         "sort_href": sort_href,
         "sort_keys": list(SortKey),
-        "filtered": any((params.severity, params.repo, params.ecosystem)),
+        "filtered": any(
+            (
+                params.severity,
+                params.repo,
+                params.ecosystem,
+                not params.show_dev,
+                not params.show_transitive,
+            )
+        ),
     }
 
 

@@ -11,6 +11,9 @@ from dependaboard.models import Alert, FixStatus, RepoResult, RepoStatus, Severi
 
 _DIR_ASC = "asc"
 _DIR_DESC = "desc"
+_HIDDEN = "0"
+_DEV_SCOPE = "development"
+_TRANSITIVE = "transitive"
 OTHER_LABEL = "Other"
 BAR_CELLS = 20
 _BAR_STATES = ("on", "off", "unknown")
@@ -42,6 +45,8 @@ class ViewParams:
     ecosystem: str | None = None
     sort: SortKey = SortKey.SEVERITY
     desc: bool = True
+    show_dev: bool = True
+    show_transitive: bool = True
 
 
 _SORT_KEYS: dict[SortKey, Callable[[Alert], float | str]] = {
@@ -81,6 +86,8 @@ def parse_view_params(
         ecosystem=_allowed_member(query.get("ecosystem"), known_ecosystems),
         sort=SortKey.SEVERITY if sort is None else sort,
         desc=direction != _DIR_ASC,
+        show_dev=query.get("dev") != _HIDDEN,
+        show_transitive=query.get("transitive") != _HIDDEN,
     )
 
 
@@ -97,6 +104,10 @@ def to_query(params: ViewParams) -> str:
         pairs.append(("sort", params.sort.value))
     if not params.desc:
         pairs.append(("dir", _DIR_ASC))
+    if not params.show_dev:
+        pairs.append(("dev", _HIDDEN))
+    if not params.show_transitive:
+        pairs.append(("transitive", _HIDDEN))
     return "/?" + urlencode(pairs) if pairs else "/"
 
 
@@ -179,6 +190,8 @@ def filter_alerts(alerts: Iterable[Alert], params: ViewParams) -> list[Alert]:
         if (params.severity is None or a.severity is params.severity)
         and (params.repo is None or a.repo == params.repo)
         and (params.ecosystem is None or a.ecosystem == params.ecosystem)
+        and (params.show_dev or a.scope != _DEV_SCOPE)
+        and (params.show_transitive or a.relationship != _TRANSITIVE)
     ]
 
 

@@ -265,6 +265,20 @@ button:hover {
   font-size: 0.8rem;
 }
 
+.field-check {
+  justify-content: flex-end;
+  min-height: 2.25rem;
+}
+
+.field-check label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--text);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
 /* Table */
 .table-wrap {
   overflow-x: auto;
