@@ -13,7 +13,7 @@ Items marked **[ruff]** are enforced automatically by ruff in pre-commit. The re
 - [ ] HTTP responses carry the security headers. No debug mode, and error pages are generic.
 
 ## Reliability
-- [ ] **[ruff BLE, TRY]** No bare or blind `except` that silently swallows errors. A broad catch is allowed only at a boundary, and it must log (`log.exception`) and convert the error.
+- [ ] **[ruff BLE, TRY]** No bare or blind `except` that silently swallows errors. A broad catch is allowed only at a boundary, and it must log (`log.exception`) and convert the error. Exception: a logging filter may catch broadly without logging, because logging from inside it would recurse; it must still fail safe (never raise, fall back to a safe value).
 - [ ] **[ruff B]** No mutable default arguments. No loop-variable closures.
 - [ ] Resources are closed through context managers (`with` / `async with`): HTTP clients, files, subprocesses.
 - [ ] **[ruff ASYNC]** No blocking calls (`time.sleep`, sync I/O, `subprocess`) inside `async def`. Every created task is awaited or stored.

@@ -8,6 +8,7 @@ from collections.abc import Mapping
 
 logger = logging.getLogger(__name__)
 
+_GH_TIMEOUT_SECONDS = 10
 _MSG_NO_SOURCE = "No GITHUB_TOKEN set and gh CLI not found"
 _MSG_TIMEOUT = "gh auth token timed out"
 _MSG_CANNOT_RUN = "Could not run gh CLI"
@@ -32,12 +33,11 @@ def resolve_token(env: Mapping[str, str] | None = None) -> str:
         raise AuthError(_MSG_NO_SOURCE)
 
     try:
-        # Args are fixed (resolved gh path + literal args); no shell involved.
-        result = subprocess.run(  # noqa: S603
+        result = subprocess.run(  # noqa: S603  # fixed argv, no shell
             [gh, "auth", "token"],
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=_GH_TIMEOUT_SECONDS,
             check=False,
         )
     except subprocess.TimeoutExpired:

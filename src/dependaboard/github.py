@@ -18,6 +18,7 @@ MAX_PAGES = 50
 CONCURRENCY = 8
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 PER_PAGE = 100
+_HTTPS_PORT = 443
 _MSG_UNEXPECTED = "Unexpected response from GitHub"
 _MSG_RATE_LIMITED = "GitHub rate limit reached"
 _RATELIMIT_HEADER = "x-ratelimit-remaining"
@@ -56,7 +57,7 @@ def is_allowed_next_url(url: str) -> bool:
         and parsed.hostname == API_HOST
         and parsed.username is None
         and parsed.password is None
-        and port in (None, 443)
+        and port in (None, _HTTPS_PORT)
     )
 
 

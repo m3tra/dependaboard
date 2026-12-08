@@ -30,7 +30,7 @@ class RedactingFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             msg = record.getMessage()
-        except Exception:  # noqa: BLE001  # a filter must never raise
+        except Exception:  # noqa: BLE001  # logging here would recurse; fail safe instead
             msg = str(record.msg)
         record.msg = self._redact(msg)
         record.args = None
