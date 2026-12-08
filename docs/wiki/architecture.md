@@ -7,7 +7,7 @@
 | `__init__.py` | `main()` entry point, calls `cli.main` |
 | `cli.py` | argparse flags, token resolution, logging setup, browser timer, `uvicorn.run` |
 | `auth.py` | `resolve_token`: env, `.env`, `gh` |
-| `logging_setup.py` | `configure_logging`, `RedactingFilter` |
+| `logging_setup.py` | `configure_logging`, `RedactingFormatter` |
 | `github.py` | `GitHubClient`, pagination guard, error classification, `make_fetcher` |
 | `models.py` | `Alert`, `Repo`, `RepoResult`, `Snapshot`, `Severity`, `RepoStatus`, tolerant parsers |
 | `view.py` | Pure logic: allow-listed query params, filter, sort, counts, `chart_data`; link helpers `to_query`, `severity_href`, `sort_href`; `affected_repo_count` |

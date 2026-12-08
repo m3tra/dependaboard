@@ -3,10 +3,7 @@
 Deferred review items (all low severity) and v2 ideas. Items cite symbols, not line numbers, since those drift.
 
 ## Logging
-- `RedactingFilter.filter`: the fallback `str(record.msg)` can itself raise if `__str__` raises.
-- `RedactingFilter.filter`: `formatException` is unguarded although the docs say the filter never raises.
-- `RedactingFilter._redact`: redaction matches the literal token only, not encoded forms (URL-encoded, base64).
-- `RedactingFilter.filter`: setting `record.args = None` affects other handlers that read args (none today).
+- `RedactingFormatter` does not match base64 of the token at other alignments (token embedded after a prefix, e.g. `user:token` basic auth). The token is never sent in such a form by this app.
 
 ## GitHub client
 - `github.py` (`retry-after` check): any 403 with `retry-after` sets a sticky `rate_limited` that halts the whole run. GitHub uses it for secondary limits, so this is accepted.

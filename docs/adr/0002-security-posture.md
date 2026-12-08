@@ -17,7 +17,7 @@ The app holds a GitHub token and serves a page from the user's machine. OWASP To
 | A06 Vulnerable components | `uv.lock` plus `.github/dependabot.yml` (uv, github-actions). Vendored Chart.js is hash-pinned and updated by hand. |
 | A07 Auth failures | No app login (localhost only). 401 from GitHub shows "Token rejected". |
 | A08 Integrity failures | Chart.js pinned by SHA-256 in a test; lockfile for Python deps. |
-| A09 Logging failures | `RedactingFilter` masks the token in messages and tracebacks. Only the request path is logged, never the query string (uvicorn access log is off for this reason). httpx/httpcore are set to WARNING because they log full URLs. |
+| A09 Logging failures | `RedactingFormatter` masks the token (raw, URL-encoded and base64 forms) in the final log text, tracebacks included, without mutating the shared log record, and never raises. Only the request path is logged, never the query string (uvicorn access log is off for this reason). httpx/httpcore are set to WARNING because they log full URLs. |
 | A10 SSRF | Base URL fixed. A `Link: next` URL is followed only if it is https, host `api.github.com`, no userinfo, port 443 (`github.is_allowed_next_url`). Redirects are not followed. |
 
 Errors shown to the user are generic (`GENERIC_ERROR`); tracebacks go to the log.
