@@ -63,6 +63,10 @@ def test_parse_accepts_valid_values():
         {"dir": "sideways"},
         {"repo": "unknown/repo"},
         {"ecosystem": "<script>"},
+        {"severity": ""},
+        {"severity": "HIGH"},
+        {"repo": ""},
+        {"repo": ["x"]},
     ],
 )
 def test_parse_ignores_invalid(query):

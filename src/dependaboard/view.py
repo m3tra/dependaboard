@@ -37,9 +37,9 @@ _SORT_KEYS: dict[SortKey, Callable[[Alert], float | str]] = {
 }
 
 
-def _allowed_enum[E: StrEnum](enum_cls: type[E], value: str | None) -> E | None:
+def _allowed_enum[E: StrEnum](enum_cls: type[E], value: object) -> E | None:
     """Map a raw string to an enum member via explicit membership check."""
-    if value is None:
+    if not isinstance(value, str):
         return None
     for member in enum_cls:
         if member.value == value:
@@ -47,8 +47,8 @@ def _allowed_enum[E: StrEnum](enum_cls: type[E], value: str | None) -> E | None:
     return None
 
 
-def _allowed_member(value: str | None, known: Collection[str]) -> str | None:
-    return value if value is not None and value in known else None
+def _allowed_member(value: object, known: Collection[str]) -> str | None:
+    return value if isinstance(value, str) and value in known else None
 
 
 def parse_view_params(
@@ -58,11 +58,12 @@ def parse_view_params(
 ) -> ViewParams:
     """Build ViewParams; anything not allow-listed silently falls back to default."""
     direction = query.get("dir")
+    sort = _allowed_enum(SortKey, query.get("sort"))
     return ViewParams(
         severity=_allowed_enum(Severity, query.get("severity")),
         repo=_allowed_member(query.get("repo"), known_repos),
         ecosystem=_allowed_member(query.get("ecosystem"), known_ecosystems),
-        sort=_allowed_enum(SortKey, query.get("sort")) or SortKey.SEVERITY,
+        sort=SortKey.SEVERITY if sort is None else sort,
         desc=direction != _DIR_ASC,
     )
 
@@ -91,4 +92,5 @@ def severity_counts(alerts: Iterable[Alert]) -> dict[Severity, int]:
 
 
 def age_days(alert: Alert, now: datetime) -> int:
+    """Whole days since creation, never negative; `now` must be tz-aware."""
     return max(0, (now - alert.created_at).days)
