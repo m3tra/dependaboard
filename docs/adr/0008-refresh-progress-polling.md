@@ -1,7 +1,7 @@
 # 0008. Refresh progress via polling
 
 ## Status
-Accepted
+Accepted. First-load progress and cancel were added by [0009](0009-first-load-progress-and-cancel.md).
 
 ## Context
 Refresh was a blocking form POST: the page hung for the whole GitHub fetch. The user wanted live progress. See `docs/superpowers/specs/2026-12-08-refresh-progress-design.md`.

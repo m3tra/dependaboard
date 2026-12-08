@@ -32,3 +32,4 @@ Trade-offs, follow-ups.
 | [0006](0006-ui-dark-console-overview.md) | Dark console UI with overview layout | Accepted |
 | [0007](0007-dependabot-coverage-panel.md) | Dependabot coverage panel | Accepted |
 | [0008](0008-refresh-progress-polling.md) | Refresh progress via polling | Accepted |
+| [0009](0009-first-load-progress-and-cancel.md) | First-load progress, cancel, one shared fetch | Accepted |

@@ -103,3 +103,33 @@ def test_cancel_rejected_shows_failure():
 def test_cancel_lost_race_to_completion_still_reloads():
     out = run("cancel-race")
     assert out["reloads"] == 1
+
+
+def test_resume_mode_polls_without_posting_and_reloads_when_done():
+    out = run("resume-done")
+    assert "/refresh/start" not in out["fetches"]
+    assert out["fetches"].count("/refresh/status") == 2
+    assert out["reloads"] == 1
+
+
+def test_resume_mode_shows_loading_progress_text():
+    out = run("resume-running")
+    assert out["text"] == "Loading: 3 / 10 repos"
+    assert out["reloads"] == 0
+    assert out["max"] == 10
+    assert out["value"] == 3
+
+
+@pytest.mark.parametrize(
+    "scenario", ["resume-error", "resume-cancelled", "resume-idle"]
+)
+def test_resume_mode_reloads_so_the_server_can_show_the_outcome(scenario):
+    out = run(scenario)
+    assert out["reloads"] == 1
+    assert "/refresh/start" not in out["fetches"]
+
+
+def test_resume_mode_gives_up_after_poll_failures_without_reloading():
+    out = run("resume-poll-fails")
+    assert out["text"] == "Refresh failed, check the server"
+    assert out["reloads"] == 0

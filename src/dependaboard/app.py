@@ -43,6 +43,7 @@ from dependaboard.view import (
 LOCAL_IP = "127.0.0.1"
 ALLOWED_HOSTS = [LOCAL_IP, "localhost"]
 _DEFAULT_HTTP_PORT = 80
+FIRST_LOAD_WAIT_SECONDS = 1.0
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
@@ -120,14 +121,38 @@ class SnapshotCache:
         self._fetcher = fetcher
         self._snapshot: Snapshot | None = None
         self._inflight: asyncio.Task[Snapshot] | None = None
+        # Outcome of a fetch nobody was waiting on (loading page, background
+        # refresh); shown once on the next page load, then forgotten.
+        self._failure: Exception | None = None
         self.progress = progress if progress is not None else Progress()
         self.state = "idle"
         self.message = ""
+
+    @property
+    def snapshot(self) -> Snapshot | None:
+        return self._snapshot
 
     async def get(self) -> Snapshot:
         if self._snapshot is not None:
             return self._snapshot
         return await self.refresh()
+
+    async def get_within(self, seconds: float) -> Snapshot | None:
+        """Snapshot if it is ready (or arrives within `seconds`), else None.
+
+        Giving up waiting does not stop the fetch; it keeps running in the background.
+        """
+        if self._snapshot is not None:
+            return self._snapshot
+        try:
+            return await asyncio.wait_for(self.refresh(), seconds)
+        except TimeoutError:
+            return None
+
+    def take_failure(self) -> Exception | None:
+        """Return and forget the stored outcome of an unwatched failed fetch."""
+        failure, self._failure = self._failure, None
+        return failure
 
     async def _fetch(self) -> Snapshot:
         """The one real fetch; every caller path goes through here."""
@@ -136,6 +161,7 @@ class SnapshotCache:
         except FetchError as err:
             log.warning("Refresh failed: %s", err.status.value)
             self.state, self.message = "error", err.message
+            self._failure = err
             raise
         except asyncio.CancelledError:
             # A newer fetch may already own the state; only the current one reports.
@@ -145,6 +171,7 @@ class SnapshotCache:
         except Exception:
             log.exception("Refresh crashed")
             self.state, self.message = "error", GENERIC_ERROR
+            self._failure = FetchError(RepoStatus.ERROR, GENERIC_ERROR)
             raise
         self.state = "done"
         return self._snapshot
@@ -154,6 +181,7 @@ class SnapshotCache:
         task = self._inflight
         if task is None or task.done():
             self.state, self.message = "running", ""
+            self._failure = None
             self.progress.reset(0)
             task = asyncio.create_task(self._fetch())
             # Mark the error retrieved even if every waiter was cancelled.
@@ -167,11 +195,15 @@ class SnapshotCache:
         try:
             # shield: cancelling one waiter must not cancel the shared fetch.
             return await asyncio.shield(task)
+        except Exception:
+            self._failure = None  # delivered to this caller; nothing to show later
+            raise
         except asyncio.CancelledError:
             # Fetch cancelled under a live waiter: report it. A cancelled waiter
             # (its own task is being cancelled) must keep propagating.
             current = asyncio.current_task()
             if task.cancelled() and not (current and current.cancelling()):
+                self._failure = None
                 raise RefreshCancelled from None
             raise
 
@@ -185,6 +217,7 @@ class SnapshotCache:
         if task is None or task.done():
             return False
         self.state, self.message = "cancelled", ""
+        self._failure = RefreshCancelled()
         task.cancel()
         # Detach now so a refresh started right away gets a fresh fetch instead of
         # joining this dying one.
@@ -295,37 +328,54 @@ def _add_progress_routes(app: FastAPI, settings: Settings) -> None:
         return JSONResponse(app.state.cache.status())
 
 
-def _add_page_routes(
-    app: FastAPI,
-    settings: Settings,
-    templates: Jinja2Templates,
-    clock: Callable[[], datetime],
-) -> None:
-    def error_page(request: Request, err: FetchError) -> Response:
-        hint = AUTH_HINT if err.status is RepoStatus.FORBIDDEN else ""
-        return templates.TemplateResponse(
-            request,
-            "error.html",
-            {"message": err.message, "hint": hint},
-            status_code=HTTPStatus.BAD_GATEWAY,
-        )
+async def _first_snapshot(cache: SnapshotCache, wait: float) -> Snapshot | None:
+    """Snapshot for the index page, or None if the first fetch is still running.
 
-    def cancelled_page(request: Request) -> Response:
+    A fetch that failed or was cancelled while nobody was waiting (the loading
+    page was showing) is raised here once, so the user sees it, and the next load
+    starts a fresh attempt.
+    """
+    if cache.snapshot is None:
+        failure = cache.take_failure()
+        if failure is not None:
+            raise failure
+    return await cache.get_within(wait)
+
+
+def _failure_page(
+    templates: Jinja2Templates, request: Request, failure: FetchError | RefreshCancelled
+) -> Response:
+    if isinstance(failure, RefreshCancelled):
         return templates.TemplateResponse(
             request,
             "error.html",
             {"message": "Refresh cancelled. Retry to load the alerts.", "hint": ""},
             status_code=HTTPStatus.SERVICE_UNAVAILABLE,
         )
+    hint = AUTH_HINT if failure.status is RepoStatus.FORBIDDEN else ""
+    return templates.TemplateResponse(
+        request,
+        "error.html",
+        {"message": failure.message, "hint": hint},
+        status_code=HTTPStatus.BAD_GATEWAY,
+    )
 
+
+def _add_page_routes(
+    app: FastAPI,
+    settings: Settings,
+    templates: Jinja2Templates,
+    clock: Callable[[], datetime],
+    first_load_wait: float,
+) -> None:
     @app.get("/")
     async def index(request: Request) -> Response:
         try:
-            snapshot = await app.state.cache.get()
-        except FetchError as err:
-            return error_page(request, err)
-        except RefreshCancelled:
-            return cancelled_page(request)
+            snapshot = await _first_snapshot(app.state.cache, first_load_wait)
+        except (FetchError, RefreshCancelled) as failure:
+            return _failure_page(templates, request, failure)
+        if snapshot is None:
+            return templates.TemplateResponse(request, "loading.html", {})
         return templates.TemplateResponse(
             request, "index.html", _index_context(snapshot, request, clock())
         )
@@ -338,9 +388,9 @@ def _add_page_routes(
         try:
             await app.state.cache.refresh()
         except FetchError as err:
-            return error_page(request, err)
+            return _failure_page(templates, request, err)
         except RefreshCancelled:
-            pass
+            pass  # cancelled by the user: just go back to the page
         return RedirectResponse("/", status_code=HTTPStatus.SEE_OTHER)
 
 
@@ -349,6 +399,7 @@ def create_app(
     settings: Settings,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     progress: Progress | None = None,
+    first_load_wait: float = FIRST_LOAD_WAIT_SECONDS,
 ) -> FastAPI:
     cache = SnapshotCache(fetcher, progress)
 
@@ -366,7 +417,7 @@ def create_app(
     )
     templates = Jinja2Templates(env=env)
 
-    _add_page_routes(app, settings, templates, clock)
+    _add_page_routes(app, settings, templates, clock, first_load_wait)
     _add_progress_routes(app, settings)
 
     @app.exception_handler(Exception)

@@ -1432,3 +1432,178 @@ async def test_waiter_cancelled_together_with_fetch_still_gets_cancelled_error(
     waiter.cancel()
     with pytest.raises(asyncio.CancelledError):
         await waiter
+
+
+# --- first load: grace period, loading page, stored outcome -------------
+
+
+async def test_get_within_returns_snapshot_when_fetch_is_fast(
+    snapshot: Snapshot,
+) -> None:
+    cache = SnapshotCache(Stub(snapshot))
+    assert await cache.get_within(1.0) == snapshot
+
+
+async def test_get_within_returns_none_when_slow_and_fetch_keeps_running(
+    snapshot: Snapshot,
+) -> None:
+    gate = Gate(snapshot)
+    cache = SnapshotCache(gate)
+    assert await cache.get_within(0.01) is None
+    assert cache.state == "running"
+    gate.release.set()
+    assert await cache.get_within(1.0) == snapshot
+    assert gate.calls == 1
+
+
+async def test_get_within_raises_fast_failure() -> None:
+    cache = SnapshotCache(Stub(FetchError(RepoStatus.ERROR, "boom")))
+    with pytest.raises(FetchError):
+        await cache.get_within(1.0)
+
+
+async def test_background_failure_is_stored_and_taken_once() -> None:
+    err = FetchError(RepoStatus.ERROR, "boom")
+    cache = SnapshotCache(Stub(err))
+    cache.start_refresh()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert cache.take_failure() is err
+    assert cache.take_failure() is None
+
+
+async def test_background_cancel_is_stored_as_failure(snapshot: Snapshot) -> None:
+    cache = SnapshotCache(Gate(snapshot))
+    cache.start_refresh()
+    await asyncio.sleep(0)
+    cache.cancel()
+    for _ in range(3):
+        await asyncio.sleep(0)
+    assert isinstance(cache.take_failure(), RefreshCancelled)
+
+
+async def test_failure_delivered_to_a_waiter_is_not_kept() -> None:
+    cache = SnapshotCache(Stub(FetchError(RepoStatus.ERROR, "boom")))
+    with pytest.raises(FetchError):
+        await cache.refresh()
+    assert cache.take_failure() is None
+
+
+async def test_new_fetch_clears_stored_failure(snapshot: Snapshot) -> None:
+    outcomes: list[Snapshot | Exception] = [
+        FetchError(RepoStatus.ERROR, "boom"),
+        snapshot,
+    ]
+
+    async def flaky() -> Snapshot:
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    cache = SnapshotCache(flaky)
+    cache.start_refresh()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    cache.start_refresh()
+    assert cache.take_failure() is None
+
+
+async def test_unexpected_crash_is_stored_as_generic_failure() -> None:
+    async def crash() -> Snapshot:
+        raise ZeroDivisionError
+
+    cache = SnapshotCache(crash)
+    cache.start_refresh()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    failure = cache.take_failure()
+    assert isinstance(failure, FetchError)
+    assert failure.message == GENERIC_ERROR
+
+
+def _slow_app(outcome: Snapshot | Exception) -> tuple:
+    gate = Gate(outcome)
+    app = create_app(gate, Settings(port=8000), first_load_wait=0.01)
+    return gate, app
+
+
+async def test_slow_first_load_shows_loading_page_and_fetch_continues(
+    snapshot: Snapshot,
+) -> None:
+    gate, app = _slow_app(snapshot)
+    async with await _async_client(app) as client:
+        first = await client.get("/")
+        second = await client.get("/")
+        assert first.status_code == 200
+        assert 'data-resume="true"' in first.text
+        assert "Fetching Dependabot alerts" in first.text
+        assert '<meta http-equiv="refresh"' in first.text
+        assert "/static/refresh.js" in first.text
+        assert "Cancel" in first.text
+        assert second.status_code == 200
+        assert gate.calls == 1  # reloading the loading page does not restart it
+        gate.release.set()
+        done = await client.get("/")
+        assert done.status_code == 200
+        assert "Dependabot alerts" in done.text
+        assert 'data-resume="true"' not in done.text
+
+
+async def test_loading_page_has_no_inline_script_or_style(snapshot: Snapshot) -> None:
+    _, app = _slow_app(snapshot)
+    async with await _async_client(app) as client:
+        response = await client.get("/")
+    body = response.text
+    assert "style=" not in body
+    assert "<style" not in body
+    assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", body)
+    for name, value in SECURITY_HEADERS.items():
+        assert response.headers[name] == value
+
+
+async def test_failure_after_loading_page_is_shown_once_then_retried() -> None:
+    err = FetchError(RepoStatus.ERROR, "GitHub request timed out")
+    gate, app = _slow_app(err)
+    async with await _async_client(app) as client:
+        assert "Fetching" in (await client.get("/")).text
+        gate.release.set()
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+            if (await client.get("/refresh/status")).json()["state"] == "error":
+                break
+        shown = await client.get("/")
+        assert shown.status_code == 502
+        assert "GitHub request timed out" in shown.text
+        gate.release.clear()
+        retry = await client.get("/")
+        assert "Fetching" in retry.text  # a new attempt, not the stale error
+        assert gate.calls == 2
+
+
+async def test_cancel_after_loading_page_shows_cancelled_page_once(
+    snapshot: Snapshot,
+) -> None:
+    gate, app = _slow_app(snapshot)
+    async with await _async_client(app) as client:
+        await client.get("/")
+        await client.post("/refresh/cancel", headers={"Origin": BASE_URL})
+        shown = await client.get("/")
+        assert shown.status_code == 503
+        assert "cancelled" in shown.text.lower()
+        assert "Fetching" in (await client.get("/")).text
+        assert gate.calls == 2
+
+
+async def test_loading_page_not_shown_once_a_snapshot_exists(
+    snapshot: Snapshot,
+) -> None:
+    gate, app = _slow_app(snapshot)
+    gate.release.set()
+    async with await _async_client(app) as client:
+        await client.get("/")
+        gate.release.clear()
+        again = await client.get("/")
+        assert again.status_code == 200
+        assert 'data-resume="true"' not in again.text
+        assert gate.calls == 1

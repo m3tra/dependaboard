@@ -5,9 +5,6 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 ## Logging
 - `RedactingFormatter` does not match base64 of the token at other alignments (token embedded after a prefix, e.g. `user:token` basic auth). The token is never sent in such a form by this app.
 
-## Refresh and coverage
-- The very first page load blocks on the fetch and shows no progress; only the Refresh button is dynamic.
-
 ## Static assets
 - `static/vendor/chart.umd.min.js` (last line): the `sourceMappingURL` comment causes a 404 in devtools. The vendored file is kept unmodified on purpose.
 

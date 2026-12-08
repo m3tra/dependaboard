@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Loading - dependaboard{% endblock %}
+{% block head_extra %}
+<noscript><meta http-equiv="refresh" content="3"></noscript>
+{% endblock %}
+{% block content %}
+<section class="panel" aria-labelledby="loading-heading">
+  <h2 id="loading-heading">Fetching Dependabot alerts&hellip;</h2>
+  <p>The first load can take a minute. This page updates when it is done.</p>
+</section>
+<div id="refresh-status" class="refresh-status" role="status" aria-live="polite" data-resume="true">
+  <progress id="refresh-progress" class="refresh-progress" aria-labelledby="refresh-text" max="1" value="0"></progress>
+  <span id="refresh-text" class="refresh-text">Loading&hellip;</span>
+  <button type="button" id="refresh-cancel" class="refresh-cancel">Cancel</button>
+</div>
+<script src="/static/refresh.js" defer></script>
+{% endblock %}

@@ -8,10 +8,13 @@
   const region = document.getElementById("refresh-status");
   const bar = document.getElementById("refresh-progress");
   const text = document.getElementById("refresh-text");
-  if (!window.fetch || !form || !region || !bar || !text) {
+  // The loading page has no form: the server already started the fetch, so the
+  // script only follows it and reloads, letting the server show the outcome.
+  const resume = Boolean(region && region.dataset && region.dataset.resume === "true");
+  if (!window.fetch || !region || !bar || !text || (!form && !resume)) {
     return;
   }
-  const button = form.querySelector("button");
+  const button = form ? form.querySelector("button") : null;
   const cancel = document.getElementById("refresh-cancel");
 
   function show(message) {
@@ -38,12 +41,22 @@
     }
   }
 
+  // Resume mode defers every outcome to the server; otherwise report it inline.
+  function finish(message) {
+    if (resume) {
+      window.location.reload();
+    } else {
+      fail(message);
+    }
+  }
+
   function render(status) {
     const total = Number(status.total) || 0;
     const done = Number(status.done) || 0;
     bar.max = Math.max(total, 1);
     bar.value = Math.min(done, bar.max);
-    show(total > 0 ? "Refreshing: " + done + " / " + total + " repos" : "Refreshing…");
+    const label = resume ? "Loading" : "Refreshing";
+    show(total > 0 ? label + ": " + done + " / " + total + " repos" : label + "…");
   }
 
   function poll(failures) {
@@ -62,16 +75,16 @@
         if (status.state === "done") {
           window.location.reload();
         } else if (status.state === "error") {
-          fail("Refresh failed: " + (status.message || "unknown error"));
+          finish("Refresh failed: " + (status.message || "unknown error"));
         } else if (status.state === "cancelled") {
-          fail("Refresh cancelled");
+          finish("Refresh cancelled");
         } else if (status.state === "running") {
           render(status);
           window.setTimeout(function () {
             poll(0);
           }, POLL_MS);
         } else {
-          fail("Refresh lost, reload and retry");
+          finish("Refresh lost, reload and retry");
         }
       })
       .catch(function () {
@@ -102,6 +115,11 @@
           fail("Cancel failed, check the server");
         });
     });
+  }
+
+  if (resume) {
+    poll(0);
+    return;
   }
 
   form.addEventListener("submit", function (event) {

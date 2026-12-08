@@ -28,6 +28,14 @@ const nodes = {
   }),
 };
 let cancelled = false;
+const resume = scenario.startsWith("resume");
+if (resume) {
+  // The loading page has no refresh form; the status region asks to be resumed.
+  delete nodes["refresh-form"];
+  nodes["refresh-status"].dataset = { resume: "true" };
+  nodes["refresh-status"].hidden = false;
+  nodes["refresh-cancel"].hidden = false;
+}
 
 const statuses = {
   done: [{ state: "running", done: 1, total: 4 }, { state: "done", done: 4, total: 4 }],
@@ -37,6 +45,11 @@ const statuses = {
   progress: [{ state: "running", done: 3, total: 10 }, { state: "done", done: 10, total: 10 }],
   cancel: [{ state: "running", done: 1, total: 4 }],
   "cancel-fails": [{ state: "running", done: 1, total: 4 }],
+  "resume-done": [{ state: "running", done: 1, total: 4 }, { state: "done", done: 4, total: 4 }],
+  "resume-error": [{ state: "running", done: 1, total: 4 }, { state: "error", message: "boom" }],
+  "resume-cancelled": [{ state: "cancelled", done: 1, total: 4 }],
+  "resume-idle": [{ state: "idle", done: 0, total: 0 }],
+  "resume-running": [{ state: "running", done: 3, total: 10 }],
   "cancel-race": [{ state: "running", done: 1, total: 4 }, { state: "done", done: 4, total: 4 }],
 }[scenario] ?? [];
 let statusIndex = 0;
@@ -52,7 +65,7 @@ function fakeFetch(url) {
     cancelled = status === 200 && scenario !== "cancel-race";
     return Promise.resolve({ ok: status === 200, status, json: async () => ({}) });
   }
-  if (scenario === "poll-fails") {
+  if (scenario === "poll-fails" || scenario === "resume-poll-fails") {
     return Promise.reject(new Error("network"));
   }
   const next = cancelled
@@ -78,7 +91,12 @@ vm.runInContext(source, context);
 const form = nodes["refresh-form"];
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-if (form.listeners.submit) {
+if (resume) {
+  for (let i = 0; i < 40; i += 1) {
+    await settle();
+    for (const tick of timers.splice(0)) { tick(); await settle(); }
+  }
+} else if (form.listeners.submit) {
   let prevented = false;
   form.listeners.submit({ preventDefault: () => { prevented = true; } });
   const cancelBtn = nodes["refresh-cancel"];
@@ -92,7 +110,7 @@ if (form.listeners.submit) {
   }
   log.prevented = prevented;
 }
-log.listener = Boolean(form.listeners.submit);
+log.listener = Boolean(form && form.listeners.submit);
 log.cancelHidden = nodes["refresh-cancel"].hidden;
 log.cancelDisabled = nodes["refresh-cancel"].disabled;
 log.text = nodes["refresh-text"].textContent;
