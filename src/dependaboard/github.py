@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Mapping
+from http import HTTPStatus
 from urllib.parse import urlparse
 
 import httpx
@@ -17,6 +18,9 @@ MAX_PAGES = 50
 CONCURRENCY = 8
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 PER_PAGE = 100
+_MSG_UNEXPECTED = "Unexpected response from GitHub"
+_MSG_RATE_LIMITED = "GitHub rate limit reached"
+_RATELIMIT_HEADER = "x-ratelimit-remaining"
 
 
 class FetchError(Exception):
@@ -44,15 +48,16 @@ def build_client(token: str) -> httpx.AsyncClient:
 def is_allowed_next_url(url: str) -> bool:
     try:
         parsed = urlparse(url)
-        return (
-            parsed.scheme == "https"
-            and parsed.hostname == API_HOST
-            and parsed.username is None
-            and parsed.password is None
-            and parsed.port in (None, 443)
-        )
+        port = parsed.port
     except ValueError:
         return False
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname == API_HOST
+        and parsed.username is None
+        and parsed.password is None
+        and port in (None, 443)
+    )
 
 
 def _error_message(response: httpx.Response) -> str:
@@ -68,17 +73,20 @@ def _error_message(response: httpx.Response) -> str:
 
 def classify_error(response: httpx.Response) -> FetchError:
     code = response.status_code
-    message = _error_message(response) if code == 403 else ""
+    message = _error_message(response) if code == HTTPStatus.FORBIDDEN else ""
     if (
-        code == 429
-        or (code == 403 and response.headers.get("x-ratelimit-remaining") == "0")
-        or (code == 403 and "retry-after" in response.headers)
+        code == HTTPStatus.TOO_MANY_REQUESTS
+        or (
+            code == HTTPStatus.FORBIDDEN
+            and response.headers.get(_RATELIMIT_HEADER) == "0"
+        )
+        or (code == HTTPStatus.FORBIDDEN and "retry-after" in response.headers)
         or "secondary rate limit" in message
     ):
-        return FetchError(RepoStatus.RATE_LIMITED, "GitHub rate limit reached")
-    if code == 401:
+        return FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
+    if code == HTTPStatus.UNAUTHORIZED:
         return FetchError(RepoStatus.FORBIDDEN, "Token rejected (invalid or expired)")
-    if code == 403:
+    if code == HTTPStatus.FORBIDDEN:
         if "disabled" in message or "not available" in message:
             return FetchError(RepoStatus.ALERTS_DISABLED, "Dependabot alerts are off")
         return FetchError(
@@ -96,14 +104,12 @@ class GitHubClient:
         self, url: str, params: Mapping[str, str | int] | None = None
     ) -> httpx.Response:
         if self.rate_limited:
-            raise FetchError(RepoStatus.RATE_LIMITED, "GitHub rate limit reached")
+            raise FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
         try:
             path = httpx.URL(url).path
         except httpx.InvalidURL as exc:
             logger.warning("Invalid request URL")
-            raise FetchError(
-                RepoStatus.ERROR, "Unexpected response from GitHub"
-            ) from exc
+            raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED) from exc
         try:
             response = await self._client.get(url, params=params)
         except httpx.TimeoutException as exc:
@@ -118,7 +124,7 @@ class GitHubClient:
             "GET %s -> %d (ratelimit remaining: %s)",
             path,
             response.status_code,
-            response.headers.get("x-ratelimit-remaining"),
+            response.headers.get(_RATELIMIT_HEADER),
         )
         if not response.is_success:
             error = classify_error(response)
@@ -138,11 +144,9 @@ class GitHubClient:
             try:
                 data = response.json()
             except ValueError as exc:
-                raise FetchError(
-                    RepoStatus.ERROR, "Unexpected response from GitHub"
-                ) from exc
+                raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED) from exc
             if not isinstance(data, list):
-                raise FetchError(RepoStatus.ERROR, "Unexpected response from GitHub")
+                raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
             items.extend(data)
             next_url = response.links.get("next", {}).get("url")
             if not next_url:

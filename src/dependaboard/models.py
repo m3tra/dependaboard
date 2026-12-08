@@ -10,6 +10,8 @@ logger = logging.getLogger(__name__)
 
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 _DOT_SEGMENTS = {".", ".."}
+_DEPENDENCY = "dependency"
+_ADVISORY = "security_advisory"
 
 
 class Severity(StrEnum):
@@ -143,8 +145,8 @@ def _parse_created_at(value: object) -> datetime | None:
 
 def parse_alert(raw: object, repo: str) -> Alert | None:
     number = _dig(raw, "number")
-    package = _dig(raw, "dependency", "package", "name")
-    ecosystem = _dig(raw, "dependency", "package", "ecosystem")
+    package = _dig(raw, _DEPENDENCY, "package", "name")
+    ecosystem = _dig(raw, _DEPENDENCY, "package", "ecosystem")
     created_at = _parse_created_at(_dig(raw, "created_at"))
 
     # bool is an int subclass; reject it explicitly.
@@ -160,7 +162,7 @@ def parse_alert(raw: object, repo: str) -> Alert | None:
         )
         return None
 
-    raw_severity = _dig(raw, "security_advisory", "severity")
+    raw_severity = _dig(raw, _ADVISORY, "severity")
     try:
         severity = Severity(raw_severity)
     except ValueError:
@@ -173,9 +175,9 @@ def parse_alert(raw: object, repo: str) -> Alert | None:
         package=package,
         ecosystem=ecosystem,
         severity=severity,
-        summary=_str_or(_dig(raw, "security_advisory", "summary")),
-        ghsa_id=_str_or(_dig(raw, "security_advisory", "ghsa_id")),
-        manifest_path=_str_or(_dig(raw, "dependency", "manifest_path")),
+        summary=_str_or(_dig(raw, _ADVISORY, "summary")),
+        ghsa_id=_str_or(_dig(raw, _ADVISORY, "ghsa_id")),
+        manifest_path=_str_or(_dig(raw, _DEPENDENCY, "manifest_path")),
         created_at=created_at,
         patched_version=patched if isinstance(patched, str) else None,
         html_url=safe_github_url(_dig(raw, "html_url")),

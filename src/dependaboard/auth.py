@@ -8,6 +8,12 @@ from collections.abc import Mapping
 
 logger = logging.getLogger(__name__)
 
+_MSG_NO_SOURCE = "No GITHUB_TOKEN set and gh CLI not found"
+_MSG_TIMEOUT = "gh auth token timed out"
+_MSG_CANNOT_RUN = "Could not run gh CLI"
+_MSG_FAILED = "gh auth token failed; run `gh auth login` or set GITHUB_TOKEN"
+_MSG_EMPTY = "gh auth token returned no token"
+
 
 class AuthError(Exception):
     """Raised when no GitHub token can be resolved."""
@@ -23,7 +29,7 @@ def resolve_token(env: Mapping[str, str] | None = None) -> str:
 
     gh = shutil.which("gh")
     if gh is None:
-        raise AuthError("No GITHUB_TOKEN set and gh CLI not found")
+        raise AuthError(_MSG_NO_SOURCE)
 
     try:
         # Args are fixed (resolved gh path + literal args); no shell involved.
@@ -35,15 +41,15 @@ def resolve_token(env: Mapping[str, str] | None = None) -> str:
             check=False,
         )
     except subprocess.TimeoutExpired:
-        raise AuthError("gh auth token timed out") from None
+        raise AuthError(_MSG_TIMEOUT) from None
     except OSError:
-        raise AuthError("Could not run gh CLI") from None
+        raise AuthError(_MSG_CANNOT_RUN) from None
 
     if result.returncode != 0:
-        raise AuthError("gh auth token failed; run `gh auth login` or set GITHUB_TOKEN")
+        raise AuthError(_MSG_FAILED)
     token = (result.stdout or "").strip()
     if not token:
-        raise AuthError("gh auth token returned no token")
+        raise AuthError(_MSG_EMPTY)
 
     logger.warning(
         "Using gh CLI token; it has broader scopes than needed. "

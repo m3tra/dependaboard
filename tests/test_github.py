@@ -279,10 +279,13 @@ async def test_rate_limited_client_sends_no_more_requests():
 
 
 @respx.mock
-async def test_logs_never_contain_token_or_query(caplog, monkeypatch):
-    monkeypatch.setattr(logging.getLogger("httpx"), "level", logging.WARNING)
+async def test_logs_never_contain_token_or_query(caplog):
     respx.get(REPOS_URL).respond(200, json=[])
-    with caplog.at_level(logging.DEBUG):
+    # at_level uses setLevel, so the isEnabledFor cache is cleared on restore.
+    with (
+        caplog.at_level(logging.WARNING, logger="httpx"),
+        caplog.at_level(logging.DEBUG),
+    ):
         async with build_client("sekret-token") as client:
             await GitHubClient(client)._get("/user/repos", {"affiliation": "owner"})
     assert "sekret-token" not in caplog.text

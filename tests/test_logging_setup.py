@@ -12,17 +12,19 @@ QUIET_LOGGERS = ("httpx", "httpcore")
 @pytest.fixture
 def restore_logging(monkeypatch):
     root = logging.getLogger()
+    levels = {
+        name: logging.getLogger(name).level
+        for name in ("", *UVICORN_LOGGERS, *QUIET_LOGGERS)
+    }
     monkeypatch.setattr(root, "handlers", list(root.handlers))
-    monkeypatch.setattr(root, "level", root.level)
     for name in UVICORN_LOGGERS:
         lg = logging.getLogger(name)
         monkeypatch.setattr(lg, "handlers", list(lg.handlers))
         monkeypatch.setattr(lg, "propagate", lg.propagate)
-        monkeypatch.setattr(lg, "level", lg.level)
-    for name in QUIET_LOGGERS:
-        monkeypatch.setattr(
-            logging.getLogger(name), "level", logging.getLogger(name).level
-        )
+    yield
+    # setLevel (not raw attribute) so the isEnabledFor cache is cleared.
+    for name, level in levels.items():
+        logging.getLogger(name).setLevel(level)
 
 
 def test_secret_redacted_in_message_and_args(caplog):
@@ -43,7 +45,7 @@ def test_secret_redacted_in_exception_text(caplog):
     caplog.handler.addFilter(flt)
     try:
         try:
-            raise ValueError("tok123")
+            raise ValueError("tok123")  # noqa: TRY301  # need a live exception context
         except ValueError:
             logging.getLogger("t").exception("boom")
     finally:
