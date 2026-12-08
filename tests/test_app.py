@@ -951,3 +951,48 @@ def test_start_resets_stale_progress(snapshot: Snapshot) -> None:
         assert client.portal is not None
         client.portal.call(gate.release.set)
         _wait_for_state(client, "done")
+
+
+def test_second_start_while_running_is_a_noop(snapshot: Snapshot) -> None:
+    progress = Progress()
+    gate = Gate(snapshot)
+    with TestClient(
+        create_app(gate, Settings(port=8000), progress=progress), base_url=BASE_URL
+    ) as client:
+        headers = {"Origin": BASE_URL}
+        client.post("/refresh/start", headers=headers)
+        progress.reset(10)
+        progress.advance()
+        second = client.post("/refresh/start", headers=headers)
+        assert (second.json()["done"], second.json()["total"]) == (1, 10)
+        assert client.portal is not None
+        client.portal.call(gate.release.set)
+        _wait_for_state(client, "done")
+
+
+def test_failed_then_successful_start_clears_error(snapshot: Snapshot) -> None:
+    outcomes: list[Snapshot | Exception] = [
+        FetchError(RepoStatus.ERROR, "boom"),
+        snapshot,
+    ]
+
+    async def flaky() -> Snapshot:
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    with TestClient(
+        create_app(flaky, Settings(port=8000)), base_url=BASE_URL
+    ) as client:
+        headers = {"Origin": BASE_URL}
+        client.post("/refresh/start", headers=headers)
+        assert _wait_for_state(client, "error")["message"] == "boom"
+        client.post("/refresh/start", headers=headers)
+        status = _wait_for_state(client, "done")
+        assert status["message"] == ""
+
+
+def test_progress_element_has_accessible_name(client: TestClient) -> None:
+    body = client.get("/").text
+    assert re.search(r'<progress[^>]*aria-labelledby="refresh-text"', body)
