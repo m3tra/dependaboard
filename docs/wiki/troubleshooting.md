@@ -40,7 +40,7 @@ The table still works without JS. Check that scripts are not blocked and the con
 
 ## Malformed token
 
-`GITHUB_TOKEN is malformed (contains whitespace or control characters)` means the token holds a space, newline or other control character after stripping the ends. Re-copy the token without line breaks and check that a quoted `.env` value is on one line. Exit code is 2. See [setup](setup-and-tokens.md).
+`GitHub token is malformed (contains whitespace or control characters)` means the token (from `GITHUB_TOKEN`, `.env` or `gh`) holds a space, newline or other control character after stripping the ends. Re-copy the token without line breaks and check that a quoted `.env` value is on one line. Exit code is 2. See [setup](setup-and-tokens.md).
 
 ## Token in logs?
 

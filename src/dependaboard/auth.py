@@ -18,7 +18,7 @@ _MSG_TIMEOUT = "gh auth token timed out"
 _MSG_CANNOT_RUN = "Could not run gh CLI"
 _MSG_FAILED = "gh auth token failed; run `gh auth login` or set GITHUB_TOKEN"
 _MSG_EMPTY = "gh auth token returned no token"
-_MSG_MALFORMED = "GITHUB_TOKEN is malformed (contains whitespace or control characters)"
+_MSG_MALFORMED = "GitHub token is malformed (contains whitespace or control characters)"
 
 
 class AuthError(Exception):

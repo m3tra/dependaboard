@@ -211,7 +211,7 @@ def test_dotenv_does_not_interpolate(gh, tmp_path):
     assert resolve_token({}, env_file=path) == "ab${HOME}cd"
 
 
-MALFORMED = "GITHUB_TOKEN is malformed"
+MALFORMED = "GitHub token is malformed"
 
 
 @pytest.mark.parametrize("secret", ["ab cd-SECRET", "ab\x07cd-SECRET"])
@@ -234,3 +234,5 @@ def test_gh_malformed_token_raises_without_leak(gh):
     with pytest.raises(AuthError, match=MALFORMED) as exc:
         resolve_token({})
     assert "SECRET" not in str(exc.value)
+    # Token came from gh, so the message must not blame the env var.
+    assert "GITHUB_TOKEN" not in str(exc.value)
