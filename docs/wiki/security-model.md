@@ -14,7 +14,7 @@ Full control-to-OWASP mapping: [ADR 0002](../adr/0002-security-posture.md).
 
 ## Key controls
 - 127.0.0.1 bind; allowed hosts `127.0.0.1` and `localhost`.
-- CSP `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, plus `nosniff`, no-referrer, no-store.
+- CSP `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, plus `nosniff`, no-referrer, no-store.
 - Token redaction in logs; query strings never logged; generic error pages.
 - Read-only GitHub client (GET only).
 

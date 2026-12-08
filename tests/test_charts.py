@@ -50,3 +50,19 @@ def test_charts_js_has_no_hardcoded_colors() -> None:
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", source)
     assert "rgb(" not in source
     assert not re.search(r"\b(rgba?|hsla?)\(", source)
+
+
+def test_refresh_js_has_no_dangerous_sinks() -> None:
+    source = (STATIC / "refresh.js").read_text(encoding="utf-8")
+    for sink in DANGEROUS_SINKS:
+        assert sink not in source, sink
+    assert "var " not in source
+    assert "==" not in source.replace("===", "").replace("!==", "")
+
+
+def test_refresh_js_uses_textcontent_and_expected_endpoints() -> None:
+    source = (STATIC / "refresh.js").read_text(encoding="utf-8")
+    assert "textContent" in source
+    assert "/refresh/start" in source
+    assert "/refresh/status" in source
+    assert "location.reload" in source

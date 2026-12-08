@@ -915,3 +915,39 @@ def test_csp_includes_connect_src_self(client: TestClient) -> None:
     csp = client.get("/").headers["Content-Security-Policy"]
     assert "connect-src 'self'" in csp
     assert csp.split("; ")[0] == "default-src 'none'"
+
+
+def test_page_has_refresh_status_region_and_script(client: TestClient) -> None:
+    body = client.get("/").text
+    region = re.search(r'<div id="refresh-status"[^>]*>', body)
+    assert region
+    assert "hidden" in region.group(0)
+    assert 'role="status"' in region.group(0)
+    assert body.count("<progress ") == 1
+    assert '<script src="/static/refresh.js"' in body
+    assert re.search(r'<form[^>]*id="refresh-form"[^>]*action="/refresh"', body) or (
+        re.search(r'<form[^>]*action="/refresh"[^>]*id="refresh-form"', body)
+    )
+    assert "style=" not in body
+
+
+def test_static_refresh_js_served_with_security_headers(client: TestClient) -> None:
+    response = client.get("/static/refresh.js")
+    assert response.status_code == 200
+    assert response.headers["Content-Security-Policy"] == EXPECTED_CSP
+
+
+def test_start_resets_stale_progress(snapshot: Snapshot) -> None:
+    progress = Progress()
+    progress.reset(40)
+    for _ in range(40):
+        progress.advance()
+    gate = Gate(snapshot)
+    with TestClient(
+        create_app(gate, Settings(port=8000), progress=progress), base_url=BASE_URL
+    ) as client:
+        response = client.post("/refresh/start", headers={"Origin": BASE_URL})
+        assert (response.json()["done"], response.json()["total"]) == (0, 0)
+        assert client.portal is not None
+        client.portal.call(gate.release.set)
+        _wait_for_state(client, "done")

@@ -89,3 +89,6 @@ flowchart TD
 ## Snapshot cache
 
 `SnapshotCache` keeps one `Snapshot` in memory. `get()` returns it, or fetches on first use. `refresh()` takes an `asyncio.Lock` and a generation counter: concurrent refreshes that were waiting while another one succeeded return that result instead of fetching again. Nothing is persisted.
+
+## Refresh progress
+`SnapshotCache` runs `POST /refresh/start` as a background task and exposes `GET /refresh/status` (`state` idle, running, done or error, plus `done`, `total`, `message`). `github.Progress` is fed by `fetch_snapshot` and shared with the app by `cli.main`. `static/refresh.js` polls the status and reloads when done ([ADR 0008](../adr/0008-refresh-progress-polling.md)). The coverage strip (legend and bar) sits in the top stats area; the On/Off lists live in a "Coverage details" panel below.

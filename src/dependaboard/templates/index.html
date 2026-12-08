@@ -3,7 +3,7 @@
 {% block header_extra %}
 <div class="header-meta">
   <p>{{ total_repos }} repos &middot; fetched {{ fetched_at.strftime("%H:%M UTC") }}</p>
-  <form method="post" action="/refresh">
+  <form id="refresh-form" method="post" action="/refresh">
     <button type="submit">Refresh</button>
   </form>
 </div>
@@ -13,6 +13,11 @@
 <th scope="col"{% if params.sort == key %} aria-sort="{{ 'descending' if params.desc else 'ascending' }}"{% endif %}><a class="sort" href="{{ sort_href(params, key) }}">{{ label }}</a></th>
 {% endmacro %}
 {% block content %}
+<div id="refresh-status" class="refresh-status" role="status" aria-live="polite" hidden>
+  <progress id="refresh-progress" class="refresh-progress" max="1" value="0"></progress>
+  <span id="refresh-text" class="refresh-text"></span>
+</div>
+
 <section aria-labelledby="summary-heading">
   <h2 id="summary-heading" class="visually-hidden">{{ total_open }} open</h2>
   <div class="tiles">
@@ -75,6 +80,7 @@
 <script type="application/json" id="chart-data">{{ charts|tojson }}</script>
 <script src="/static/vendor/chart.umd.min.js" defer></script>
 <script src="/static/charts.js" defer></script>
+<script src="/static/refresh.js" defer></script>
 
 <div class="filter-bar">
   <nav class="chips" aria-label="Filter by severity">

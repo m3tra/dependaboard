@@ -138,6 +138,7 @@ class SnapshotCache:
             return
         self.state = "running"
         self.message = ""
+        self.progress.reset(0)
         self._task = asyncio.create_task(self._run_refresh())
 
     async def _run_refresh(self) -> None:

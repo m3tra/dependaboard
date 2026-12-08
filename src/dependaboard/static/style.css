@@ -400,6 +400,52 @@ th[aria-sort="descending"] .sort::after {
   margin-top: 0;
 }
 
+.refresh-status {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  padding: 0.6rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.refresh-status[hidden] {
+  display: none;
+}
+
+.refresh-progress {
+  flex: 1 1 10rem;
+  height: 0.6rem;
+  appearance: none;
+  border: 0;
+  border-radius: 4px;
+  background: var(--border);
+  accent-color: var(--accent);
+}
+
+.refresh-progress::-webkit-progress-bar {
+  background: var(--border);
+  border-radius: 4px;
+}
+
+.refresh-progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 4px;
+}
+
+.refresh-progress::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: 4px;
+}
+
+.refresh-text {
+  color: var(--muted);
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
 .coverage-strip {
   display: flex;
   flex-wrap: wrap;
