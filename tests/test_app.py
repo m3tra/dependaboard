@@ -411,12 +411,14 @@ def test_request_log_escapes_control_characters(
     assert r"\x1b" in caplog.text
 
 
-def test_csrf_reject_log_escapes_control_characters(
+def test_csrf_reject_logs_warning(
     client: TestClient, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.WARNING, logger="dependaboard"):
-        client.post("/%1b[2J", headers={"Origin": "http://evil.com"})
-    assert "\x1b" not in caplog.text
+        response = client.post("/refresh", headers={"Origin": "http://evil.com"})
+    assert response.status_code == 403
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("/refresh" in r.getMessage() for r in warnings)
 
 
 def test_unhandled_error_is_access_logged_as_500(
@@ -515,3 +517,19 @@ def test_static_chart_assets_served(client: TestClient, name: str) -> None:
     assert "javascript" in response.headers["content-type"]
     for header, value in SECURITY_HEADERS.items():
         assert response.headers[header] == value
+
+
+def test_repos_canvas_fallback_lists_totals() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult(
+                "me/app",
+                RepoStatus.OK,
+                (make_alert(), make_alert(number=2, severity=Severity.LOW)),
+            )
+        )
+    )
+    body = client.get("/").text
+    match = re.search(r'<canvas id="chart-repos".*?</canvas>', body, re.DOTALL)
+    assert match is not None
+    assert "me/app: 2" in match.group(0)

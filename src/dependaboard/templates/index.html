@@ -34,7 +34,7 @@
       <figcaption>By repository</figcaption>
       <div class="chart-box">
         <canvas id="chart-repos" role="img" aria-label="Horizontal stacked bar chart of open alerts per repository, split by severity">
-          {% for label in charts.repos.labels %}{{ label }}{% if not loop.last %}; {% endif %}{% else %}No alerts{% endfor %}
+          {% for label in charts.repos.labels %}{% set idx = loop.index0 %}{% set ns = namespace(total=0) %}{% for column in charts.repos.series.values() %}{% set ns.total = ns.total + column[idx] %}{% endfor %}{{ label }}: {{ ns.total }}{% if not loop.last %}; {% endif %}{% else %}No alerts{% endfor %}
         </canvas>
       </div>
     </figure>
