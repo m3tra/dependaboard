@@ -67,6 +67,7 @@ def test_main_runs_uvicorn_on_localhost(fakes):
     assert kwargs["port"] == 8123
     assert kwargs["log_config"] is None
     assert kwargs["server_header"] is False
+    assert kwargs["access_log"] is False
 
 
 def test_main_auth_failure_returns_2_and_skips_server(fakes, capsys):

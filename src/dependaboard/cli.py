@@ -80,5 +80,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         timer.daemon = True
         timer.start()
 
-    uvicorn.run(app, host=HOST, port=args.port, log_config=None, server_header=False)
+    # access_log off: uvicorn logs the full request line (query string included);
+    # the dependaboard.http middleware logs the path only.
+    uvicorn.run(
+        app,
+        host=HOST,
+        port=args.port,
+        log_config=None,
+        server_header=False,
+        access_log=False,
+    )
     return 0
