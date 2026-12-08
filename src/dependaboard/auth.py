@@ -26,9 +26,11 @@ class AuthError(Exception):
 
 def _token_from_dotenv(env_file: Path | None) -> str:
     """Read the token from a .env file without touching os.environ."""
-    if env_file is None or not env_file.is_file():
+    if env_file is None:
         return ""
     try:
+        if not env_file.is_file():
+            return ""
         value = dotenv_values(env_file).get(_ENV_VAR)
     except (OSError, UnicodeDecodeError, ValueError):
         # Path only: never the contents, which may hold the secret.

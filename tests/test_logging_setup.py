@@ -1,30 +1,10 @@
 import logging
 import sys
 
-import pytest
-
 from dependaboard.logging_setup import LOG_FORMAT, RedactingFilter, configure_logging
 
 UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 QUIET_LOGGERS = ("httpx", "httpcore")
-
-
-@pytest.fixture
-def restore_logging(monkeypatch):
-    root = logging.getLogger()
-    levels = {
-        name: logging.getLogger(name).level
-        for name in ("", *UVICORN_LOGGERS, *QUIET_LOGGERS)
-    }
-    monkeypatch.setattr(root, "handlers", list(root.handlers))
-    for name in UVICORN_LOGGERS:
-        lg = logging.getLogger(name)
-        monkeypatch.setattr(lg, "handlers", list(lg.handlers))
-        monkeypatch.setattr(lg, "propagate", lg.propagate)
-    yield
-    # setLevel (not raw attribute) so the isEnabledFor cache is cleared.
-    for name, level in levels.items():
-        logging.getLogger(name).setLevel(level)
 
 
 def test_secret_redacted_in_message_and_args(caplog):
@@ -86,7 +66,6 @@ def test_secret_is_stripped_before_storing(caplog):
     assert "value *** end" in caplog.text
 
 
-@pytest.mark.usefixtures("restore_logging")
 def test_configure_logging_sets_level_and_single_handler():
     flt = configure_logging("DEBUG")
     root = logging.getLogger()

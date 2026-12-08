@@ -1,6 +1,7 @@
 import logging
 import os
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -126,7 +127,13 @@ def test_dotenv_blank_falls_back_to_gh(gh, tmp_path):
 def test_missing_dotenv_falls_back_to_gh_silently(gh, tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
     assert resolve_token({}, env_file=tmp_path / "nope.env") == "ghotok"
-    assert "nope.env" not in caplog.text
+    assert not [
+        r
+        for r in caplog.records
+        if r.name == "dependaboard.auth"
+        and r.levelno >= logging.WARNING
+        and "env file" in r.getMessage()
+    ]
 
 
 def test_env_file_none_skips_dotenv(gh, tmp_path):
@@ -153,3 +160,47 @@ def test_dotenv_token_never_logged(gh, tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
     assert resolve_token({}, env_file=path) == "b-secret"
     assert "b-secret" not in caplog.text
+
+
+def _auth_warnings(caplog):
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "dependaboard.auth" and "env file" in r.getMessage()
+    ]
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        UnicodeDecodeError("utf-8", bytes([255]), 0, 1, "bad"),
+        ValueError("bad"),
+    ],
+)
+def test_dotenv_parse_errors_warn_and_fall_back(gh, tmp_path, caplog, monkeypatch, exc):
+    path = _dotenv(tmp_path, "GITHUB_TOKEN=b-secret\n")
+
+    def boom(_path):
+        raise exc
+
+    monkeypatch.setattr("dependaboard.auth.dotenv_values", boom)
+    assert resolve_token({}, env_file=path) == "ghotok"
+    assert any(str(path) in m for m in _auth_warnings(caplog))
+
+
+def test_dotenv_directory_is_skipped_silently(gh, tmp_path, caplog):
+    assert resolve_token({}, env_file=tmp_path) == "ghotok"
+    assert _auth_warnings(caplog) == []
+
+
+def test_is_file_permission_error_warns_and_falls_back(
+    gh, tmp_path, caplog, monkeypatch
+):
+    path = tmp_path / ".env"
+
+    def deny(_self):
+        raise PermissionError
+
+    monkeypatch.setattr(Path, "is_file", deny)
+    assert resolve_token({}, env_file=path) == "ghotok"
+    assert any(str(path) in m for m in _auth_warnings(caplog))
