@@ -622,12 +622,49 @@ def _coverage_section(body: str) -> str:
     return match.group(0)
 
 
+def _strip_section(body: str) -> str:
+    match = re.search(
+        r'<section class="coverage-strip".*?</section>', body, flags=re.DOTALL
+    )
+    assert match, "coverage strip missing"
+    return match.group(0)
+
+
+def test_coverage_strip_before_charts() -> None:
+    body = _mixed_client().get("/").text
+    tiles = body.index('class="tiles"')
+    strip = body.index('class="coverage-strip"')
+    assert tiles < strip < body.index('id="charts-heading"')
+
+
+def test_strip_has_legend_and_bar_lists_panel_does_not() -> None:
+    body = _mixed_client().get("/").text
+    strip = _strip_section(body)
+    for expected in ("2 on", "3 off", "1 unknown"):
+        assert expected in strip
+    assert len(re.findall(r'class="seg seg-', strip)) == 20
+    panel = _coverage_section(body)
+    assert "coverage-legend" not in panel
+    assert "coverage-bar" not in panel
+    assert 'class="seg' not in panel
+    assert "Coverage details" in panel
+
+
+def test_strip_empty_snapshot() -> None:
+    client, _ = build_client(make_snapshot())
+    strip = _strip_section(client.get("/").text)
+    assert "0 on" in strip
+    assert "0 off" in strip
+    assert "0 unknown" in strip
+    assert 'class="seg' not in strip
+
+
 def test_coverage_tile_and_counts() -> None:
     body = _mixed_client().get("/").text
     assert re.search(
         r'tile-value">2 / 6</span>\s*<span class="tile-label">Alerts on', body
     )
-    section = _coverage_section(body)
+    section = _strip_section(body)
     assert "Dependabot coverage" in section
     assert "2 on" in section
     assert "3 off" in section
@@ -657,7 +694,8 @@ def test_coverage_lists_collapsed_and_old_details_gone() -> None:
 
 def test_unknown_repos_in_visible_problems_panel_not_counted_as_off() -> None:
     body = _mixed_client().get("/").text
-    assert "3 off" in _coverage_section(body)
+    assert "3 off" in _strip_section(body)
+    assert "Alerts off (3)" in _coverage_section(body)
     panel = re.search(
         r'<section class="panel panel-warn".*?</section>', body, flags=re.DOTALL
     )

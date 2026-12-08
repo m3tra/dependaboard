@@ -141,6 +141,7 @@ def test_hex_colours_only_in_root_blocks():
         ".panel",
         ".panel-warn",
         ".coverage",
+        ".coverage-strip",
         ".coverage-bar",
         ".coverage-legend",
         ".coverage-list",

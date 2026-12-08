@@ -400,6 +400,28 @@ th[aria-sort="descending"] .sort::after {
   margin-top: 0;
 }
 
+.coverage-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1rem;
+  padding: 0.6rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.coverage-strip .coverage-legend {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.coverage-strip .coverage-bar {
+  flex: 1 1 12rem;
+  margin-bottom: 0;
+}
+
 .coverage-legend {
   margin: 0 0 0.5rem;
   color: var(--muted);
