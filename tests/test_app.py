@@ -1,10 +1,17 @@
 import asyncio
+import logging
 from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
 
-from dependaboard.app import ALLOWED_HOSTS, Settings, SnapshotCache, create_app
+from dependaboard.app import (
+    ALLOWED_HOSTS,
+    SECURITY_HEADERS,
+    Settings,
+    SnapshotCache,
+    create_app,
+)
 from dependaboard.github import FetchError
 from dependaboard.models import Alert, RepoResult, RepoStatus, Severity, Snapshot
 
@@ -217,3 +224,156 @@ def test_static_css_served(client: TestClient) -> None:
     response = client.get("/static/style.css")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/css")
+
+
+async def test_failed_fetch_then_refresh_succeeds(snapshot: Snapshot) -> None:
+    gate = asyncio.Event()
+    outcomes: list[Snapshot | Exception] = [
+        FetchError(RepoStatus.ERROR, "boom"),
+        snapshot,
+    ]
+
+    async def flaky() -> Snapshot:
+        await gate.wait()
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    cache = SnapshotCache(flaky)
+    gate.set()
+    with pytest.raises(FetchError):
+        await cache.refresh()
+    assert await cache.refresh() == snapshot
+    assert await cache.get() == snapshot
+
+
+async def test_concurrent_gets_on_empty_cache_fetch_once(snapshot: Snapshot) -> None:
+    gate = asyncio.Event()
+    calls = 0
+
+    async def slow() -> Snapshot:
+        nonlocal calls
+        calls += 1
+        await gate.wait()
+        return snapshot
+
+    async def open_gate() -> None:
+        gate.set()
+
+    cache = SnapshotCache(slow)
+    first = asyncio.create_task(cache.get())
+    second = asyncio.create_task(cache.get())
+    opener = asyncio.create_task(open_gate())
+    results = await asyncio.gather(first, second, opener)
+    assert calls == 1
+    assert results[:2] == [snapshot, snapshot]
+
+
+def test_index_age_uses_injected_clock(snapshot: Snapshot, stub: Stub) -> None:
+    fixed = datetime(2026, 12, 1, tzinfo=UTC)
+    app = create_app(stub, Settings(port=8000), clock=lambda: fixed)
+    body = TestClient(app, base_url=BASE_URL).get("/").text
+    assert "<td>30</td>" in body
+
+
+def test_github_link_label_starts_with_visible_text(client: TestClient) -> None:
+    body = client.get("/").text
+    assert 'aria-label="View on GitHub: alert 1 for requests in me/app"' in body
+
+
+def test_bad_host_rejected(client: TestClient) -> None:
+    response = client.get("/", headers={"Host": "evil.com"})
+    assert response.status_code == 400
+
+
+def test_localhost_host_allowed(client: TestClient) -> None:
+    response = client.get("/", headers={"Host": "localhost:8000"})
+    assert response.status_code == 200
+
+
+def test_security_headers_present(client: TestClient) -> None:
+    for path in ("/", "/static/style.css", "/nope"):
+        response = client.get(path)
+        for name, value in SECURITY_HEADERS.items():
+            assert response.headers[name] == value, (path, name)
+
+
+def test_bad_host_response_has_security_headers(client: TestClient) -> None:
+    response = client.get("/", headers={"Host": "evil.com"})
+    for name, value in SECURITY_HEADERS.items():
+        assert response.headers[name] == value
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_docs_and_openapi_disabled(client: TestClient, path: str) -> None:
+    assert client.get(path).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "http://evil.com"},
+        {"Origin": "null"},
+        {},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Referer": "http://evil.com/"},
+        {"Referer": "http://[::1"},
+        {"Referer": "garbage"},
+    ],
+)
+def test_refresh_csrf_rejected(
+    client: TestClient, stub: Stub, headers: dict[str, str]
+) -> None:
+    response = client.post("/refresh", headers=headers, follow_redirects=False)
+    assert response.status_code == 403
+    assert stub.calls == 0
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "http://localhost:8000"},
+        {"Sec-Fetch-Site": "same-origin"},
+        {"Referer": "http://127.0.0.1:8000/"},
+    ],
+)
+def test_refresh_csrf_allowed(client: TestClient, headers: dict[str, str]) -> None:
+    response = client.post("/refresh", headers=headers, follow_redirects=False)
+    assert response.status_code == 303
+
+
+def test_refresh_csrf_rejection_logs_warning(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="dependaboard"):
+        client.post("/refresh", headers={"Origin": "http://evil.com"})
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+def test_unhandled_error_is_generic_500(caplog: pytest.LogCaptureFixture) -> None:
+    stub = Stub(RuntimeError("db password hunter2"))
+    app = create_app(stub, Settings(port=8000))
+    client = TestClient(app, base_url=BASE_URL, raise_server_exceptions=False)
+    with caplog.at_level(logging.ERROR, logger="dependaboard"):
+        response = client.get("/")
+    assert response.status_code == 500
+    assert "Something went wrong. Check the server logs." in response.text
+    assert "hunter2" not in response.text
+    assert "Traceback" not in response.text
+    for name, value in SECURITY_HEADERS.items():
+        assert response.headers[name] == value
+    assert any(r.exc_info for r in caplog.records)
+
+
+def test_request_log_excludes_query(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="dependaboard.http"):
+        client.get("/?repo=secretvalue")
+    assert "GET / -> 200" in caplog.text
+    assert "secretvalue" not in caplog.text
+
+
+def test_get_refresh_not_allowed(client: TestClient) -> None:
+    assert client.get("/refresh").status_code == 405

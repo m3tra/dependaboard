@@ -114,7 +114,7 @@
       <td>{{ age_days(a, now) }}</td>
       <td>
         {% if a.html_url %}
-        <a href="{{ a.html_url }}" rel="noopener noreferrer" aria-label="View alert {{ a.number }} for {{ a.package }} in {{ a.repo }} on GitHub">View on GitHub</a>
+        <a href="{{ a.html_url }}" rel="noopener noreferrer" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View on GitHub</a>
         {% else %}
         —
         {% endif %}

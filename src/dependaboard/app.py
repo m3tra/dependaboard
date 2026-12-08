@@ -1,16 +1,21 @@
 """FastAPI app: snapshot cache, routes and server-rendered templates."""
 
 import asyncio
+import logging
+import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, PackageLoader
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from dependaboard.github import Fetcher, FetchError
 from dependaboard.models import RepoStatus, Snapshot
@@ -23,6 +28,18 @@ from dependaboard.view import (
 )
 
 ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+GENERIC_ERROR = "Something went wrong. Check the server logs."
+log = logging.getLogger("dependaboard")
+http_log = logging.getLogger("dependaboard.http")
 STATIC_DIR = Path(__file__).parent / "static"
 AUTH_HINT = (
     "Check GITHUB_TOKEN (fine-grained, Dependabot alerts: read) "
@@ -44,6 +61,32 @@ class Settings:
         return frozenset(
             {f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"}
         )
+
+
+def _origin_of(url: str) -> str | None:
+    """Return scheme://host:port for a URL, or None if it cannot be parsed."""
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return None
+    if not parts.scheme or not host:
+        return None
+    return f"{parts.scheme}://{host}" + (f":{port}" if port else "")
+
+
+def is_same_origin(request: Request, settings: Settings) -> bool:
+    """CSRF guard: Origin, else Sec-Fetch-Site, else Referer; never raises."""
+    origin = request.headers.get("origin")
+    if origin is not None:
+        return origin in settings.allowed_origins
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None:
+        return fetch_site == "same-origin"
+    referer = request.headers.get("referer")
+    if referer is None:
+        return False
+    return _origin_of(referer) in settings.allowed_origins
 
 
 class SnapshotCache:
@@ -70,7 +113,9 @@ class SnapshotCache:
             return self._snapshot
 
 
-def _index_context(snapshot: Snapshot, request: Request) -> dict[str, object]:
+def _index_context(
+    snapshot: Snapshot, request: Request, now: datetime
+) -> dict[str, object]:
     alerts = snapshot.alerts
     repos = sorted({a.repo for a in alerts} | {r.repo for r in snapshot.results})
     ecosystems = sorted({a.ecosystem for a in alerts})
@@ -85,13 +130,17 @@ def _index_context(snapshot: Snapshot, request: Request) -> dict[str, object]:
         "disabled": snapshot.repos_with(RepoStatus.ALERTS_DISABLED),
         "problems": [r for r in snapshot.results if r.status in _PROBLEM_STATUSES],
         "fetched_at": snapshot.fetched_at,
-        "now": datetime.now(UTC),
+        "now": now,
         "age_days": age_days,
         "total_repos": len(snapshot.results),
     }
 
 
-def create_app(fetcher: Fetcher, settings: Settings) -> FastAPI:
+def create_app(
+    fetcher: Fetcher,
+    settings: Settings,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.cache = SnapshotCache(fetcher)
     app.state.settings = settings
@@ -116,15 +165,56 @@ def create_app(fetcher: Fetcher, settings: Settings) -> FastAPI:
         except FetchError as err:
             return error_page(request, err)
         return templates.TemplateResponse(
-            request, "index.html", _index_context(snapshot, request)
+            request, "index.html", _index_context(snapshot, request, clock())
         )
 
     @app.post("/refresh")
     async def refresh(request: Request) -> Response:
+        if not is_same_origin(request, settings):
+            log.warning("Rejected cross-origin POST %s", request.url.path)
+            return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
         try:
             await app.state.cache.refresh()
         except FetchError as err:
             return error_page(request, err)
         return RedirectResponse("/", status_code=HTTPStatus.SEE_OTHER)
+
+    @app.exception_handler(Exception)
+    async def unhandled_error(request: Request, exc: Exception) -> Response:
+        log.exception("Unhandled error", exc_info=exc)
+        response = templates.TemplateResponse(
+            request,
+            "error.html",
+            {"message": GENERIC_ERROR, "hint": ""},
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+        )
+        response.headers.update(SECURITY_HEADERS)
+        return response
+
+    # Last added is outermost: headers wrap logging, which wraps the host check.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
+
+    @app.middleware("http")
+    async def log_requests(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        start = time.perf_counter()
+        response = await call_next(request)
+        http_log.info(
+            "%s %s -> %d (%.0f ms)",
+            request.method,
+            request.url.path,
+            response.status_code,
+            (time.perf_counter() - start) * 1000,
+        )
+        return response
+
+    @app.middleware("http")
+    async def add_security_headers(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        response = await call_next(request)
+        response.headers.update(SECURITY_HEADERS)
+        return response
 
     return app
