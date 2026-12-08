@@ -11,6 +11,12 @@ from dependaboard.auth import AuthError, resolve_token
 GH_PATH = "/usr/bin/gh"
 
 
+@pytest.fixture(autouse=True)
+def isolated_cwd(tmp_path, monkeypatch):
+    """Keep the default ./.env lookup off any real token file in the repo."""
+    monkeypatch.chdir(tmp_path)
+
+
 @pytest.fixture
 def gh(monkeypatch):
     """Fake gh: found on PATH, records run() calls, configurable result."""
