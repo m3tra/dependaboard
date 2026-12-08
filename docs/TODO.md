@@ -2,13 +2,6 @@
 
 Deferred review items (all low severity) and v2 ideas. Items cite symbols, not line numbers, since those drift.
 
-## Tests
-- `test_parse_alert_failure_logs_warning_without_payload` (`tests/test_models.py`): the `"7" in caplog.text` assertion is near-vacuous; assert the full message. No test covers the `number=True` guard in `models.parse_alert` (only `"1"` is tested).
-- `tests/test_github.py`: tz-aware `fetched_at` is asserted only in the no-repos test.
-- `tests/test_app.py`: security headers are not asserted on 303 (`test_refresh_refetches_and_redirects`) and 405 (`test_get_refresh_not_allowed`) responses.
-- `tests/test_charts.py`: the chart token test is substring-only.
-- `tests/test_style.py`: the dark "unknown" badge sits at exactly 4.5:1 contrast (passes AA, no margin).
-
 ## Logging
 - `RedactingFilter.filter`: the fallback `str(record.msg)` can itself raise if `__str__` raises.
 - `RedactingFilter.filter`: `formatException` is unguarded although the docs say the filter never raises.

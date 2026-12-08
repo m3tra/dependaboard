@@ -190,7 +190,8 @@ def test_badge_text_on_own_tint(scheme, sev):
     t = scheme()
     for surface in ("--panel", "--bg"):
         tint = mix(t[f"--sev-{sev}"], t[surface], tint_pct(sev))
-        assert contrast(t[f"--sev-{sev}"], tint) >= 4.5
+        # AA is 4.5; keep a small margin so a palette tweak cannot sit on the line.
+        assert contrast(t[f"--sev-{sev}"], tint) >= 4.55, (sev, surface)
 
 
 @pytest.mark.parametrize("scheme", [dark, light])

@@ -367,7 +367,7 @@ th[aria-sort="descending"] .sort::after {
 
 .sev-unknown {
   color: var(--sev-unknown);
-  background: color-mix(in srgb, var(--sev-unknown) 15%, transparent);
+  background: color-mix(in srgb, var(--sev-unknown) 12%, transparent);
 }
 
 .empty {

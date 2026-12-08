@@ -300,6 +300,20 @@ def test_security_headers_present(client: TestClient) -> None:
             assert response.headers[name] == value, (path, name)
 
 
+def test_redirect_and_405_responses_have_security_headers(
+    client: TestClient,
+) -> None:
+    redirect = client.post(
+        "/refresh", headers={"Origin": BASE_URL}, follow_redirects=False
+    )
+    not_allowed = client.get("/refresh")
+    assert redirect.status_code == 303
+    assert not_allowed.status_code == 405
+    for response in (redirect, not_allowed):
+        for name, value in SECURITY_HEADERS.items():
+            assert response.headers[name] == value, (response.status_code, name)
+
+
 def test_bad_host_response_has_security_headers(client: TestClient) -> None:
     response = client.get("/", headers={"Host": "evil.com"})
     for name, value in SECURITY_HEADERS.items():

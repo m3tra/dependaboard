@@ -1,4 +1,5 @@
 import logging
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -412,6 +413,16 @@ async def test_snapshot_with_no_repos():
         snap = await GitHubClient(client).fetch_snapshot(True, True)
     assert snap.results == ()
     assert snap.fetched_at.tzinfo is not None
+
+
+@respx.mock
+async def test_snapshot_with_repos_has_tz_aware_fetched_at():
+    respx.get(REPOS_URL).respond(200, json=[repo_json(name="a")])
+    respx.get(alerts_url("a")).respond(200, json=[])
+    async with build_client("t") as client:
+        snap = await GitHubClient(client).fetch_snapshot(True, True)
+    assert len(snap.results) == 1
+    assert snap.fetched_at.utcoffset() == timedelta(0)
 
 
 @respx.mock

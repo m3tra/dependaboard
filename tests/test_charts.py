@@ -28,21 +28,23 @@ def test_charts_js_has_no_dangerous_sinks() -> None:
     assert not re.search(r"(?<![=!<>])==(?!=)|!=(?!=)", source)
 
 
+def _code(path: str) -> str:
+    """Source with // and /* */ comments removed, so mentions do not count."""
+    source = (STATIC / path).read_text(encoding="utf-8")
+    source = re.sub(r"/\*.*?\*/", "", source, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", "", source)
+
+
 def test_charts_js_reads_theme_tokens() -> None:
-    source = (STATIC / "charts.js").read_text(encoding="utf-8")
-    assert "getComputedStyle" in source
-    for name in (
-        "--sev-critical",
-        "--sev-high",
-        "--sev-medium",
-        "--sev-low",
-        "--sev-unknown",
-        "--text",
-        "--muted",
-        "--border",
-        "--accent",
-    ):
-        assert name in source
+    source = _code("charts.js")
+    assert re.search(
+        r"getComputedStyle\(document\.documentElement\)\s*\.getPropertyValue\(",
+        source,
+    )
+    for sev in ("critical", "high", "medium", "low", "unknown"):
+        assert re.search(rf'\b{sev}:\s*"--sev-{sev}"', source), sev
+    for name in ("--text", "--muted", "--border", "--accent"):
+        assert f'token("{name}")' in source, name
 
 
 def test_charts_js_has_no_hardcoded_colors() -> None:

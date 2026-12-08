@@ -79,9 +79,18 @@ def test_parse_alert_number_must_be_int():
 def test_parse_alert_failure_logs_warning_without_payload(caplog):
     with caplog.at_level("WARNING"):
         parse_alert(alert_json(number=7, created_at="SECRET-yesterday"), "me/app")
-    assert "me/app" in caplog.text
-    assert "7" in caplog.text
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == ["Skipping malformed alert 7 in me/app"]
     assert "SECRET-yesterday" not in caplog.text
+
+
+@pytest.mark.parametrize("number", [True, False])
+def test_parse_alert_bool_number_rejected_and_not_logged_as_number(number, caplog):
+    with caplog.at_level("WARNING"):
+        assert parse_alert(alert_json(number=number), "me/app") is None
+    assert [r.getMessage() for r in caplog.records] == [
+        "Skipping malformed alert ? in me/app"
+    ]
 
 
 @pytest.mark.parametrize(
