@@ -1,0 +1,43 @@
+# Troubleshooting
+
+## Per-repo status
+
+Repos with a problem appear in a separate list on the dashboard, with the message below.
+
+| Status | Message | Meaning and fix |
+|---|---|---|
+| `alerts_disabled` | Dependabot alerts are off | Enable Dependabot alerts in the repo's Security settings, or ignore it. |
+| `forbidden` | Token lacks access (needs Dependabot alerts: read) | 403. Add "Dependabot alerts: Read-only" and include the repo in the token's repository access. Classic tokens need `security_events`. |
+| `forbidden` | Token rejected (invalid or expired) | 401. Create a new token; check you exported the right one (`--log-level DEBUG` shows the source). |
+| `rate_limited` | GitHub rate limit reached | Primary or secondary limit. Wait, then Refresh. The run stops early; remaining repos show this status. |
+| `error` | Timeout, network error, unexpected response, or `GitHub returned HTTP N` | Transient or GitHub-side. Check connectivity and Refresh. Details are in the logs. |
+
+## Whole-page errors
+
+If listing repos fails (bad token, network), you get a 502 page with the message and a hint about token scopes. Fix the token and restart, or Refresh once the cause is gone. A generic 500 page ("Something went wrong") means a bug; the traceback is in the server log.
+
+## No token found
+
+`No GITHUB_TOKEN set and gh CLI not found` (or a `gh auth token` failure): see [setup](setup-and-tokens.md). Exit code is 2.
+
+## Browser opens but the page does not load
+
+The browser opens one second after start, whether or not the server managed to bind. If the port is already taken, uvicorn logs the bind error and exits, and the browser may show a connection error or, worse, another app on that port. Pick a free port: `--port 8765`. Ports below 1024 are rejected.
+
+If the page loads before data is ready, wait: the first load fetches every repo before rendering.
+
+## Page shows 400 Invalid host header
+
+You reached the server by a name other than `127.0.0.1` or `localhost`. Use one of those.
+
+## Refresh returns 403
+
+The request was not same-origin (browser extension, proxy stripping `Origin`, or a different port than `--port`). Reload from `http://127.0.0.1:PORT/` and retry.
+
+## Charts missing
+
+The table still works without JS. Check that scripts are not blocked and the console for 404s on `/static/...`. The `sourceMappingURL` 404 for Chart.js is harmless.
+
+## Token in logs?
+
+It should never be. Report it as a bug with the log line (token removed).

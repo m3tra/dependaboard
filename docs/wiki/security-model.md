@@ -1,0 +1,30 @@
+# Security model
+
+Full control-to-OWASP mapping: [ADR 0002](../adr/0002-security-posture.md).
+
+## Assets
+- The GitHub token (read access to alert data).
+- The user's local session: other sites must not drive the app.
+
+## Trust boundaries
+- **GitHub JSON**: untrusted. Parsed tolerantly; malformed alerts are skipped. Links are only rendered under `https://github.com/`.
+- **Browser requests**: untrusted. Host header checked (DNS rebinding), query params allow-listed, `POST /refresh` needs same origin.
+- **Pagination URLs**: untrusted. Followed only to `https://api.github.com` (SSRF guard).
+- **Local user**: trusted. Anyone with local shell access can read the token anyway.
+
+## Key controls
+- 127.0.0.1 bind; allowed hosts `127.0.0.1` and `localhost`.
+- CSP `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, plus `nosniff`, no-referrer, no-store.
+- Token redaction in logs; query strings never logged; generic error pages.
+- Read-only GitHub client (GET only).
+
+## Out of scope
+Remote hosting, multi-user access, protection from a malicious local process, and redaction of encoded token forms.
+
+## Spot checks (server running)
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" -H "Host: evil.com" http://127.0.0.1:8000/                         # 400
+curl -s -o /dev/null -w "%{http_code}\n" -X POST -H "Origin: http://evil.com" http://127.0.0.1:8000/refresh  # 403
+curl -sI http://127.0.0.1:8000/ | grep -i content-security-policy
+```

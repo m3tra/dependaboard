@@ -12,3 +12,8 @@ wheels/
 # Secrets
 .env
 .env.*
+
+# Tooling output
+.coverage
+htmlcov/
+.superpowers/

@@ -1,0 +1,31 @@
+# Architecture decision records
+
+Each ADR: Context, Decision, Consequences, Status. One page at most. Supersede, never rewrite.
+
+## Template
+
+```markdown
+# NNNN. Title
+
+## Status
+Accepted | Superseded by NNNN
+
+## Context
+What forces led to this?
+
+## Decision
+What we do.
+
+## Consequences
+Trade-offs, follow-ups.
+```
+
+## Index
+
+| # | Title | Status |
+|---|---|---|
+| [0001](0001-local-web-app-read-only.md) | Local, read-only web app | Accepted |
+| [0002](0002-security-posture.md) | Security posture | Accepted |
+| [0003](0003-token-sources-env-dotenv-gh.md) | Token sources: env, .env, gh | Accepted |
+| [0004](0004-charts-vendored-chartjs.md) | Charts via vendored Chart.js | Accepted |
+| [0005](0005-quality-gates-ruff-ty-coverage.md) | Quality gates | Accepted |
