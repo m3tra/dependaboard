@@ -1716,3 +1716,9 @@ def test_new_columns_add_no_inline_style() -> None:
 
 def test_epss_zero_is_shown_not_treated_as_missing() -> None:
     assert "0.00%" in _page(make_alert(epss=0.0))
+
+
+def test_sort_select_labels_epss_in_capitals() -> None:
+    body = _page(make_alert())
+    assert '<option value="epss">EPSS</option>' in body
+    assert ">Epss<" not in body

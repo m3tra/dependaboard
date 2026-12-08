@@ -118,7 +118,7 @@
       <label for="sort">Sort by</label>
       <select id="sort" name="sort">
         {% for key in sort_keys %}
-        <option value="{{ key.value }}"{% if params.sort == key %} selected{% endif %}>{{ key.value|capitalize }}</option>
+        <option value="{{ key.value }}"{% if params.sort == key %} selected{% endif %}>{{ "EPSS" if key.value == "epss" else key.value|capitalize }}</option>
         {% endfor %}
       </select>
     </div>

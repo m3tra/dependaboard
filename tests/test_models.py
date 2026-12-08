@@ -220,7 +220,7 @@ def test_parse_alert_risk_fields():
     assert a.scope == "development"
     assert a.relationship == "transitive"
     assert a.cvss == 7.5
-    assert a.epss == 0.25
+    assert a.epss == pytest.approx(25.0)  # GitHub sends a 0..1 fraction
 
 
 def test_parse_alert_risk_fields_default_none():
@@ -272,7 +272,7 @@ def _with_advisory(**extra):
 _ODD_NUMBERS = ["0.5", True, None, math.nan, math.inf, -math.inf, -1]
 
 
-@pytest.mark.parametrize("value", [*_ODD_NUMBERS, 101])
+@pytest.mark.parametrize("value", [*_ODD_NUMBERS, 1.01, 101])
 def test_parse_alert_rejects_odd_epss(value):
     a = parse_alert(_with_advisory(epss={"percentage": value}), "me/app")
     assert a is not None
@@ -286,11 +286,11 @@ def test_parse_alert_rejects_odd_cvss(value):
     assert a.cvss is None
 
 
-@pytest.mark.parametrize(("value", "expected"), [(0, 0.0), (100, 100.0), (7, 7.0)])
+@pytest.mark.parametrize(("value", "expected"), [(0, 0.0), (1, 100.0), (0.0035, 0.35)])
 def test_parse_alert_epss_bounds_inclusive(value, expected):
     a = parse_alert(_with_advisory(epss={"percentage": value}), "me/app")
     assert a is not None
-    assert a.epss == expected
+    assert a.epss == pytest.approx(expected)
 
 
 def test_parse_alert_cvss_bounds_inclusive():

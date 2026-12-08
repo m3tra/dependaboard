@@ -18,7 +18,10 @@ FIX_TITLE_MAX = 200
 _FIX_TITLE_FALLBACK = "Dependabot update failed"
 _SCOPES = frozenset({"runtime", "development"})
 _RELATIONSHIPS = frozenset({"direct", "transitive", "inconclusive"})
-_EPSS_MAX = 100.0
+# GitHub's `epss.percentage` is a 0..1 probability (checked against the live API:
+# values like 0.0035 beside `percentile: 0.306`), despite its name.
+_EPSS_MAX = 1.0
+_EPSS_TO_PERCENT = 100
 _CVSS_MAX = 10.0
 
 
@@ -210,6 +213,12 @@ def _bounded_float(value: object, high: float) -> float | None:
     return number if 0 <= number <= high else None
 
 
+def _epss_percent(value: object) -> float | None:
+    """EPSS as a percent (0..100) from GitHub's 0..1 probability."""
+    fraction = _bounded_float(value, _EPSS_MAX)
+    return None if fraction is None else fraction * _EPSS_TO_PERCENT
+
+
 def _one_of(value: object, allowed: frozenset[str]) -> str | None:
     return value if isinstance(value, str) and value in allowed else None
 
@@ -254,6 +263,6 @@ def parse_alert(raw: object, repo: str) -> Alert | None:
         html_url=safe_github_url(_dig(raw, "html_url")),
         scope=_one_of(_dig(raw, _DEPENDENCY, "scope"), _SCOPES),
         relationship=_one_of(_dig(raw, _DEPENDENCY, "relationship"), _RELATIONSHIPS),
-        epss=_bounded_float(_dig(raw, _ADVISORY, "epss", "percentage"), _EPSS_MAX),
+        epss=_epss_percent(_dig(raw, _ADVISORY, "epss", "percentage")),
         cvss=_bounded_float(_dig(raw, _ADVISORY, "cvss", "score"), _CVSS_MAX),
     )
