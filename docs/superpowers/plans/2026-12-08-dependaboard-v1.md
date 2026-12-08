@@ -29,13 +29,15 @@
 - Concurrency: a semaphore of 8 for per-repo fetches.
 - Repo owner and name must match `^[A-Za-z0-9_.-]{1,100}$`.
 - Alert links are rendered only if they start with `https://github.com/`.
-- CSP: `default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`. Also `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
+- CSP: `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`. Also `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
 - FastAPI is created with `docs_url=None, redoc_url=None, openapi_url=None`, and debug off.
 - Log format: `%(asctime)s %(levelname)s %(name)s: %(message)s`.
 - Coverage: branch coverage on, `fail_under = 80`. `--cov` is **not** in pytest addopts. The gate is `uv run pytest --cov`.
 - Tests assert behavior, never just line execution. Each test name states the behavior.
 - Lint and format: `uv run ruff check --fix && uv run ruff format` in one command. Never fix lint by hand.
 - Imports go at the top of each file.
+- Keep `docs/` current (added 2026-12-08 at the user's request): a new architectural decision gets an ADR, a new domain term goes in the glossary, and anything deferred goes in `docs/TODO.md`. Task 10 builds the full knowledge base.
+- Every task follows `docs/quality-checklist.md` (SonarQube-style rules for security, reliability, maintainability, compatibility and accessibility; added 2026-12-08 at the user's request). Implementers apply it, and reviewers verify every diff against it.
 - Commits are conventional-commit style, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 
 ## Review Focus
@@ -112,6 +114,7 @@ Version 2. Updates for `package-ecosystem: "uv"` (directory `/`) and `"github-ac
 
 ```python
 import dependaboard
+
 
 def test_package_imports():
     assert callable(dependaboard.main)
@@ -372,6 +375,32 @@ git commit -m "feat: add GET-only GitHub client with guarded pagination"
 
 ---
 
+### Task 4b: Extend ruff to SonarQube-equivalent rules (added 2026-12-08)
+
+**Files:**
+- Modify: `pyproject.toml`, plus any `src/` or `tests/` file that needs a fix
+- Commit: `docs/quality-checklist.md` (the controller has already written it)
+
+**Interfaces:**
+- Produces:
+  - `[tool.ruff.lint] select = ["E","F","I","B","UP","S","SIM","RUF","PT","C90","BLE","TRY","ASYNC","DTZ","ARG","ERA","G","T20","PTH","PL","RET","PIE"]`.
+  - `[tool.ruff.lint.mccabe] max-complexity = 10`.
+  - `[tool.ruff.lint.pylint] max-args = 6`.
+  - Per-file ignores for `tests/**`: the existing ones plus `PLR2004` (magic values) and `ARG` (fixture args).
+  - Each `# noqa` gets a one-line reason. No blanket file-level ignores in `src/`.
+
+- [ ] **Step 1: Update the config.** Run `uv run ruff check --fix && uv run ruff format`, then `uv run ruff check` to list what remains.
+- [ ] **Step 2: Fix the remaining violations** in code, preserving behavior. Where a rule conflicts with a plan-mandated design (for example the boundary `except Exception` in `fetch_repo_alerts`, or `T20` in the CLI), add a targeted `# noqa: CODE  # reason`.
+- [ ] **Step 3: Verify.** `uv run pre-commit run --all-files && uv run pytest -q` → hooks pass, and all tests pass with the same count as before.
+- [ ] **Step 4: Commit**
+
+```bash
+git add pyproject.toml docs/quality-checklist.md src tests
+git commit -m "chore: enforce SonarQube-equivalent ruff rules and quality checklist"
+```
+
+---
+
 ### Task 5: Per-repo alerts and snapshot fetch
 
 **Files:**
@@ -511,7 +540,7 @@ git commit -m "feat: add allow-listed view params, filter, sort, counts"
     - A `FetchError` while loading the snapshot → `error.html` with status **502**, showing `err.message` plus the hint "Check GITHUB_TOKEN (fine-grained, Dependabot alerts: read) or run `gh auth refresh -s security_events`".
   - `POST /refresh`: calls `cache.refresh()` and returns `RedirectResponse("/", status_code=303)`. A `FetchError` returns the same 502 page.
   - Template rules:
-    - No inline `style=` or `<style>`, and no `<script>`.
+    - No inline `style=` or `<style>`, and no `<script>`. Task 8b later adds the only scripts: two same-origin `src` tags and one JSON data block.
     - No `|safe`.
     - Links get `rel="noopener noreferrer"`.
     - `html_url` is rendered only if it isn't None.
@@ -614,15 +643,116 @@ git commit -m "feat: harden app with host check, CSRF, CSP, safe errors"
 
 ---
 
-### Task 9: CLI wiring
+### Task 8b: Charts (added 2026-12-08 at the user's request)
+
+**Files:**
+- Create:
+  - `src/dependaboard/static/vendor/chart.umd.min.js` (vendored, unmodified, with its MIT license header kept)
+  - `src/dependaboard/static/vendor/CHARTJS_VERSION` (one line: the version)
+  - `src/dependaboard/static/charts.js`
+  - `tests/test_charts.py`
+- Modify:
+  - `src/dependaboard/view.py`, `tests/test_view.py`
+  - `src/dependaboard/app.py`, `templates/index.html`, `static/style.css`, `tests/test_app.py`
+
+**Interfaces:**
+- Consumes: `Alert`, `Severity` (Task 2), `SECURITY_HEADERS` (Task 8), the `GET /` context (Task 7).
+- Produces:
+  - `AGE_BUCKETS: tuple[tuple[str, int | None], ...] = (("<7d", 7), ("7–30d", 30), ("30–90d", 90), (">90d", None))`. Upper bounds are exclusive, in days, from `age_days`.
+  - `TOP_REPOS = 15`.
+  - `def chart_data(alerts: Sequence[Alert], now: datetime) -> dict[str, object]`, returning:
+    ```
+    {"severity": {"labels": [...], "counts": [...]},          # all 5 severities, rank desc
+     "repos": {"labels": [...], "series": {sev: [...], ...}}, # repos by total desc then name; >TOP_REPOS → last label "Other" (sums the rest); series per severity aligned to labels
+     "ecosystems": {"labels": [...], "counts": [...]},        # count desc then name
+     "age": {"labels": [4 bucket labels], "counts": [...]}}
+    ```
+    The output is JSON-serializable, with plain str and int only.
+  - `GET /` passes `chart_data(filtered_alerts, now)` to the template as `charts`.
+  - Template: a charts section with four `<canvas>` elements, ids `chart-severity`, `chart-repos`, `chart-ecosystems` and `chart-age`, each with an `aria-label`. Then:
+    - `<script type="application/json" id="chart-data">{{ charts|tojson }}</script>`
+    - `<script src="/static/vendor/chart.umd.min.js" defer></script>`
+    - `<script src="/static/charts.js" defer></script>`
+  - `charts.js`:
+    - Reads `#chart-data` with `JSON.parse(textContent)` and builds the four charts:
+      - severity: bar
+      - repos: horizontal stacked bar
+      - ecosystems: bar
+      - age: bar
+    - Uses the same severity colors as the CSS classes.
+    - No `eval`, `innerHTML`, `new Function`, or string-to-code timers.
+    - If `window.Chart` or the data element is missing, it returns and does nothing.
+  - CSS: a responsive grid of chart cards with a fixed max height.
+  - Vendoring: download the latest Chart.js **4.x** `dist/chart.umd.min.js` from the official npm package (`https://registry.npmjs.org/chart.js` → the tarball; or `npm pack chart.js@4`). Write its version to `CHARTJS_VERSION`, and record its SHA-256 in `tests/test_charts.py` as a constant.
+
+- [ ] **Step 1: Write failing tests**
+
+`tests/test_view.py`:
+- `test_chart_data_severity_counts_all_levels`.
+- `test_chart_data_repos_stacked_and_sorted`: series lengths equal the labels length, and the per-label sums equal the repo totals.
+- `test_chart_data_groups_repos_beyond_top_into_other`: 17 repos → 16 labels, the last is "Other", and the sums are preserved.
+- `test_chart_data_ecosystems_sorted`.
+- `test_chart_data_age_buckets_boundaries`: ages 0, 6, 7, 29, 30, 89, 90 and 400 days land in the right buckets.
+- `test_chart_data_empty`: all counts 0, empty repo labels, and `json.dumps` succeeds.
+
+`tests/test_charts.py`:
+- `test_vendored_chartjs_hash_pinned`: the file's SHA-256 equals the constant.
+- `test_vendored_version_is_4x`.
+- `test_charts_js_has_no_dangerous_sinks`: the file contains none of `eval(`, `innerHTML`, `new Function`, `document.write`.
+
+`tests/test_app.py`:
+- `test_csp_allows_only_self_scripts`: the CSP header equals the Global Constraints value exactly.
+- `test_index_embeds_chart_data_json`: the `#chart-data` block's text parses as JSON and its severity counts match the filtered alerts. With `?severity=critical`, only critical counts are non-zero.
+- `test_chart_data_block_escapes_html`: a repo or ecosystem containing `</script><script>alert(1)</script>` → the raw `</script><script>` is not in the body.
+- `test_index_has_no_inline_executable_script`: every `<script` tag either has `src="/static/` or is `type="application/json"`.
+- `test_static_chart_assets_served`: both JS files → 200 with a JavaScript content type, and the security headers are present.
+
+- [ ] **Step 2: Run to verify they fail**
+
+Run: `uv run pytest tests/test_view.py tests/test_charts.py tests/test_app.py -q`
+Expected: the new tests fail.
+
+- [ ] **Step 3: Vendor Chart.js, implement `chart_data`, the template, `charts.js` and the CSS**
+
+- [ ] **Step 4: Run tests**
+
+Run: `uv run pytest tests/test_view.py tests/test_charts.py tests/test_app.py -q`
+Expected: all pass.
+
+- [ ] **Step 5: Manual browser check**
+
+Start the app with a stub snapshot, or with the real token if Task 9 isn't done: a scratch script calling `uvicorn.run(create_app(stub, Settings(8000)))`. The four charts render, and the browser console shows no CSP violations.
+
+- [ ] **Step 6: Lint and commit**
+
+```bash
+uv run ruff check --fix && uv run ruff format
+git add src/dependaboard/static src/dependaboard/templates src/dependaboard/view.py src/dependaboard/app.py tests/test_view.py tests/test_charts.py tests/test_app.py
+git commit -m "feat: add severity, repo, ecosystem and age charts"
+```
+
+---
+
+### Task 9: CLI wiring and `.env` token source
 
 **Files:**
 - Create: `src/dependaboard/cli.py`, `tests/test_cli.py`
-- Modify: `src/dependaboard/__init__.py`, `tests/test_smoke.py` (delete it once the CLI tests cover import)
+- Modify:
+  - `src/dependaboard/__init__.py`
+  - `src/dependaboard/auth.py`, `tests/test_auth.py` (`.env` support, added 2026-12-08 at the user's request)
+  - `tests/test_smoke.py` (delete it once the CLI tests cover import)
+  - `.gitignore` (the controller has already added `.env` and `.env.*`; commit it)
+  - `pyproject.toml` and `uv.lock` (add the `python-dotenv` runtime dependency)
 
 **Interfaces:**
 - Consumes: `configure_logging` (Task 3), `resolve_token` and `AuthError` (Task 3), `make_fetcher` (Task 5), `create_app` and `Settings` (Tasks 7–8).
 - Produces:
+  - `auth.resolve_token` grows to `resolve_token(env: Mapping[str, str] | None = None, env_file: Path | None = Path(".env")) -> str`. The order is:
+    1. `env["GITHUB_TOKEN"]`, stripped.
+    2. `dotenv_values(env_file).get("GITHUB_TOKEN")`, stripped. Only when `env_file` is not None and `env_file.is_file()`. Wrap it in `try/except (OSError, UnicodeDecodeError, ValueError)`. On failure, log a WARNING with the path only and continue. Never touch `os.environ`.
+    3. The gh fallback, unchanged.
+
+    Logs a DEBUG line naming the source (`env`, `.env file`, or `gh`). Never the value.
   - `HOST = "127.0.0.1"`.
   - `def port_type(value: str) -> int`: int in 1024–65535, else `argparse.ArgumentTypeError`.
   - `def build_parser() -> argparse.ArgumentParser` with these options:
@@ -631,11 +761,12 @@ git commit -m "feat: harden app with host check, CSRF, CSP, safe errors"
     - `--include-forks`
     - `--include-archived`
     - `--log-level` (choices DEBUG, INFO, WARNING, ERROR; default INFO)
+    - `--env-file` (`Path`, default `Path(".env")`)
   - `def main(argv: Sequence[str] | None = None) -> int`:
     1. Parse the arguments, then `redactor = configure_logging(args.log_level)`.
-    2. `resolve_token()`. An `AuthError` → `log.error(str(err))` and return 2.
+    2. `resolve_token(env_file=args.env_file)`. An `AuthError` → `log.error(str(err))` and return 2.
     3. `redactor.add_secret(token)`.
-    4. Log INFO with the startup config: port, flags, and whether the token came from env or gh. Never the token itself.
+    4. Log INFO with the startup config: port, flags, and the env-file path. Never the token itself.
     5. Build the app. Unless `--no-browser`, start `threading.Timer(1.0, webbrowser.open, args=[url])` as a daemon.
     6. Run `uvicorn.run(app, host=HOST, port=args.port, log_config=None, server_header=False)` and return 0.
   - `__init__.main() -> None`: `raise SystemExit(cli.main())`.
@@ -650,6 +781,17 @@ Monkeypatch `dependaboard.cli.uvicorn.run`, `dependaboard.cli.resolve_token`, `d
 - `test_main_registers_token_for_redaction`: after main with the token `"tok_abc"`, `logging.getLogger("x").warning("tok_abc")` output (captured via capsys from the stderr handler) contains `***`, not `tok_abc`.
 - `test_no_browser_flag_skips_open`, and `test_browser_opened_by_default` with URL `http://127.0.0.1:8000/`.
 - `test_entry_point_exits_with_cli_code`: monkeypatch `cli.main` to return 2 → `dependaboard.main()` raises `SystemExit(2)`.
+- `test_env_file_flag_passed_to_resolve_token`: `--env-file x.env` → the fake receives `env_file == Path("x.env")`.
+
+New tests in `tests/test_auth.py` (use `tmp_path` for the files):
+- `test_env_var_beats_dotenv`: env `{"GITHUB_TOKEN": "a"}` and `.env` with `GITHUB_TOKEN=b` → `"a"`, and gh not called.
+- `test_dotenv_used_when_env_unset`: `.env` with `GITHUB_TOKEN=b` → `"b"`, gh not called, and `os.environ` has no `GITHUB_TOKEN` afterwards.
+- `test_dotenv_value_stripped_and_quoted_ok`: `GITHUB_TOKEN="  b  "` → `"b"`.
+- `test_dotenv_blank_falls_back_to_gh`: `GITHUB_TOKEN=` → gh is used.
+- `test_missing_dotenv_falls_back_to_gh_silently`: no WARNING in caplog.
+- `test_env_file_none_skips_dotenv`.
+- `test_unreadable_dotenv_warns_without_contents`: monkeypatch `dotenv_values` to raise `OSError` → a WARNING containing the path, gh fallback used, and the file contents never appear in caplog.
+- `test_dotenv_token_never_logged`: at DEBUG level, caplog has no `"b-secret"`.
 
 - [ ] **Step 2: Run to verify they fail**
 
@@ -667,27 +809,76 @@ Expected: all pass.
 
 ```bash
 uv run ruff check --fix && uv run ruff format
-git add src/dependaboard/cli.py src/dependaboard/__init__.py tests/test_cli.py tests/test_smoke.py
-git commit -m "feat: add CLI entry point that serves on localhost"
+git add src/dependaboard/cli.py src/dependaboard/__init__.py src/dependaboard/auth.py tests/test_cli.py tests/test_auth.py tests/test_smoke.py .gitignore pyproject.toml uv.lock
+git commit -m "feat: add CLI entry point and .env token source"
 ```
 
 ---
 
-### Task 10: Docs and full verification
+### Task 10: Docs knowledge base and full verification
 
 **Files:**
 - Modify: `README.md`
-- Create: `docs/adr/0001-local-web-app-read-only.md`, `docs/adr/0002-security-posture.md`
+- Create the `docs/` knowledge base (layout requested by the user on 2026-12-08):
+  ```
+  docs/
+    README.md                 # index: what lives where, how to keep it current
+    quality-checklist.md      # exists (Task 4b)
+    TODO.md                   # deferred items + v2 ideas
+    references.md             # external sources
+    glossary.md               # domain terms
+    adr/
+      README.md               # ADR template + index table
+      0001-local-web-app-read-only.md
+      0002-security-posture.md
+      0003-token-sources-env-dotenv-gh.md
+      0004-charts-vendored-chartjs.md
+      0005-quality-gates-ruff-ty-coverage.md
+    wiki/
+      architecture.md         # module map, request + fetch flow (mermaid diagrams), snapshot cache
+      setup-and-tokens.md     # install, fine-grained PAT steps, .env, gh fallback
+      development.md          # pre-commit, tests, coverage gate, TDD, updating Chart.js
+      security-model.md       # threat model summary; links ADR 0002
+      troubleshooting.md      # per RepoStatus: what it means + fix (403 scope, alerts off, rate limit, 401)
+    superpowers/              # existing specs + plans (leave as is)
+  ```
 
 - [ ] **Step 1: Write `README.md`**
   - What dependaboard is, and the install (`uv sync`).
-  - **Token setup:** a fine-grained PAT with "Dependabot alerts: read" and "Metadata: read" on all repos, exported as `GITHUB_TOKEN`. The `gh` fallback and its broader-scope warning. The `security_events` note for classic tokens.
+  - **Token setup:** a fine-grained PAT with "Dependabot alerts: read" and "Metadata: read" on all repos, exported as `GITHUB_TOKEN` or put in a git-ignored `.env` file (`GITHUB_TOKEN=...`, `--env-file` to point elsewhere). The `gh` fallback and its broader-scope warning. The `security_events` note for classic tokens.
   - Usage and flags.
+  - Charts, and how to update the vendored Chart.js: download, replace the file, bump `CHARTJS_VERSION`, update the pinned hash in `tests/test_charts.py`.
   - Dev workflow: `uv run pre-commit install`, `uv run pytest --cov`.
 
-- [ ] **Step 2: Write the ADRs** (Context / Decision / Consequences, each under one page)
-  - **0001:** local web app over a terminal table or static report; read-only v1; an in-memory snapshot plus a Refresh button.
+- [ ] **Step 2: Write the knowledge base**
+
+The **controller** provides deferred-item notes from its progress ledger as an input file. Turn them into `docs/TODO.md`, grouped by area, each with a file:line where one exists. Add the v2 ideas: dismiss action, trend history, org repos.
+
+- **`docs/glossary.md`:** at least these terms, alphabetical, one or two lines each:
+  - alert, advisory/GHSA
+  - ecosystem, manifest
+  - severity
+  - repo status (each value)
+  - snapshot, fetcher
+  - fine-grained PAT
+  - secondary rate limit
+  - CSP, CSRF, DNS rebinding
+- **`docs/references.md`:** official links, each with one line on why it matters:
+  - GitHub REST "Dependabot alerts" and "List repositories for the authenticated user"
+  - pagination, rate limits, fine-grained PAT permissions
+  - OWASP Top 10 2021
+  - Chart.js docs
+  - FastAPI, Starlette `TrustedHostMiddleware`, httpx, respx
+  - SonarQube Python rules, ruff rules
+  - WCAG 2.2 quick reference
+- **wiki pages:** accurate to the code as built. Read `src/` before writing, and never describe planned-but-unbuilt behavior.
+- **`docs/README.md`:** an index linking everything, plus the maintenance rules (the Global Constraints "Keep `docs/` current" line).
+- **ADR rules:** ADRs are Context / Decision / Consequences / Status, each under one page. `adr/README.md` holds the template and an index table.
+  - **0001:** local web app over a terminal table or static report; read-only v1; an in-memory snapshot plus a Refresh button; charts via vendored Chart.js with `script-src 'self'`.
   - **0002:** the security posture. Map each OWASP Top 10 item to its control as the spec lists them (localhost bind + TrustedHost, CSRF origin check, CSP and headers, autoescape and URL allow-list, SSRF pagination guard, token redaction, lockfile and Dependabot, generic errors and logging).
+  - **0003:** token lookup order: env → `.env` (dotenv_values, no `os.environ` mutation) → gh with a warning. Why least privilege comes first.
+  - **0004:** charts via vendored, hash-pinned Chart.js and `script-src 'self'` vs. server-drawn SVG (the user chose richer interactivity). JSON data block, no inline JS, manual update process.
+  - **0005:** quality gates: ruff with the SonarQube-equivalent rule sets, ty, branch coverage ≥ 80%, pre-commit, and the quality checklist.
 
 - [ ] **Step 3: Run the full gate**
 
@@ -714,6 +905,6 @@ curl -sI http://127.0.0.1:8000/ | grep -i content-security-policy  # CSP present
 - [ ] **Step 6: Commit**
 
 ```bash
-git add README.md docs/adr
-git commit -m "docs: add README and ADRs for architecture and security"
+git add README.md docs/README.md docs/TODO.md docs/references.md docs/glossary.md docs/adr docs/wiki
+git commit -m "docs: add README and docs knowledge base (ADRs, wiki, glossary, refs, TODO)"
 ```

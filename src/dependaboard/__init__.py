@@ -1,2 +1,5 @@
+from dependaboard import cli
+
+
 def main() -> None:
-    print("Hello from dependaboard!")
+    raise SystemExit(cli.main())

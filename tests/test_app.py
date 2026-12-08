@@ -1,0 +1,545 @@
+import asyncio
+import json
+import logging
+import re
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dependaboard.app import (
+    ALLOWED_HOSTS,
+    SECURITY_HEADERS,
+    Settings,
+    SnapshotCache,
+    create_app,
+)
+from dependaboard.github import FetchError
+from dependaboard.models import Alert, RepoResult, RepoStatus, Severity, Snapshot
+
+BASE_URL = "http://127.0.0.1:8000"
+FETCHED_AT = datetime(2026, 12, 1, tzinfo=UTC)
+
+
+def make_alert(**overrides: object) -> Alert:
+    data: dict = {
+        "repo": "me/app",
+        "number": 1,
+        "package": "requests",
+        "ecosystem": "pip",
+        "severity": Severity.HIGH,
+        "summary": "Bad thing",
+        "ghsa_id": "GHSA-xxxx-yyyy-zzzz",
+        "manifest_path": "requirements.txt",
+        "created_at": datetime(2026, 11, 1, tzinfo=UTC),
+        "patched_version": "2.32.0",
+        "html_url": "https://github.com/me/app/security/dependabot/1",
+    }
+    data.update(overrides)
+    return Alert(**data)
+
+
+def make_snapshot(*results: RepoResult) -> Snapshot:
+    return Snapshot(results, FETCHED_AT)
+
+
+class Stub:
+    def __init__(self, outcome: Snapshot | Exception) -> None:
+        self.outcome = outcome
+        self.calls = 0
+
+    async def __call__(self) -> Snapshot:
+        self.calls += 1
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+
+def build_client(outcome: Snapshot | Exception) -> tuple[TestClient, Stub]:
+    stub = Stub(outcome)
+    return TestClient(create_app(stub, Settings(port=8000)), base_url=BASE_URL), stub
+
+
+@pytest.fixture
+def snapshot() -> Snapshot:
+    return make_snapshot(
+        RepoResult("me/app", RepoStatus.OK, (make_alert(),)),
+    )
+
+
+@pytest.fixture
+def stub(snapshot: Snapshot) -> Stub:
+    return Stub(snapshot)
+
+
+@pytest.fixture
+def client(stub: Stub) -> TestClient:
+    return TestClient(create_app(stub, Settings(port=8000)), base_url=BASE_URL)
+
+
+def test_settings_allowed_origins() -> None:
+    assert Settings(port=8123).allowed_origins == frozenset(
+        {"http://127.0.0.1:8123", "http://localhost:8123"}
+    )
+    assert ALLOWED_HOSTS == ["127.0.0.1", "localhost"]
+
+
+def test_index_renders_alerts_and_counts(client: TestClient) -> None:
+    response = client.get("/")
+    assert response.status_code == 200
+    body = response.text
+    assert "requests" in body
+    assert "me/app" in body
+    assert "High" in body
+    assert "https://github.com/me/app/security/dependabot/1" in body
+    assert "1 open" in body
+
+
+def test_index_empty_snapshot_shows_empty_state() -> None:
+    client, _ = build_client(make_snapshot())
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "0 open" in response.text
+
+
+def test_index_lists_disabled_and_problem_repos() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("me/off", RepoStatus.ALERTS_DISABLED),
+            RepoResult("me/denied", RepoStatus.FORBIDDEN, message="Token lacks access"),
+            RepoResult("me/busy", RepoStatus.RATE_LIMITED, message="Slow down"),
+            RepoResult("me/broken", RepoStatus.ERROR, message="Boom"),
+        )
+    )
+    body = client.get("/").text
+    for expected in (
+        "me/off",
+        "me/denied",
+        "me/busy",
+        "me/broken",
+        "Token lacks access",
+    ):
+        assert expected in body
+
+
+def test_index_filters_via_query() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult(
+                "me/app",
+                RepoStatus.OK,
+                (
+                    make_alert(package="highpkg", severity=Severity.HIGH),
+                    make_alert(number=2, package="critpkg", severity=Severity.CRITICAL),
+                ),
+            )
+        )
+    )
+    body = client.get("/", params={"severity": "critical"}).text
+    assert "critpkg" in body
+    assert "highpkg" not in body
+
+
+def test_index_ignores_unknown_query_values(client: TestClient) -> None:
+    response = client.get("/", params={"repo": "<script>x</script>"})
+    assert response.status_code == 200
+    assert "<script>x</script>" not in response.text
+    assert "requests" in response.text
+
+
+def test_snapshot_cached_across_loads(client: TestClient, stub: Stub) -> None:
+    client.get("/")
+    client.get("/")
+    assert stub.calls == 1
+
+
+def test_refresh_refetches_and_redirects(client: TestClient, stub: Stub) -> None:
+    client.get("/")
+    response = client.post(
+        "/refresh", headers={"Origin": BASE_URL}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    assert stub.calls == 2
+
+
+async def test_concurrent_refreshes_collapse(snapshot: Snapshot) -> None:
+    gate = asyncio.Event()
+    calls = 0
+
+    async def slow() -> Snapshot:
+        nonlocal calls
+        calls += 1
+        await gate.wait()
+        return snapshot
+
+    async def open_gate() -> None:
+        gate.set()
+
+    cache = SnapshotCache(slow)
+    # Tasks run FIFO: both refreshes reach the lock before the gate opens.
+    first = asyncio.create_task(cache.refresh())
+    second = asyncio.create_task(cache.refresh())
+    opener = asyncio.create_task(open_gate())
+    results = await asyncio.gather(first, second, opener)
+    assert calls == 1
+    assert results[:2] == [snapshot, snapshot]
+
+
+def test_index_listing_failure_shows_banner_502() -> None:
+    error = FetchError(RepoStatus.FORBIDDEN, "Token rejected (invalid or expired)")
+    client, _ = build_client(error)
+    response = client.get("/")
+    assert response.status_code == 502
+    assert "Token rejected (invalid or expired)" in response.text
+    assert "security_events" in response.text
+
+
+def test_refresh_failure_shows_502() -> None:
+    client, _ = build_client(FetchError(RepoStatus.ERROR, "GitHub request timed out"))
+    response = client.post("/refresh", headers={"Origin": BASE_URL})
+    assert response.status_code == 502
+    assert "GitHub request timed out" in response.text
+
+
+def test_alert_summary_is_escaped() -> None:
+    alert = make_alert(summary="<script>alert(1)</script>")
+    client, _ = build_client(
+        make_snapshot(RepoResult("me/app", RepoStatus.OK, (alert,)))
+    )
+    body = client.get("/").text
+    assert "&lt;script&gt;" in body
+    assert "<script>alert(1)" not in body
+
+
+def test_missing_html_url_renders_no_link() -> None:
+    alert = make_alert(html_url=None, patched_version=None)
+    client, _ = build_client(
+        make_snapshot(RepoResult("me/app", RepoStatus.OK, (alert,)))
+    )
+    body = client.get("/").text
+    assert 'href="None"' not in body
+    assert "—" in body
+
+
+def test_static_css_served(client: TestClient) -> None:
+    response = client.get("/static/style.css")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/css")
+
+
+async def test_failed_fetch_then_refresh_succeeds(snapshot: Snapshot) -> None:
+    outcomes: list[Snapshot | Exception] = [
+        FetchError(RepoStatus.ERROR, "boom"),
+        snapshot,
+    ]
+
+    async def flaky() -> Snapshot:
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    cache = SnapshotCache(flaky)
+    with pytest.raises(FetchError):
+        await cache.refresh()
+    assert await cache.refresh() == snapshot
+    assert await cache.get() == snapshot
+
+
+async def test_concurrent_gets_on_empty_cache_fetch_once(snapshot: Snapshot) -> None:
+    gate = asyncio.Event()
+    calls = 0
+
+    async def slow() -> Snapshot:
+        nonlocal calls
+        calls += 1
+        await gate.wait()
+        return snapshot
+
+    async def open_gate() -> None:
+        gate.set()
+
+    cache = SnapshotCache(slow)
+    first = asyncio.create_task(cache.get())
+    second = asyncio.create_task(cache.get())
+    opener = asyncio.create_task(open_gate())
+    results = await asyncio.gather(first, second, opener)
+    assert calls == 1
+    assert results[:2] == [snapshot, snapshot]
+
+
+def test_index_age_uses_injected_clock(snapshot: Snapshot, stub: Stub) -> None:
+    fixed = datetime(2026, 12, 1, tzinfo=UTC)
+    app = create_app(stub, Settings(port=8000), clock=lambda: fixed)
+    body = TestClient(app, base_url=BASE_URL).get("/").text
+    assert "<td>30</td>" in body
+
+
+def test_github_link_label_starts_with_visible_text(client: TestClient) -> None:
+    body = client.get("/").text
+    assert 'aria-label="View on GitHub: alert 1 for requests in me/app"' in body
+
+
+def test_bad_host_rejected(client: TestClient) -> None:
+    response = client.get("/", headers={"Host": "evil.com"})
+    assert response.status_code == 400
+
+
+def test_localhost_host_allowed(client: TestClient) -> None:
+    response = client.get("/", headers={"Host": "localhost:8000"})
+    assert response.status_code == 200
+
+
+def test_security_headers_present(client: TestClient) -> None:
+    for path in ("/", "/static/style.css", "/nope"):
+        response = client.get(path)
+        for name, value in SECURITY_HEADERS.items():
+            assert response.headers[name] == value, (path, name)
+
+
+def test_bad_host_response_has_security_headers(client: TestClient) -> None:
+    response = client.get("/", headers={"Host": "evil.com"})
+    for name, value in SECURITY_HEADERS.items():
+        assert response.headers[name] == value
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+def test_docs_and_openapi_disabled(client: TestClient, path: str) -> None:
+    assert client.get(path).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "http://evil.com"},
+        {"Origin": "null"},
+        {},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Referer": "http://evil.com/"},
+        {"Referer": "http://[::1"},
+        {"Referer": "garbage"},
+    ],
+)
+def test_refresh_csrf_rejected(
+    client: TestClient, stub: Stub, headers: dict[str, str]
+) -> None:
+    response = client.post("/refresh", headers=headers, follow_redirects=False)
+    assert response.status_code == 403
+    assert stub.calls == 0
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "http://localhost:8000"},
+        {"Sec-Fetch-Site": "same-origin"},
+        {"Referer": "http://127.0.0.1:8000/"},
+    ],
+)
+def test_refresh_csrf_allowed(
+    client: TestClient, stub: Stub, headers: dict[str, str]
+) -> None:
+    response = client.post("/refresh", headers=headers, follow_redirects=False)
+    assert response.status_code == 303
+    assert stub.calls == 1
+
+
+def test_origin_takes_precedence_over_sec_fetch_site_reject(
+    client: TestClient, stub: Stub
+) -> None:
+    headers = {"Origin": "http://evil.com", "Sec-Fetch-Site": "same-origin"}
+    response = client.post("/refresh", headers=headers, follow_redirects=False)
+    assert response.status_code == 403
+    assert stub.calls == 0
+
+
+def test_origin_takes_precedence_over_sec_fetch_site_allow(
+    client: TestClient, stub: Stub
+) -> None:
+    headers = {"Origin": BASE_URL, "Sec-Fetch-Site": "cross-site"}
+    response = client.post("/refresh", headers=headers, follow_redirects=False)
+    assert response.status_code == 303
+    assert stub.calls == 1
+
+
+def test_refresh_csrf_rejection_logs_warning(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="dependaboard"):
+        client.post("/refresh", headers={"Origin": "http://evil.com"})
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+def test_unhandled_error_is_generic_500(caplog: pytest.LogCaptureFixture) -> None:
+    stub = Stub(RuntimeError("db password hunter2"))
+    app = create_app(stub, Settings(port=8000))
+    client = TestClient(app, base_url=BASE_URL, raise_server_exceptions=False)
+    with caplog.at_level(logging.ERROR, logger="dependaboard"):
+        response = client.get("/")
+    assert response.status_code == 500
+    assert "Something went wrong. Check the server logs." in response.text
+    assert "hunter2" not in response.text
+    assert "Traceback" not in response.text
+    for name, value in SECURITY_HEADERS.items():
+        assert response.headers[name] == value
+    assert any(r.exc_info for r in caplog.records)
+
+
+def test_request_log_excludes_query(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="dependaboard.http"):
+        client.get("/?repo=secretvalue")
+    assert "GET '/' -> 200" in caplog.text
+    assert "secretvalue" not in caplog.text
+
+
+def test_get_refresh_not_allowed(client: TestClient) -> None:
+    assert client.get("/refresh").status_code == 405
+
+
+CONTROL_PATH = "/%1b[2J"
+
+
+def test_request_log_escapes_control_characters(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.INFO, logger="dependaboard.http"):
+        client.get(CONTROL_PATH)
+    assert "\x1b" not in caplog.text
+    assert r"\x1b" in caplog.text
+
+
+def test_csrf_reject_logs_warning(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="dependaboard"):
+        response = client.post("/refresh", headers={"Origin": "http://evil.com"})
+    assert response.status_code == 403
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("/refresh" in r.getMessage() for r in warnings)
+
+
+def test_unhandled_error_is_access_logged_as_500(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    app = create_app(Stub(RuntimeError("boom")), Settings(port=8000))
+    client = TestClient(app, base_url=BASE_URL, raise_server_exceptions=False)
+    with caplog.at_level(logging.INFO, logger="dependaboard.http"):
+        client.get("/")
+    assert "GET '/' -> 500" in caplog.text
+
+
+def test_error_500_page_has_no_empty_hint() -> None:
+    app = create_app(Stub(RuntimeError("boom")), Settings(port=8000))
+    client = TestClient(app, base_url=BASE_URL, raise_server_exceptions=False)
+    body = client.get("/").text
+    assert 'class="hint"' not in body
+    assert "Something went wrong" in body
+
+
+def test_error_502_forbidden_shows_auth_hint() -> None:
+    client, _ = build_client(FetchError(RepoStatus.FORBIDDEN, "x"))
+    body = client.get("/").text
+    assert 'class="hint"' in body
+    assert "security_events" in body
+
+
+@pytest.mark.parametrize("status", [RepoStatus.RATE_LIMITED, RepoStatus.ERROR])
+def test_error_502_non_auth_has_no_hint(status: RepoStatus) -> None:
+    client, _ = build_client(FetchError(status, "x"))
+    body = client.get("/").text
+    assert 'class="hint"' not in body
+    assert "security_events" not in body
+
+
+EXPECTED_CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+    "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+)
+JSON_BLOCK_RE = re.compile(
+    r'<script type="application/json" id="chart-data">(.*?)</script>', re.DOTALL
+)
+
+
+def chart_json(body: str) -> dict:
+    match = JSON_BLOCK_RE.search(body)
+    assert match is not None
+    return json.loads(match.group(1))
+
+
+def test_csp_allows_only_self_scripts(client: TestClient) -> None:
+    assert client.get("/").headers["Content-Security-Policy"] == EXPECTED_CSP
+
+
+def test_index_embeds_chart_data_json() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult(
+                "me/app",
+                RepoStatus.OK,
+                (
+                    make_alert(severity=Severity.HIGH),
+                    make_alert(number=2, severity=Severity.CRITICAL),
+                ),
+            )
+        )
+    )
+    assert chart_json(client.get("/").text)["severity"]["counts"] == [1, 1, 0, 0, 0]
+    filtered = client.get("/", params={"severity": "critical"}).text
+    assert chart_json(filtered)["severity"]["counts"] == [1, 0, 0, 0, 0]
+
+
+def test_chart_data_block_escapes_html() -> None:
+    evil = "</script><script>alert(1)</script>"
+    alert = make_alert(ecosystem=evil)
+    client, _ = build_client(
+        make_snapshot(RepoResult("me/app", RepoStatus.OK, (alert,)))
+    )
+    body = client.get("/").text
+    assert "</script><script>" not in body
+    assert chart_json(body)["ecosystems"]["labels"] == [evil]
+
+
+def test_index_has_no_inline_executable_script(client: TestClient) -> None:
+    body = client.get("/").text
+    tags = re.findall(r"<script\b[^>]*>", body)
+    assert tags
+    for tag in tags:
+        assert 'src="/static/' in tag or 'type="application/json"' in tag, tag
+
+
+def test_index_has_four_accessible_canvases(client: TestClient) -> None:
+    body = client.get("/").text
+    for name in ("severity", "repos", "ecosystems", "age"):
+        match = re.search(rf'<canvas id="chart-{name}"[^>]*>', body)
+        assert match is not None, name
+        assert 'role="img"' in match.group(0)
+        assert "aria-label=" in match.group(0)
+    assert body.count("</canvas>") == 4
+
+
+@pytest.mark.parametrize("name", ["vendor/chart.umd.min.js", "charts.js"])
+def test_static_chart_assets_served(client: TestClient, name: str) -> None:
+    response = client.get(f"/static/{name}")
+    assert response.status_code == 200
+    assert "javascript" in response.headers["content-type"]
+    for header, value in SECURITY_HEADERS.items():
+        assert response.headers[header] == value
+
+
+def test_repos_canvas_fallback_lists_totals() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult(
+                "me/app",
+                RepoStatus.OK,
+                (make_alert(), make_alert(number=2, severity=Severity.LOW)),
+            )
+        )
+    )
+    body = client.get("/").text
+    match = re.search(r'<canvas id="chart-repos".*?</canvas>', body, re.DOTALL)
+    assert match is not None
+    assert "me/app: 2" in match.group(0)

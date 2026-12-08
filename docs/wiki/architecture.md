@@ -1,0 +1,83 @@
+# Architecture
+
+## Module map (`src/dependaboard/`)
+
+| Module | Role |
+|---|---|
+| `__init__.py` | `main()` entry point, calls `cli.main` |
+| `cli.py` | argparse flags, token resolution, logging setup, browser timer, `uvicorn.run` |
+| `auth.py` | `resolve_token`: env, `.env`, `gh` |
+| `logging_setup.py` | `configure_logging`, `RedactingFilter` |
+| `github.py` | `GitHubClient`, pagination guard, error classification, `make_fetcher` |
+| `models.py` | `Alert`, `Repo`, `RepoResult`, `Snapshot`, `Severity`, `RepoStatus`, tolerant parsers |
+| `view.py` | Pure logic: allow-listed query params, filter, sort, counts, `chart_data` |
+| `app.py` | `create_app`, `SnapshotCache`, CSRF check, middleware, routes |
+| `templates/`, `static/` | `index.html`, `error.html`, `base.html`; `style.css`, `charts.js`, vendored Chart.js |
+
+Dependency direction: `cli` to `app` and `github`; `app` to `view`, `models`, `github` (for `Fetcher`, `FetchError`). `view` and `models` import nothing from the rest.
+
+## Startup
+
+```mermaid
+flowchart LR
+    A[cli.main] --> B[configure_logging]
+    B --> C[resolve_token]
+    C -->|AuthError| X[exit 2]
+    C --> D[redactor.add_secret]
+    D --> E[make_fetcher]
+    E --> F[create_app]
+    F --> G[Timer: open browser after 1s]
+    F --> H[uvicorn.run 127.0.0.1]
+```
+
+## Request flow
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant M as Middleware
+    participant R as Route
+    participant S as SnapshotCache
+    participant G as GitHub
+    B->>M: GET /
+    M->>M: add headers (outermost), then request log, then TrustedHost
+    M->>R: index
+    R->>S: get()
+    alt cached
+        S-->>R: Snapshot
+    else first load
+        S->>G: fetcher()
+        G-->>S: Snapshot
+    end
+    R-->>B: index.html (filters, sort, charts JSON)
+    B->>R: POST /refresh (Origin check)
+    R->>S: refresh()
+    R-->>B: 303 to /
+```
+
+Middleware order: the security-headers middleware is outermost, then the request log, then `TrustedHostMiddleware` (so even a rejected bad Host gets the headers).
+
+A `FetchError` becomes `error.html` with status 502. Any other exception becomes a generic 500 page.
+
+## Fetch flow
+
+```mermaid
+flowchart TD
+    A[fetch_snapshot] --> B[list_owned_repos: /user/repos affiliation=owner]
+    B --> C[skip forks/archived unless flagged]
+    C --> D[per repo, 8 at a time: /repos/o/n/dependabot/alerts state=open]
+    D --> E{result}
+    E -->|ok| F[RepoResult ok + alerts]
+    E -->|FetchError| G[RepoResult with status + message]
+    F --> H[Snapshot sorted by repo, fetched_at UTC]
+    G --> H
+```
+
+- `GitHubClient._get` is the only method that sends HTTP. Pages are capped at 50 per listing; 100 items per page.
+- `fetch_repo_alerts` never raises: one bad repo never breaks the page.
+- After a rate limit, `GitHubClient.rate_limited` is sticky and remaining repos get `rate_limited` without further requests.
+- A listing failure (for example a bad token on `/user/repos`) raises `FetchError` and the whole page shows the error.
+
+## Snapshot cache
+
+`SnapshotCache` keeps one `Snapshot` in memory. `get()` returns it, or fetches on first use. `refresh()` takes an `asyncio.Lock` and a generation counter: concurrent refreshes that were waiting while another one succeeded return that result instead of fetching again. Nothing is persisted.

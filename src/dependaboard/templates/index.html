@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% block title %}Dependabot alerts - dependaboard{% endblock %}
+{% block heading %}Dependabot alerts{% endblock %}
+{% block header_extra %}
+<div class="header-meta">
+  <p>{{ total_repos }} repos, fetched {{ fetched_at.strftime("%Y-%m-%d %H:%M UTC") }}</p>
+  <form method="post" action="/refresh">
+    <button type="submit">Refresh</button>
+  </form>
+</div>
+{% endblock %}
+{% block content %}
+<section aria-labelledby="summary-heading">
+  <h2 id="summary-heading">{{ alerts|length }} open</h2>
+  <ul class="counts">
+    {% for sev, count in counts.items() %}
+    <li><span class="badge sev-{{ sev.value }}">{{ sev.value|capitalize }}</span> {{ count }}</li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section class="charts" aria-labelledby="charts-heading">
+  <h2 id="charts-heading">Charts</h2>
+  <div class="chart-grid">
+    <figure class="chart-card">
+      <figcaption>By severity</figcaption>
+      <div class="chart-box">
+        <canvas id="chart-severity" role="img" aria-label="Bar chart of open alerts by severity">
+          {% for label in charts.severity.labels %}{{ label|capitalize }}: {{ charts.severity.counts[loop.index0] }}{% if not loop.last %}; {% endif %}{% endfor %}
+        </canvas>
+      </div>
+    </figure>
+    <figure class="chart-card">
+      <figcaption>By repository</figcaption>
+      <div class="chart-box">
+        <canvas id="chart-repos" role="img" aria-label="Horizontal stacked bar chart of open alerts per repository, split by severity">
+          {% for label in charts.repos.labels %}{% set idx = loop.index0 %}{% set ns = namespace(total=0) %}{% for column in charts.repos.series.values() %}{% set ns.total = ns.total + column[idx] %}{% endfor %}{{ label }}: {{ ns.total }}{% if not loop.last %}; {% endif %}{% else %}No alerts{% endfor %}
+        </canvas>
+      </div>
+    </figure>
+    <figure class="chart-card">
+      <figcaption>By ecosystem</figcaption>
+      <div class="chart-box">
+        <canvas id="chart-ecosystems" role="img" aria-label="Bar chart of open alerts by ecosystem">
+          {% for label in charts.ecosystems.labels %}{{ label }}: {{ charts.ecosystems.counts[loop.index0] }}{% if not loop.last %}; {% endif %}{% else %}No alerts{% endfor %}
+        </canvas>
+      </div>
+    </figure>
+    <figure class="chart-card">
+      <figcaption>By age</figcaption>
+      <div class="chart-box">
+        <canvas id="chart-age" role="img" aria-label="Bar chart of open alerts by age bucket">
+          {% for label in charts.age.labels %}{{ label }}: {{ charts.age.counts[loop.index0] }}{% if not loop.last %}; {% endif %}{% endfor %}
+        </canvas>
+      </div>
+    </figure>
+  </div>
+</section>
+<script type="application/json" id="chart-data">{{ charts|tojson }}</script>
+<script src="/static/vendor/chart.umd.min.js" defer></script>
+<script src="/static/charts.js" defer></script>
+
+<form method="get" action="/" class="filters">
+  <div class="field">
+    <label for="severity">Severity</label>
+    <select id="severity" name="severity">
+      <option value="">All</option>
+      {% for sev in counts %}
+      <option value="{{ sev.value }}"{% if params.severity == sev %} selected{% endif %}>{{ sev.value|capitalize }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="repo">Repository</label>
+    <select id="repo" name="repo">
+      <option value="">All</option>
+      {% for name in repos %}
+      <option value="{{ name }}"{% if params.repo == name %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="ecosystem">Ecosystem</label>
+    <select id="ecosystem" name="ecosystem">
+      <option value="">All</option>
+      {% for name in ecosystems %}
+      <option value="{{ name }}"{% if params.ecosystem == name %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="sort">Sort by</label>
+    <select id="sort" name="sort">
+      {% for key in ("severity", "repo", "package", "ecosystem", "age") %}
+      <option value="{{ key }}"{% if params.sort == key %} selected{% endif %}>{{ key|capitalize }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="dir">Direction</label>
+    <select id="dir" name="dir">
+      <option value="desc"{% if params.desc %} selected{% endif %}>Descending</option>
+      <option value="asc"{% if not params.desc %} selected{% endif %}>Ascending</option>
+    </select>
+  </div>
+  <button type="submit">Apply</button>
+</form>
+
+{% if problems %}
+<section class="banner banner-warn" aria-labelledby="problems-heading">
+  <h2 id="problems-heading">Repositories with problems</h2>
+  <ul>
+    {% for result in problems %}
+    <li>{{ result.repo }}: {{ result.status.value|replace("_", " ") }}{% if result.message %} ({{ result.message }}){% endif %}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if disabled %}
+<section class="banner banner-info" aria-labelledby="disabled-heading">
+  <h2 id="disabled-heading">Dependabot alerts disabled</h2>
+  <ul>
+    {% for result in disabled %}
+    <li>{{ result.repo }}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if alerts %}
+<table>
+  <caption class="visually-hidden">Open Dependabot alerts</caption>
+  <thead>
+    <tr>
+      <th scope="col">Severity</th>
+      <th scope="col">Repository</th>
+      <th scope="col">Package</th>
+      <th scope="col">Ecosystem</th>
+      <th scope="col">Summary</th>
+      <th scope="col">Patched in</th>
+      <th scope="col">Age (days)</th>
+      <th scope="col">Alert</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for a in alerts %}
+    <tr>
+      <td><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
+      <td>{{ a.repo }}</td>
+      <td>{{ a.package }}</td>
+      <td>{{ a.ecosystem }}</td>
+      <td>{{ a.summary }}</td>
+      <td>{{ a.patched_version if a.patched_version else "—" }}</td>
+      <td>{{ age_days(a, now) }}</td>
+      <td>
+        {% if a.html_url %}
+        <a href="{{ a.html_url }}" rel="noopener noreferrer" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View on GitHub</a>
+        {% else %}
+        —
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">No open alerts match.</p>
+{% endif %}
+{% endblock %}

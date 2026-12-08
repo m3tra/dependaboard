@@ -1,0 +1,456 @@
+import logging
+
+import httpx
+import pytest
+import respx
+
+from dependaboard import github
+from dependaboard.github import (
+    FetchError,
+    GitHubClient,
+    build_client,
+    classify_error,
+    is_allowed_next_url,
+)
+from dependaboard.models import Repo, RepoStatus, Snapshot
+from tests.conftest import alert_json, repo_json
+
+REPOS_URL = "https://api.github.com/user/repos"
+
+
+def link(url: str) -> dict[str, str]:
+    return {"Link": f'<{url}>; rel="next"'}
+
+
+async def test_build_client_headers():
+    client = build_client("t")
+    try:
+        assert client.headers["Authorization"] == "Bearer t"
+        assert client.headers["X-GitHub-Api-Version"] == "2022-11-28"
+        assert client.headers["Accept"] == "application/vnd.github+json"
+        assert client.headers["User-Agent"] == "dependaboard"
+        assert client.follow_redirects is False
+        assert str(client.base_url).rstrip("/") == "https://api.github.com"
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://api.github.com/x?page=2", True),
+        ("http://api.github.com/x", False),
+        ("https://evil.com/x", False),
+        ("https://api.github.com.evil.com/x", False),
+        ("not a url", False),
+        ("https://u@api.github.com/x", False),
+        ("https://u:p@api.github.com/x", False),
+        ("https://api.github.com:8443/x", False),
+        ("https://api.github.com:443/x", True),
+        ("https://API.GITHUB.COM/x", True),
+    ],
+)
+def test_is_allowed_next_url(url, expected):
+    assert is_allowed_next_url(url) is expected
+
+
+@respx.mock
+async def test_list_owned_repos_follows_pagination():
+    page1 = respx.get(
+        REPOS_URL, params={"affiliation": "owner", "per_page": "100"}
+    ).respond(
+        200,
+        json=[repo_json(name="a")],
+        headers=link("https://api.github.com/user/repos?page=2"),
+    )
+    page2 = respx.get(REPOS_URL, params={"page": "2"}).respond(
+        200, json=[repo_json(name="b")]
+    )
+    async with build_client("t") as client:
+        repos = await GitHubClient(client).list_owned_repos(True, True)
+    assert [r.name for r in repos] == ["a", "b"]
+    assert page1.calls[0].request.url.query == b"affiliation=owner&per_page=100"
+    assert page2.called
+
+
+@respx.mock
+async def test_pagination_refuses_off_host_next(caplog):
+    respx.get(REPOS_URL).respond(
+        200, json=[repo_json(name="a")], headers=link("https://evil.com/x")
+    )
+    evil = respx.get("https://evil.com/x").respond(200, json=[repo_json(name="evil")])
+    async with build_client("t") as client:
+        with caplog.at_level(logging.WARNING):
+            repos = await GitHubClient(client).list_owned_repos(True, True)
+    assert [r.name for r in repos] == ["a"]
+    assert evil.called is False
+    assert any(
+        r.levelno == logging.WARNING and "Refusing" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+@respx.mock
+async def test_pagination_refuses_http_next():
+    respx.get(REPOS_URL).respond(
+        200,
+        json=[repo_json(name="a")],
+        headers=link("http://api.github.com/user/repos?page=2"),
+    )
+    insecure = respx.get(
+        "http://api.github.com/user/repos", params={"page": "2"}
+    ).respond(200, json=[repo_json(name="b")])
+    async with build_client("t") as client:
+        repos = await GitHubClient(client).list_owned_repos(True, True)
+    assert [r.name for r in repos] == ["a"]
+    assert insecure.called is False
+
+
+@respx.mock
+async def test_pagination_stops_at_max_pages(monkeypatch):
+    monkeypatch.setattr(github, "MAX_PAGES", 3)
+    route = respx.get(url__startswith=REPOS_URL).respond(
+        200,
+        json=[repo_json(name="a")],
+        headers=link("https://api.github.com/user/repos?page=9"),
+    )
+    async with build_client("t") as client:
+        await GitHubClient(client).list_owned_repos(True, True)
+    assert route.call_count == 3
+
+
+@pytest.mark.parametrize(
+    ("forks", "archived", "expected"),
+    [
+        (False, False, ["plain"]),
+        (True, False, ["plain", "fork"]),
+        (False, True, ["plain", "arch"]),
+        (True, True, ["plain", "fork", "arch"]),
+    ],
+)
+@respx.mock
+async def test_list_owned_repos_filters_forks_and_archived(forks, archived, expected):
+    respx.get(REPOS_URL).respond(
+        200,
+        json=[
+            repo_json(name="plain"),
+            repo_json(name="fork", fork=True),
+            repo_json(name="arch", archived=True),
+        ],
+    )
+    async with build_client("t") as client:
+        repos = await GitHubClient(client).list_owned_repos(forks, archived)
+    assert [r.name for r in repos] == expected
+
+
+@respx.mock
+async def test_list_owned_repos_skips_invalid_names():
+    respx.get(REPOS_URL).respond(
+        200,
+        json=[
+            repo_json(name="ok"),
+            repo_json(name=".."),
+            repo_json(name="a/b"),
+            "junk",
+            None,
+        ],
+    )
+    async with build_client("t") as client:
+        repos = await GitHubClient(client).list_owned_repos(True, True)
+    assert [r.name for r in repos] == ["ok"]
+
+
+@respx.mock
+async def test_non_list_json_raises_fetch_error():
+    respx.get(REPOS_URL).respond(200, json={"message": "hi"})
+    async with build_client("t") as client:
+        with pytest.raises(FetchError) as exc:
+            await GitHubClient(client).list_owned_repos(True, True)
+    assert exc.value.status is RepoStatus.ERROR
+
+
+@respx.mock
+async def test_invalid_json_raises_fetch_error():
+    respx.get(REPOS_URL).respond(200, content=b"<html>")
+    async with build_client("t") as client:
+        with pytest.raises(FetchError) as exc:
+            await GitHubClient(client).list_owned_repos(True, True)
+    assert exc.value.status is RepoStatus.ERROR
+
+
+RATE = "GitHub rate limit reached"
+DISABLED = "Dependabot alerts are off"
+NO_ACCESS = "Token lacks access (needs Dependabot alerts: read)"
+
+
+@pytest.mark.parametrize(
+    ("code", "kwargs", "status", "message"),
+    [
+        (
+            403,
+            {"headers": {"x-ratelimit-remaining": "0"}},
+            RepoStatus.RATE_LIMITED,
+            RATE,
+        ),
+        (403, {"headers": {"retry-after": "60"}}, RepoStatus.RATE_LIMITED, RATE),
+        (
+            403,
+            {"json": {"message": "You have exceeded a secondary rate limit."}},
+            RepoStatus.RATE_LIMITED,
+            RATE,
+        ),
+        (429, {}, RepoStatus.RATE_LIMITED, RATE),
+        (401, {}, RepoStatus.FORBIDDEN, "Token rejected (invalid or expired)"),
+        (
+            403,
+            {
+                "json": {
+                    "message": "Dependabot alerts are disabled for this repository."
+                }
+            },
+            RepoStatus.ALERTS_DISABLED,
+            DISABLED,
+        ),
+        (
+            403,
+            {
+                "json": {
+                    "message": (
+                        "Dependabot alerts are not available for archived repositories."
+                    )
+                }
+            },
+            RepoStatus.ALERTS_DISABLED,
+            DISABLED,
+        ),
+        (
+            403,
+            {"json": {"message": "Resource not accessible by personal access token"}},
+            RepoStatus.FORBIDDEN,
+            NO_ACCESS,
+        ),
+        (403, {"content": b"<html>nope"}, RepoStatus.FORBIDDEN, NO_ACCESS),
+        (403, {"json": ["not", "a", "dict"]}, RepoStatus.FORBIDDEN, NO_ACCESS),
+        (404, {}, RepoStatus.ERROR, "GitHub returned HTTP 404"),
+        (502, {}, RepoStatus.ERROR, "GitHub returned HTTP 502"),
+        (301, {}, RepoStatus.ERROR, "GitHub returned HTTP 301"),
+    ],
+)
+def test_classify_error(code, kwargs, status, message):
+    err = classify_error(httpx.Response(code, **kwargs))
+    assert isinstance(err, FetchError)
+    assert err.status is status
+    assert err.message == message
+
+
+@respx.mock
+async def test_get_timeout_becomes_fetch_error():
+    respx.get(REPOS_URL).mock(side_effect=httpx.ConnectTimeout("slow"))
+    async with build_client("t") as client:
+        with pytest.raises(FetchError) as exc:
+            await GitHubClient(client)._get("/user/repos")
+    assert exc.value.status is RepoStatus.ERROR
+    assert "timed out" in exc.value.message
+
+
+@respx.mock
+async def test_get_network_error_becomes_fetch_error():
+    respx.get(REPOS_URL).mock(side_effect=httpx.ConnectError("down"))
+    async with build_client("t") as client:
+        with pytest.raises(FetchError) as exc:
+            await GitHubClient(client)._get("/user/repos")
+    assert exc.value.status is RepoStatus.ERROR
+    assert "Network error" in exc.value.message
+
+
+@respx.mock
+async def test_rate_limited_client_sends_no_more_requests():
+    route = respx.get(REPOS_URL).respond(429)
+    async with build_client("t") as client:
+        gh = GitHubClient(client)
+        with pytest.raises(FetchError) as first:
+            await gh._get("/user/repos")
+        assert first.value.status is RepoStatus.RATE_LIMITED
+        calls = route.call_count
+        with pytest.raises(FetchError) as second:
+            await gh._get("/user/repos")
+    assert second.value.status is RepoStatus.RATE_LIMITED
+    assert route.call_count == calls
+
+
+@respx.mock
+async def test_logs_never_contain_token_or_query(caplog):
+    respx.get(REPOS_URL).respond(200, json=[])
+    # at_level uses setLevel, so the isEnabledFor cache is cleared on restore.
+    with (
+        caplog.at_level(logging.WARNING, logger="httpx"),
+        caplog.at_level(logging.DEBUG),
+    ):
+        async with build_client("sekret-token") as client:
+            await GitHubClient(client)._get("/user/repos", {"affiliation": "owner"})
+    assert "sekret-token" not in caplog.text
+    assert "affiliation" not in caplog.text
+
+
+async def test_get_invalid_url_becomes_fetch_error():
+    async with build_client("t") as client:
+        with pytest.raises(FetchError) as exc:
+            await GitHubClient(client)._get("https://api.github.com:bad/x")
+    assert exc.value.status is RepoStatus.ERROR
+
+
+def alerts_url(name: str, owner: str = "me") -> str:
+    return f"https://api.github.com/repos/{owner}/{name}/dependabot/alerts"
+
+
+def make_repo(name: str = "app", owner: str = "me") -> Repo:
+    return Repo(owner=owner, name=name, fork=False, archived=False)
+
+
+@respx.mock
+async def test_fetch_repo_alerts_ok(caplog):
+    route = respx.get(alerts_url("app")).respond(
+        200, json=[alert_json(number=1), {"number": "bad"}, alert_json(number=2)]
+    )
+    with caplog.at_level(logging.WARNING):
+        async with build_client("t") as client:
+            result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.OK
+    assert result.repo == "me/app"
+    assert [a.number for a in result.alerts] == [1, 2]
+    assert route.calls[0].request.url.params["state"] == "open"
+    assert any(
+        r.levelno == logging.WARNING and r.name == "dependaboard.models"
+        for r in caplog.records
+    )
+
+
+@respx.mock
+async def test_fetch_repo_alerts_empty_ok():
+    respx.get(alerts_url("app")).respond(200, json=[])
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.OK
+    assert result.alerts == ()
+
+
+@respx.mock
+async def test_fetch_repo_alerts_disabled(caplog):
+    respx.get(alerts_url("app")).respond(
+        403, json={"message": "Dependabot alerts are disabled for this repository."}
+    )
+    with caplog.at_level(logging.WARNING):
+        async with build_client("t") as client:
+            result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.ALERTS_DISABLED
+    assert result.alerts == ()
+    assert "me/app" in caplog.text
+
+
+@respx.mock
+async def test_fetch_repo_alerts_unexpected_exception_becomes_error(
+    monkeypatch, caplog
+):
+    respx.get(alerts_url("app")).respond(200, json=[alert_json()])
+
+    def boom(raw, repo):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(github, "parse_alert", boom)
+    with caplog.at_level(logging.ERROR):
+        async with build_client("t") as client:
+            result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert any(
+        r.levelno == logging.ERROR and "me/app" in r.getMessage()
+        for r in caplog.records
+    )
+    assert result.status is RepoStatus.ERROR
+    assert result.message == "Unexpected error"
+    assert result.alerts == ()
+
+
+@respx.mock
+async def test_one_repo_failure_does_not_affect_others():
+    respx.get(REPOS_URL).respond(
+        200, json=[repo_json(name="a"), repo_json(name="b"), repo_json(name="c")]
+    )
+    respx.get(alerts_url("a")).respond(200, json=[alert_json()])
+    respx.get(alerts_url("b")).respond(500)
+    respx.get(alerts_url("c")).respond(200, json=[alert_json()])
+    async with build_client("t") as client:
+        snap = await GitHubClient(client).fetch_snapshot(True, True)
+    by_name = {r.repo: r for r in snap.results}
+    assert by_name["me/a"].status is RepoStatus.OK
+    assert len(by_name["me/a"].alerts) == 1
+    assert by_name["me/b"].status is RepoStatus.ERROR
+    assert by_name["me/c"].status is RepoStatus.OK
+    assert len(by_name["me/c"].alerts) == 1
+
+
+@respx.mock
+async def test_rate_limit_short_circuits_remaining_repos(monkeypatch):
+    monkeypatch.setattr(github, "CONCURRENCY", 1)
+    respx.get(REPOS_URL).respond(
+        200, json=[repo_json(name="a"), repo_json(name="b"), repo_json(name="c")]
+    )
+    first = respx.get(alerts_url("a")).respond(429)
+    second = respx.get(alerts_url("b")).respond(200, json=[])
+    third = respx.get(alerts_url("c")).respond(200, json=[])
+    async with build_client("t") as client:
+        snap = await GitHubClient(client).fetch_snapshot(True, True)
+    assert [r.status for r in snap.results] == [RepoStatus.RATE_LIMITED] * 3
+    assert first.call_count == 1
+    assert second.called is False
+    assert third.called is False
+
+
+@respx.mock
+async def test_snapshot_with_no_repos():
+    respx.get(REPOS_URL).respond(200, json=[])
+    async with build_client("t") as client:
+        snap = await GitHubClient(client).fetch_snapshot(True, True)
+    assert snap.results == ()
+    assert snap.fetched_at.tzinfo is not None
+
+
+@respx.mock
+async def test_snapshot_listing_failure_propagates():
+    respx.get(REPOS_URL).respond(401)
+    async with build_client("t") as client:
+        with pytest.raises(FetchError) as exc:
+            await GitHubClient(client).fetch_snapshot(True, True)
+    assert exc.value.status is RepoStatus.FORBIDDEN
+
+
+@respx.mock
+async def test_snapshot_results_sorted_by_repo_name():
+    respx.get(REPOS_URL).respond(
+        200, json=[repo_json(name="z"), repo_json(name="a"), repo_json(name="m")]
+    )
+    respx.get(url__startswith="https://api.github.com/repos/").respond(200, json=[])
+    async with build_client("t") as client:
+        snap = await GitHubClient(client).fetch_snapshot(True, True)
+    assert [r.repo for r in snap.results] == ["me/a", "me/m", "me/z"]
+
+
+@respx.mock
+async def test_only_get_requests_are_sent():
+    respx.get(REPOS_URL).respond(
+        200, json=[repo_json(name="a"), repo_json(name="b"), repo_json(name="c")]
+    )
+    respx.get(url__startswith="https://api.github.com/repos/").respond(
+        200, json=[alert_json()]
+    )
+    async with build_client("t") as client:
+        await GitHubClient(client).fetch_snapshot(True, True)
+    assert len(respx.calls) == 4
+    assert all(call.request.method == "GET" for call in respx.calls)
+
+
+@respx.mock
+async def test_make_fetcher_returns_snapshot():
+    respx.get(REPOS_URL).respond(200, json=[repo_json(name="a")])
+    respx.get(alerts_url("a")).respond(200, json=[alert_json()])
+    snap = await github.make_fetcher("t", True, True)()
+    assert isinstance(snap, Snapshot)
+    assert len(snap.alerts) == 1
