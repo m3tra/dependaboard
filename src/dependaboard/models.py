@@ -5,11 +5,11 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+_DOT_SEGMENTS = {".", ".."}
 
 
 class Severity(StrEnum):
@@ -103,15 +103,12 @@ def _str_or(value: object, default: str = "") -> str:
 
 
 def safe_github_url(value: object) -> str | None:
-    """Return value only if it is an https URL on exactly github.com."""
-    if not isinstance(value, str):
-        return None
-    try:
-        parts = urlparse(value)
-        host = parts.hostname
-    except ValueError:
-        return None
-    if parts.scheme == "https" and host == "github.com":
+    """Return value only if it is a printable URL under https://github.com/."""
+    if (
+        isinstance(value, str)
+        and value.startswith("https://github.com/")
+        and value.isprintable()
+    ):
         return value
     return None
 
@@ -121,8 +118,9 @@ def parse_repo(raw: object) -> Repo | None:
     name = _dig(raw, "name")
     if not isinstance(owner, str) or not isinstance(name, str):
         return None
-    if not REPO_NAME_RE.match(owner) or not REPO_NAME_RE.match(name):
-        return None
+    for part in (owner, name):
+        if part in _DOT_SEGMENTS or not REPO_NAME_RE.fullmatch(part):
+            return None
     fork = _dig(raw, "fork")
     archived = _dig(raw, "archived")
     return Repo(
