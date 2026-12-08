@@ -29,7 +29,7 @@ Next step after approval:
 ## Anti-goals
 - Token leaks: the token is never logged, rendered, or written to disk.
 - Reachable from anything but localhost.
-- Heavy frontend: no JS framework or build step.
+- Heavy frontend: no JS framework or build step. The only JS is one vendored, hash-pinned Chart.js file plus a small first-party `charts.js` (added 2026-12-08).
 - Tests that only chase coverage.
 
 ## Approaches considered
@@ -52,10 +52,15 @@ Next step after approval:
 
 ### Auth: least privilege first
 1. The `GITHUB_TOKEN` env var comes first. The README recommends a fine-grained PAT with **Dependabot alerts: read** and **Metadata: read**, set to all repos.
-2. If it's not set, fall back to `gh auth token`:
+2. If it's not set, read `GITHUB_TOKEN` from a `.env` file (added 2026-12-08 at the user's request):
+   - Default path is `./.env` in the current directory; `--env-file PATH` overrides it.
+   - Parsed with python-dotenv `dotenv_values()`, which does **not** modify `os.environ`, so the token never reaches child processes.
+   - A missing file is skipped silently. An unreadable or invalid file logs a WARNING that names only the path, never the contents.
+   - `.env` and `.env.*` are in `.gitignore`.
+3. If neither is set, fall back to `gh auth token`:
    - Run it with an argument list, `shell=False`, a timeout, and stdout captured.
    - Log a **warning** that this token is broader than needed.
-3. If neither works, exit non-zero with a clear message.
+4. If none works, exit non-zero with a clear message.
 
 The token lives in memory only. A logging `Filter` redacts the token value from every log record, as a second line of defense.
 
@@ -115,7 +120,7 @@ Built as `create_app(fetcher, settings)`, which makes it testable with a stub fe
 - **CSRF on `POST /refresh`.** Reject with 403 unless `Origin` (or `Referer`) is the app's own origin, or `Sec-Fetch-Site` is `same-origin`. [A01]
 - **No auto docs.** `docs_url`, `redoc_url` and `openapi_url` are set to None. [A05]
 - **Security headers middleware.** [A05]
-  - CSP `default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`
+  - CSP `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`
   - `X-Content-Type-Options: nosniff`
   - `Referrer-Policy: no-referrer`
   - `Cache-Control: no-store`
@@ -123,6 +128,18 @@ Built as `create_app(fetcher, settings)`, which makes it testable with a stub fe
 - **Autoescaping.** Jinja2 autoescape is explicitly on, and there is no `|safe` anywhere. [A03]
 - **Generic errors.** The exception handler returns a generic 500 page and logs the traceback server-side. No debug mode. [A05, A09]
 - **Request logging.** Middleware logs method, path, status, and duration. The query string isn't logged. [A09]
+
+### Charts (added 2026-12-08 at the user's request)
+- **Charts:**
+  - alerts by severity
+  - alerts per repo, stacked by severity (top 15 repos, the rest grouped as "Other")
+  - alerts per ecosystem
+  - alerts by age bucket: `<7d`, `7–30d`, `30–90d`, `>90d`
+- All four follow the active filters.
+- **Library:** Chart.js 4.x, vendored at `static/vendor/chart.umd.min.js` and served same-origin. Its version and SHA-256 are pinned by a test. Dependabot can't update a vendored file, so the README documents the manual update step.
+- **Data passing:** the server computes the chart data in a pure `view.chart_data(...)`. The template embeds it as `<script type="application/json" id="chart-data">{{ data|tojson }}</script>`, which is a data block and never runs. First-party `static/charts.js` reads it with `JSON.parse(el.textContent)` and draws the charts.
+- **CSP:** gains `script-src 'self'`. Still no inline scripts, no `unsafe-eval`, and no `innerHTML`. Chart.js draws its labels on a canvas, so repo names can't inject markup.
+- **Without JS:** the table and severity counts still work.
 
 ### Logging
 - **Setup:** `logging.basicConfig`-style setup in the CLI.
