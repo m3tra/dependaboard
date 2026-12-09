@@ -14,5 +14,5 @@ A GitHub rate limit was easy to miss. A REST limit was only a row in the "Reposi
 
 ## Consequences
 - The reset time is best effort; a missing or implausible header only drops the time from the banner.
-- The banner reflects the last fetch only; it clears on the next fetch that is not limited.
+- The banner reflects the last fetch only; it clears on the next fetch that is not limited. The snapshot is cached, so after the reset time passes it stays and says the limit should have reset.
 - Nothing outside the page is notified (no terminal log change, no auto-retry).

@@ -61,3 +61,15 @@ def test_missing_trend_data_draws_nothing():
 
 def test_missing_select_draws_nothing():
     assert run("noselect")["drawn"] is False
+
+
+@pytest.mark.parametrize("scenario", ["malformedEmpty", "malformedSeries"])
+def test_malformed_trend_data_draws_nothing_and_does_not_throw(scenario):
+    assert run(scenario)["drawn"] is False
+
+
+def test_series_that_is_not_a_list_is_skipped_others_still_drawn():
+    out = run("malformedColumn")
+    assert out["drawn"] is True
+    assert out["order"] == ["High"]
+    assert out["dataLengths"] == [90]

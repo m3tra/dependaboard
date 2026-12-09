@@ -269,7 +269,11 @@ def _index_context(
         "charts": chart_data(shown, now, filter_alerts(snapshot.closed, params)),
         "rate_limit_banner": rate_limit_banner(snapshot.rate_limits, now),
         "closed_unavailable": sum(
-            1 for r in snapshot.results if r.status is RepoStatus.OK and not r.closed_ok
+            1
+            for r in snapshot.results
+            if r.status is RepoStatus.OK
+            and not r.closed_ok
+            and (params.repo is None or r.repo == params.repo)
         ),
         "age_days": age_days,
         "total_repos": len(snapshot.results),

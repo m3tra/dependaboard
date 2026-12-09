@@ -362,8 +362,15 @@ class GitHubClient:
         return data
 
     async def _get_paginated(
-        self, path: str, params: Mapping[str, str | int], *, closed: bool = False
+        self, path: str, params: Mapping[str, str | int]
     ) -> list[object]:
+        items, _ = await self._paginate(path, params)
+        return items
+
+    async def _paginate(
+        self, path: str, params: Mapping[str, str | int], *, closed: bool = False
+    ) -> tuple[list[object], bool]:
+        """All items followed by whether every page was read (False if cut short)."""
         items: list[object] = []
         url = path
         page_params: Mapping[str, str | int] | None = {**params, "per_page": PER_PAGE}
@@ -378,15 +385,15 @@ class GitHubClient:
             items.extend(data)
             next_url = response.links.get("next", {}).get("url")
             if not next_url:
-                return items
+                return items, True
             if not is_allowed_next_url(next_url):
                 logger.warning(
                     "Refusing to follow off-host pagination link for %s", path
                 )
-                return items
+                return items, False
             url, page_params = next_url, None
         logger.warning("Stopped pagination of %s after %d pages", path, MAX_PAGES)
-        return items
+        return items, False
 
     async def list_owned_repos(
         self, include_forks: bool, include_archived: bool
@@ -446,22 +453,25 @@ class GitHubClient:
             return alerts
         return _merge_fix_status(alerts, failures)
 
-    async def fetch_closed_alerts(self, repo: Repo) -> tuple[ClosedAlert, ...]:
-        """Fixed/dismissed alerts for the history chart. May raise FetchError."""
-        raw = await self._get_paginated(
+    async def fetch_closed_alerts(
+        self, repo: Repo
+    ) -> tuple[tuple[ClosedAlert, ...], bool]:
+        """Fixed/dismissed alerts for the history chart, and whether all pages were
+        read. May raise FetchError."""
+        raw, complete = await self._paginate(
             f"/repos/{repo.owner}/{repo.name}/dependabot/alerts",
             {"state": CLOSED_STATES},
             closed=True,
         )
         parsed = (parse_closed_alert(entry, repo.full_name) for entry in raw)
-        return tuple(alert for alert in parsed if alert is not None)
+        return tuple(alert for alert in parsed if alert is not None), complete
 
     async def _fetch_closed_best_effort(
         self, repo: Repo
     ) -> tuple[tuple[ClosedAlert, ...], bool]:
-        """Closed alerts and whether they loaded. Never raises."""
+        """Closed alerts and whether they fully loaded. Never raises."""
         try:
-            return await self.fetch_closed_alerts(repo), True
+            return await self.fetch_closed_alerts(repo)
         except FetchError as err:
             logger.warning(
                 "Closed alerts for %s unavailable: %s", repo.full_name, err.status.value

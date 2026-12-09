@@ -2002,7 +2002,7 @@ def make_closed(**overrides: object) -> ClosedAlert:
 
 
 def test_index_renders_trend_card() -> None:
-    client, _ = build_client(
+    client = client_at(
         make_snapshot(
             RepoResult("me/app", RepoStatus.OK, (make_alert(),), "", (make_closed(),))
         )
@@ -2015,12 +2015,19 @@ def test_index_renders_trend_card() -> None:
     assert re.search(r'<option value="90"[^>]*selected', body)
     trend = chart_json(body)["trend"]
     assert len(trend["labels"]) == 365
+    assert trend["labels"][-1] == "2026-12-09"
     assert trend["series"]["high"][-1] == 1
-    assert sum(trend["series"]["low"]) > 0
+    # Closed 10/01 to 10/20: counted on 10/19, gone on 10/20.
+    assert series_on(trend, "low", "2026-10-19") == 1
+    assert series_on(trend, "low", "2026-10-20") == 0
+
+
+def series_on(trend: dict, severity: str, iso_day: str) -> int:
+    return trend["series"][severity][trend["labels"].index(iso_day)]
 
 
 def test_trend_respects_filters() -> None:
-    client, _ = build_client(
+    client = client_at(
         make_snapshot(
             RepoResult("me/app", RepoStatus.OK, (make_alert(),), "", (make_closed(),)),
             RepoResult(
@@ -2031,7 +2038,7 @@ def test_trend_respects_filters() -> None:
         )
     )
     own = chart_json(client.get("/", params={"repo": "me/app"}).text)["trend"]
-    assert sum(own["series"]["low"]) > 0
+    assert series_on(own, "low", "2026-10-19") == 1
     trend = chart_json(client.get("/", params={"repo": "me/other"}).text)["trend"]
     assert trend["series"]["critical"][-1] == 1
     assert trend["series"]["high"][-1] == 0
@@ -2046,8 +2053,8 @@ def test_trend_unavailable_note_shown_when_closed_fetch_failed() -> None:
         )
     )
     body = client.get("/").text
-    assert "Closed-alert history unavailable for 1 repo" in body
-    assert "requests" in body
+    assert "Closed-alert history is incomplete for 1 repo;" in body
+    assert "the trend may undercount earlier days" in body
 
 
 def test_trend_note_pluralizes() -> None:
@@ -2057,11 +2064,27 @@ def test_trend_note_pluralizes() -> None:
             RepoResult("me/b", RepoStatus.OK, (), "", (), False),
         )
     )
-    assert "unavailable for 2 repos" in client.get("/").text
+    assert "history is incomplete for 2 repos;" in client.get("/").text
+
+
+def test_trend_note_follows_repo_filter() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("me/a", RepoStatus.OK, (), "", (), False),
+            RepoResult("me/b", RepoStatus.OK, (), "", (), False),
+            RepoResult("me/c", RepoStatus.OK, (), "", ()),
+        )
+    )
+    assert "incomplete for 1 repo;" in client.get("/", params={"repo": "me/a"}).text
+    assert (
+        "Closed-alert history is incomplete"
+        not in client.get("/", params={"repo": "me/c"}).text
+    )
+    assert "incomplete for 2 repos;" in client.get("/").text
 
 
 def test_no_trend_note_when_all_closed_fetches_ok(client: TestClient) -> None:
-    assert "Closed-alert history unavailable" not in client.get("/").text
+    assert "Closed-alert history is incomplete" not in client.get("/").text
 
 
 FIXED_NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)

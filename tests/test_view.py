@@ -1,6 +1,6 @@
 import json
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlsplit
 
@@ -733,3 +733,30 @@ def test_banner_reset_passed_only_when_known_resets_are_all_past():
     assert upcoming is not None
     assert upcoming.reset_passed is False
     assert upcoming.minutes == 3
+
+
+def test_trend_uses_utc_day_for_offset_timestamps():
+    # 23:30 at UTC-5 on Dec 4 is 04:30 UTC on Dec 5: still open on Dec 4 (UTC),
+    # gone on Dec 5. Reading the local date would stop one day early.
+    minus_five = timezone(timedelta(hours=-5))
+    closed = [
+        closed_mk(
+            Severity.HIGH,
+            datetime(2026, 12, 1, tzinfo=UTC),
+            datetime(2026, 12, 4, 23, 30, tzinfo=minus_five),
+        )
+    ]
+    data = cast("dict[str, Any]", trend_data([], closed, NOW))
+    assert series_at(data, "high", "2026-12-04") == 1
+    assert series_at(data, "high", "2026-12-05") == 0
+    # Created 20:00 at UTC-5 on Nov 30 is 01:00 UTC on Dec 1.
+    early = [
+        closed_mk(
+            Severity.LOW,
+            datetime(2026, 11, 30, 20, 0, tzinfo=minus_five),
+            datetime(2026, 12, 3, tzinfo=UTC),
+        )
+    ]
+    data = cast("dict[str, Any]", trend_data([], early, NOW))
+    assert series_at(data, "low", "2026-11-30") == 0
+    assert series_at(data, "low", "2026-12-01") == 1

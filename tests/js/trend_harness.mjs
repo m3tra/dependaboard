@@ -14,7 +14,13 @@ const column = () => Array.from({ length: 365 }, (_, i) => i);
 const series = { critical: column(), high: column(), low: column(), medium: column(), unknown: column() };
 const chartData = { severity: { labels: [], counts: [] }, repos: { labels: [], series: {} },
   ecosystems: { labels: [], counts: [] }, age: { labels: [], counts: [] } };
-if (scenario !== "missing") {
+if (scenario === "malformedEmpty") {
+  chartData.trend = {};
+} else if (scenario === "malformedSeries") {
+  chartData.trend = { labels, series: null };
+} else if (scenario === "malformedColumn") {
+  chartData.trend = { labels, series: { critical: "nope", high: column() } };
+} else if (scenario !== "missing") {
   chartData.trend = { labels, series };
 }
 
@@ -73,6 +79,7 @@ if (trend) {
   }
   out.type = trend.config.type;
   out.order = trend.data.datasets.map((d) => d.label);
+  out.dataLengths = trend.data.datasets.map((d) => d.data.length);
   out.fill = trend.data.datasets.every((d) => d.fill === true);
   out.stacked = trend.config.options.scales.y.stacked;
   out.state = describe();

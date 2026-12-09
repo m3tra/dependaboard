@@ -110,7 +110,7 @@
         </canvas>
       </div>
       {% if closed_unavailable %}
-      <p class="chart-note">Closed-alert history unavailable for {{ closed_unavailable }} {{ "repo" if closed_unavailable == 1 else "repos" }}; the trend may undercount earlier days.</p>
+      <p class="chart-note">Closed-alert history is incomplete for {{ closed_unavailable }} {{ "repo" if closed_unavailable == 1 else "repos" }}; the trend may undercount earlier days.</p>
       {% endif %}
     </figure>
   </div>

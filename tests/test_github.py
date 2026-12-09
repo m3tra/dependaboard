@@ -430,7 +430,9 @@ async def test_closed_entries_without_close_date_are_dropped():
 
 
 @respx.mock
-async def test_closed_truncated_at_max_pages_is_not_a_failure(monkeypatch, caplog):
+async def test_closed_truncated_at_max_pages_keeps_alerts_but_is_incomplete(
+    monkeypatch, caplog
+):
     monkeypatch.setattr(github, "MAX_PAGES", 1)
     mock_open(alerts=[])
     respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(
@@ -441,9 +443,35 @@ async def test_closed_truncated_at_max_pages_is_not_a_failure(monkeypatch, caplo
     with caplog.at_level(logging.WARNING):
         async with build_client("t") as client:
             result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.OK
     assert len(result.closed) == 1
-    assert result.closed_ok is True
+    assert result.closed_ok is False
     assert "Stopped pagination" in caplog.text
+
+
+@respx.mock
+async def test_closed_off_host_next_link_keeps_alerts_but_is_incomplete():
+    mock_open(alerts=[])
+    respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(
+        200,
+        json=[closed_json()],
+        headers=link("https://evil.example.com/next"),
+    )
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert len(result.closed) == 1
+    assert result.closed_ok is False
+
+
+@respx.mock
+async def test_closed_fully_paginated_is_complete():
+    mock_open(alerts=[])
+    respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(
+        200, json=[closed_json()]
+    )
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.closed_ok is True
 
 
 @respx.mock
