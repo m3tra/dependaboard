@@ -2,6 +2,7 @@
 
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -77,10 +78,21 @@ class FixFailure:
     title: str
 
 
+def _clean_title(title: str) -> str:
+    """Drop control and format chars (bidi overrides, zero-width); collapse space."""
+    kept = (
+        " " if ch.isspace() else ch
+        for ch in title
+        if ch.isspace() or not unicodedata.category(ch).startswith("C")
+    )
+    return " ".join("".join(kept).split())
+
+
 def make_fix_failure(title: object) -> FixFailure:
-    """Keep only a bounded title; the error body is never stored."""
-    if isinstance(title, str) and title:
-        return FixFailure(title[:FIX_TITLE_MAX])
+    """Keep only a clean, bounded title; the error body is never stored."""
+    cleaned = _clean_title(title) if isinstance(title, str) else ""
+    if cleaned:
+        return FixFailure(cleaned[:FIX_TITLE_MAX].rstrip())
     return FixFailure(_FIX_TITLE_FALLBACK)
 
 
@@ -210,7 +222,8 @@ def _bounded_float(value: object, high: float) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     number = float(value)
-    return number if 0 <= number <= high else None
+    # `+ 0.0` turns -0.0 into 0.0 so it never renders as "-0.00".
+    return number + 0.0 if 0 <= number <= high else None
 
 
 def _epss_percent(value: object) -> float | None:

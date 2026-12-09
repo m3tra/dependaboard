@@ -1973,3 +1973,14 @@ def test_chart_note_shown_for_empty_filtered_result() -> None:
     note = _chart_note(client.get("/?dev=0").text)
     assert note is not None
     assert "0 of 1" in note
+
+
+def test_fix_unknown_notice_survives_filters_matching_nothing() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("me/app", RepoStatus.OK, (make_alert(scope="development"),))
+        )
+    )
+    body = client.get("/?dev=0").text
+    assert "No alerts match these filters" in body
+    assert "Fix status unavailable for 1 repo<" in body

@@ -24,7 +24,7 @@ Weekly check-in answers "what needs me?". An alert whose Dependabot fix PR faile
 - A narrow "Fix" column: a warning symbol when the fix attempt failed, hover/`title` text with the error title, accessible text for screen readers. Blank when no failure. A distinct "?" when status could not be fetched.
 - "Patched in" shows an explicit "no fix" instead of a dash when no patched version exists.
 - Package cell shows small tags "dev" (development scope) and "transitive" next to the monospace name.
-- New sortable "EPSS" column (percentage, one decimal) and the CVSS score in its hover text. Missing value renders "—" and sorts last.
+- New sortable "EPSS" column (percent, two decimals because typical EPSS is below 1%; GitHub sends a 0 to 1 fraction, so the parser multiplies by 100) and the CVSS score in its hover text. Missing value renders "—" and sorts last.
 - A page-level notice "Fix status unavailable for N repos" when GraphQL failed for some repos.
 
 ## Non-goals

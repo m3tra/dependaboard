@@ -1,3 +1,4 @@
+import inspect
 import json
 import logging
 from datetime import timedelta
@@ -678,7 +679,7 @@ async def test_graphql_flag_blocks_post_but_not_rest():
         gh = GitHubClient(client)
         gh.graphql_rate_limited = True
         with pytest.raises(FetchError) as blocked:
-            await gh._post_query(FIX_QUERY, {"owner": "o", "name": "n", "cursor": None})
+            await gh._post_query({"owner": "o", "name": "n", "cursor": None})
         assert await gh.list_owned_repos(True, True) == []
     assert blocked.value.status is RepoStatus.RATE_LIMITED
     assert gql.called is False
@@ -726,7 +727,8 @@ async def test_malformed_nodes_skipped():
     async with build_client("t") as client:
         result = await GitHubClient(client).fetch_repo_alerts(make_repo())
     by_number = {a.number: a for a in result.alerts}
-    assert by_number[1].fix_status is FixStatus.UNKNOWN  # {"number": True} is not 1
+    # A node numbered True must not be mistaken for alert 1 (True == 1 in Python).
+    assert by_number[1].fix_status is FixStatus.UNKNOWN
     assert by_number[4].fix_status is FixStatus.OK
     assert by_number[5].fix_status is FixStatus.FAILED
     assert by_number[5].fix_failure is not None
@@ -771,3 +773,51 @@ async def test_unexpected_fix_status_error_leaves_unknown(monkeypatch, caplog):
     assert result.status is RepoStatus.OK
     assert [a.fix_status for a in result.alerts] == [FixStatus.UNKNOWN]
     assert "Unexpected error fetching fix status for me/app" in caplog.text
+
+
+def test_post_query_cannot_be_given_another_document():
+    params = list(inspect.signature(GitHubClient._post_query).parameters)
+    assert params == ["self", "variables"]
+
+
+@pytest.mark.parametrize("cursor", [None, 5, "", ["C"]])
+@respx.mock
+async def test_next_page_without_usable_cursor_warns_and_stops(cursor, caplog):
+    respx.get(alerts_url("app")).respond(
+        200, json=[alert_json(number=1), alert_json(number=2)]
+    )
+    page = graphql_page([gql_node(1, "Boom")], has_next=True)
+    page["data"]["repository"]["vulnerabilityAlerts"]["pageInfo"]["endCursor"] = cursor
+    gql = respx.post(GRAPHQL_URL).respond(200, json=page)
+    with caplog.at_level(logging.WARNING):
+        async with build_client("t") as client:
+            result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert gql.call_count == 1
+    assert [a.fix_status for a in result.alerts] == [
+        FixStatus.FAILED,
+        FixStatus.UNKNOWN,
+    ]
+    assert any(
+        "me/app" in r.getMessage() and "cursor" in r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+    )
+
+
+@pytest.mark.parametrize("failed_first", [True, False])
+@respx.mock
+async def test_failure_on_any_page_wins_for_a_duplicate_alert_number(failed_first):
+    respx.get(alerts_url("app")).respond(200, json=[alert_json(number=1)])
+    failed, ok = gql_node(1, "Boom"), gql_node(1)
+    first, second = (failed, ok) if failed_first else (ok, failed)
+    respx.post(GRAPHQL_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=graphql_page([first], has_next=True, cursor="C")),
+            httpx.Response(200, json=graphql_page([second])),
+        ]
+    )
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert [a.fix_status for a in result.alerts] == [FixStatus.FAILED]
+    assert result.alerts[0].fix_failure is not None
+    assert result.alerts[0].fix_failure.title == "Boom"

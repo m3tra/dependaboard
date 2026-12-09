@@ -304,3 +304,44 @@ def test_make_fix_failure_truncates_and_falls_back():
     assert make_fix_failure("Could not update").title == "Could not update"
     for bad in ("", None, 5):
         assert make_fix_failure(bad).title == "Dependabot update failed"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("  Could\n not\tupdate  ", "Could not update"),
+        ("\u202eevil\u202c", "evil"),
+        ("a\u200bb", "ab"),
+        ("\x00x\x1b[2J", "x[2J"),
+        ("a\u2028b", "a b"),
+    ],
+)
+def test_make_fix_failure_cleans_title(raw, expected):
+    assert make_fix_failure(raw).title == expected
+
+
+@pytest.mark.parametrize("raw", ["   ", "\n\t", "\u202e\u202c", "\x00\x01"])
+def test_make_fix_failure_blank_after_cleaning_falls_back(raw):
+    assert make_fix_failure(raw).title == "Dependabot update failed"
+
+
+def test_make_fix_failure_cleans_before_truncating():
+    assert make_fix_failure(" " * 150 + "x" * 300).title == "x" * FIX_TITLE_MAX
+
+
+def test_parse_alert_negative_zero_is_plain_zero():
+    a = parse_alert(
+        _with_advisory(epss={"percentage": -0.0}, cvss={"score": -0.0}), "me/app"
+    )
+    assert a is not None
+    assert a.epss is not None
+    assert a.cvss is not None
+    assert a.epss == 0.0
+    assert a.cvss == 0.0
+    assert math.copysign(1.0, a.epss) == 1.0
+    assert math.copysign(1.0, a.cvss) == 1.0
+
+
+def test_make_fix_failure_truncation_leaves_no_trailing_space():
+    title = make_fix_failure("x" * (FIX_TITLE_MAX - 1) + " " + "y" * 50).title
+    assert title == "x" * (FIX_TITLE_MAX - 1)

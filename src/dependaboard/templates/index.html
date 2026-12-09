@@ -131,10 +131,11 @@
   </form>
 </div>
 
-{% if alerts %}
 {% if fix_unknown_repos %}
 <p class="notice" role="status">Fix status unavailable for {{ fix_unknown_repos }} repo{{ "" if fix_unknown_repos == 1 else "s" }}</p>
 {% endif %}
+
+{% if alerts %}
 <div class="table-wrap">
 <table class="table">
   <caption class="visually-hidden">Open Dependabot alerts</caption>

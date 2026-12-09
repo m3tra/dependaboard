@@ -159,8 +159,8 @@ def _fix_node(node: object) -> tuple[int, FixFailure | None] | None:
 
 def _read_fix_page(
     data: dict[str, object], failures: dict[int, FixFailure | None]
-) -> str | None:
-    """Add one page of nodes to `failures`; return the next cursor, if any."""
+) -> tuple[bool, str | None]:
+    """Add one page to `failures`; return (has_next_page, next_cursor)."""
     repository = data.get("repository")
     connection = (
         repository.get("vulnerabilityAlerts") if isinstance(repository, dict) else None
@@ -171,13 +171,17 @@ def _read_fix_page(
         raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
     for node in connection["nodes"]:
         parsed = _fix_node(node)
-        if parsed is not None:
-            failures[parsed[0]] = parsed[1]
+        if parsed is None:
+            continue
+        number, failure = parsed
+        if failure is None and failures.get(number) is not None:
+            continue  # a failure reported on any page wins for a repeated number
+        failures[number] = failure
     page_info = connection.get("pageInfo")
     if not isinstance(page_info, dict) or page_info.get("hasNextPage") is not True:
-        return None
+        return False, None
     cursor = page_info.get("endCursor")
-    return cursor if isinstance(cursor, str) else None
+    return True, cursor if isinstance(cursor, str) and cursor else None
 
 
 def _merge_fix_status(
@@ -256,11 +260,11 @@ class GitHubClient:
         return await self._request("GET", url, params=params)
 
     async def _post_query(
-        self, query: str, variables: Mapping[str, str | None]
+        self, variables: Mapping[str, str | None]
     ) -> dict[str, object]:
-        """Send a read-only GraphQL query and return its `data` object."""
+        """Send the one fixed read-only GraphQL query; return its `data` object."""
         response = await self._request(
-            "POST", GRAPHQL_PATH, json={"query": query, "variables": variables}
+            "POST", GRAPHQL_PATH, json={"query": FIX_QUERY, "variables": variables}
         )
         try:
             body = response.json()
@@ -330,11 +334,16 @@ class GitHubClient:
         cursor: str | None = None
         for _ in range(MAX_PAGES):
             data = await self._post_query(
-                FIX_QUERY,
-                {"owner": repo.owner, "name": repo.name, "cursor": cursor},
+                {"owner": repo.owner, "name": repo.name, "cursor": cursor}
             )
-            cursor = _read_fix_page(data, failures)
+            has_next, cursor = _read_fix_page(data, failures)
+            if not has_next:
+                return failures
             if cursor is None:
+                logger.warning(
+                    "Fix-status page for %s promised more but gave no usable cursor",
+                    repo.full_name,
+                )
                 return failures
         logger.warning(
             "Stopped fix-status pagination for %s after %d pages",
