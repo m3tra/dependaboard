@@ -1937,45 +1937,11 @@ def _filter_client() -> TestClient:
     return client
 
 
-def _chart_note(body: str) -> str | None:
-    match = re.search(r'<p class="chart-note">(.*?)</p>', body, flags=re.S)
-    return match.group(1) if match else None
-
-
-def test_chart_note_absent_when_nothing_is_filtered() -> None:
-    assert _chart_note(_filter_client().get("/").text) is None
-
-
-@pytest.mark.parametrize("query", ["dev=0", "transitive=0&dev=0", "severity=high"])
-def test_chart_note_explains_filtered_charts(query: str) -> None:
+@pytest.mark.parametrize("query", ["", "dev=0", "severity=high"])
+def test_no_filtered_charts_note(query: str) -> None:
     body = _filter_client().get(f"/?{query}").text
-    note = _chart_note(body)
-    assert note is not None
-    assert "filters" in note
-    assert "all 3 open" in note
-
-
-def test_chart_note_counts_shown_alerts() -> None:
-    note = _chart_note(_filter_client().get("/?dev=0").text)
-    assert note is not None
-    assert "2 of 3" in note
-
-
-def test_chart_note_sits_inside_charts_section() -> None:
-    body = _filter_client().get("/?dev=0").text
-    charts = body.split('<section class="charts"')[1].split("</section>")[0]
-    assert 'class="chart-note"' in charts
-
-
-def test_chart_note_shown_for_empty_filtered_result() -> None:
-    client, _ = build_client(
-        make_snapshot(
-            RepoResult("me/app", RepoStatus.OK, (make_alert(scope="development"),))
-        )
-    )
-    note = _chart_note(client.get("/?dev=0").text)
-    assert note is not None
-    assert "0 of 1" in note
+    assert "Charts show the" not in body
+    assert "match the filters" not in body
 
 
 def test_fix_unknown_notice_survives_filters_matching_nothing() -> None:
@@ -2187,3 +2153,33 @@ def test_trend_card_sits_outside_the_auto_fit_chart_grid(client: TestClient) -> 
     assert "chart-trend" not in grid
     row = body.split('class="chart-row"', 1)[1]
     assert "chart-trend" in row.split("</figure>", 1)[0]
+
+
+def test_index_filters_apply_without_button_unless_no_js(client: TestClient) -> None:
+    body = client.get("/").text
+    assert '<script src="/static/filters.js"' in body
+    assert "<noscript><button" in body
+    assert body.count("Apply</button>") == 1
+
+
+def test_index_live_region_wraps_everything_filters_change(client: TestClient) -> None:
+    body = client.get("/").text
+    start = body.index('id="live"')
+    live = body[start : body.index("</main>")]
+    markers = (
+        'class="filters"',
+        'class="chips"',
+        'id="chart-data"',
+        "<table",
+        'id="chart-severity"',
+    )
+    for marker in markers:
+        assert marker in live, marker
+    # Tiles and the header do not change with filters, so they stay outside.
+    assert 'class="tiles"' not in live
+
+
+def test_static_filters_js_served(client: TestClient) -> None:
+    response = client.get("/static/filters.js")
+    assert response.status_code == 200
+    assert "javascript" in response.headers["content-type"]

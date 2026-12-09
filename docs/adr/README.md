@@ -36,3 +36,4 @@ Trade-offs, follow-ups.
 | [0010](0010-read-only-graphql.md) | Read-only GraphQL for fix status | Accepted |
 | [0011](0011-closed-alert-history.md) | Closed-alert history for the trend chart | Accepted |
 | [0012](0012-rate-limit-banner.md) | Rate-limit banner | Accepted |
+| [0013](0013-dynamic-filtering.md) | Dynamic filtering without reload | Accepted |

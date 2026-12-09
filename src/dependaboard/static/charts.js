@@ -107,6 +107,9 @@
 
   const TREND_RANGES = [30, 90, 180, 365];
   const TREND_DEFAULT = 90;
+  const CHART_IDS = ["chart-severity", "chart-repos", "chart-ecosystems", "chart-age", "chart-trend"];
+  // The trend range survives the in-place swap that filters.js does.
+  let rememberedRange = null;
 
   function capitalize(word) {
     return word.charAt(0).toUpperCase() + word.slice(1);
@@ -147,6 +150,9 @@
         pointRadius: 0,
       };
     });
+    if (rememberedRange !== null && TREND_RANGES.indexOf(rememberedRange) !== -1) {
+      select.value = String(rememberedRange);
+    }
     const chart = new window.Chart(target, {
       type: "line",
       data: { labels: lastN(trend.labels, trendRange(select)), datasets: datasets },
@@ -161,11 +167,25 @@
     });
     select.addEventListener("change", function () {
       const days = trendRange(select);
+      rememberedRange = days;
       chart.data.labels = lastN(trend.labels, days);
       chart.data.datasets.forEach(function (dataset, index) {
         dataset.data = lastN(trend.series[severities[index]], days);
       });
       chart.update();
+    });
+  }
+
+  // Chart.js keeps a registry per canvas; free it before filters.js replaces the DOM.
+  function destroyAll() {
+    if (typeof window.Chart !== "function" || typeof window.Chart.getChart !== "function") {
+      return;
+    }
+    CHART_IDS.forEach(function (id) {
+      const existing = window.Chart.getChart(id);
+      if (existing) {
+        existing.destroy();
+      }
     });
   }
 
@@ -190,5 +210,7 @@
     trendChart(data.trend);
   }
 
+  document.addEventListener("dependaboard:before-swap", destroyAll);
+  document.addEventListener("dependaboard:swapped", init);
   init();
 })();

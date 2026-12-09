@@ -1,0 +1,110 @@
+// Drives static/filters.js against a fake DOM. Usage: node filters_harness.mjs <scenario>
+import fs from "node:fs";
+import vm from "node:vm";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const source = fs.readFileSync(path.join(here, "../../src/dependaboard/static/filters.js"), "utf8");
+const scenario = process.argv[2];
+
+const log = { fetches: [], events: [], assigned: [], replaced: [], swaps: 0, aborted: 0, prevented: 0 };
+const listeners = {};
+const attrs = {};
+const live = {
+  setAttribute: (k, v) => { attrs[k] = v; },
+  replaceWith: (n) => { log.swaps += 1; log.swappedHtml = n.html; },
+};
+const focused = [];
+const newNode = (html) => ({ html });
+const doc = {
+  activeElement: { id: scenario === "focus" ? "repo" : "" },
+  getElementById: (id) => (id === "live" ? live : id === "repo" ? { focus: () => focused.push("repo") } : null),
+  importNode: (n) => n,
+  addEventListener: (name, fn) => { listeners[name] = fn; },
+  dispatchEvent: (e) => { log.events.push(e.type); },
+};
+
+class Controller { constructor() { this.signal = {}; } abort() { log.aborted += 1; } }
+const pending = [];
+function fakeFetch(url, opts) {
+  log.fetches.push(url);
+  log.accept = opts.headers.Accept;
+  const status = scenario === "http-error" ? 502 : 200;
+  const type = scenario === "json" ? "application/json" : "text/html; charset=utf-8";
+  const body = scenario === "no-live" ? "<html>loading</html>" : "<html>" + url + "</html>";
+  const response = {
+    ok: status === 200, status,
+    headers: { get: () => type },
+    text: async () => body,
+  };
+  if (scenario === "race") {
+    return new Promise((resolve) => pending.push(() => resolve(response)));
+  }
+  if (scenario === "network") { return Promise.reject(new Error("down")); }
+  return Promise.resolve(response);
+}
+
+const window = {
+  fetch: scenario === "no-fetch" ? undefined : fakeFetch,
+  DOMParser: class {
+    parseFromString(html) {
+      return { getElementById: (id) => (id === "live" && !html.includes("loading") ? newNode(html) : null) };
+    }
+  },
+  AbortController: Controller,
+  CustomEvent: class { constructor(type) { this.type = type; } },
+  URLSearchParams: class {
+    constructor(entries) { this.entries = [...entries]; }
+    toString() { return this.entries.map(([k, v]) => k + "=" + v).join("&"); }
+  },
+  FormData: class { constructor(form) { return form.entries; } },
+  history: { replaceState: (_s, _t, url) => log.replaced.push(url) },
+  location: { assign: (u) => log.assigned.push(u) },
+};
+const context = { window, document: doc, Error, Promise };
+vm.createContext(context);
+vm.runInContext(source, context);
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+const form = {
+  entries: [["repo", "me/app"], ["dev", "0"]],
+  getAttribute: () => "/",
+  matches: (sel) => sel === "form.filters",
+  closest: (sel) => (sel === "form.filters" ? form : null),
+};
+const link = (href) => ({
+  getAttribute: () => href,
+  closest: () => link(href),
+});
+const click = (target, extra = {}) => ({
+  button: 0, defaultPrevented: false, target,
+  preventDefault: () => { log.prevented += 1; }, ...extra,
+});
+
+if (scenario === "no-fetch") {
+  // Nothing should be wired.
+} else if (scenario === "submit") {
+  listeners.submit({ target: form, preventDefault: () => { log.prevented += 1; } });
+} else if (scenario === "click" || scenario === "focus") {
+  if (scenario === "click") listeners.click(click(link("/?severity=high")));
+  else listeners.change({ target: form });
+} else if (scenario === "modified-click") {
+  listeners.click(click(link("/?severity=high"), { ctrlKey: true }));
+  listeners.click(click(link("/?severity=high"), { button: 1 }));
+  listeners.click(click({ closest: () => null }));
+} else if (scenario === "race") {
+  listeners.change({ target: form });
+  form.entries = [["repo", "me/other"]];
+  listeners.change({ target: form });
+} else {
+  listeners.change({ target: form });
+}
+await settle();
+for (const resolve of pending) { resolve(); await settle(); }
+await settle();
+
+log.busy = attrs["aria-busy"];
+log.focused = focused;
+log.listeners = Object.keys(listeners).sort();
+console.log(JSON.stringify(log));

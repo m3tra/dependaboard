@@ -73,3 +73,11 @@ def test_series_that_is_not_a_list_is_skipped_others_still_drawn():
     assert out["drawn"] is True
     assert out["order"] == ["High"]
     assert out["dataLengths"] == [90]
+
+
+def test_swap_destroys_old_charts_redraws_and_keeps_chosen_range():
+    out = run("swap")
+    assert out["destroyed"] == 1
+    assert out["redrawn"] is True
+    assert out["rangeKept"] == "30"
+    assert out["redrawnLabels"] == 30

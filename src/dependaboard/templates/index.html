@@ -55,11 +55,9 @@
   {% endif %}
 </section>
 
+<div id="live">
 <section class="charts" aria-labelledby="charts-heading">
   <h2 id="charts-heading" class="visually-hidden">Charts</h2>
-  {% if filtered %}
-  <p class="chart-note">Charts show the {{ alerts|length }} of {{ total_open }} alerts that match the filters. The tiles and severity chips count all {{ total_open }} open alerts.</p>
-  {% endif %}
   <div class="chart-grid">
     <figure class="chart-card">
       <figcaption>By severity</figcaption>
@@ -118,9 +116,6 @@
   </div>
 </section>
 <script type="application/json" id="chart-data">{{ charts|tojson }}</script>
-<script src="/static/vendor/chart.umd.min.js" defer></script>
-<script src="/static/charts.js" defer></script>
-<script src="/static/refresh.js" defer></script>
 
 <div class="filter-bar">
   <nav class="chips" aria-label="Filter by severity">
@@ -159,7 +154,7 @@
       <input type="hidden" name="transitive" value="0">
       <label for="transitive"><input type="checkbox" id="transitive" name="transitive" value="1"{% if params.show_transitive %} checked{% endif %}> Transitive dependencies</label>
     </div>
-    <button type="submit">Apply</button>
+    <noscript><button type="submit">Apply</button></noscript>
   </form>
 </div>
 
@@ -220,6 +215,7 @@
 {% else %}
 <p class="empty">No open alerts.</p>
 {% endif %}
+</div>
 
 {% if coverage.on or coverage.off %}
 <section class="panel coverage" aria-labelledby="coverage-heading">
@@ -257,4 +253,9 @@
   </ul>
 </section>
 {% endif %}
+
+<script src="/static/vendor/chart.umd.min.js" defer></script>
+<script src="/static/charts.js" defer></script>
+<script src="/static/filters.js" defer></script>
+<script src="/static/refresh.js" defer></script>
 {% endblock %}

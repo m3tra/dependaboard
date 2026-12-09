@@ -1,0 +1,109 @@
+(function () {
+  "use strict";
+
+  // Filters, severity chips and sort headers swap the #live region in place, so
+  // the page keeps its scroll position. Without JS they stay plain GET links and
+  // a form, and any unexpected response falls back to a normal navigation.
+  const LIVE_ID = "live";
+  if (!window.fetch || !window.DOMParser || !document.getElementById(LIVE_ID)) {
+    return;
+  }
+
+  let controller = null;
+  let sequence = 0;
+
+  function emit(name) {
+    document.dispatchEvent(new window.CustomEvent(name));
+  }
+
+  function fallback(url) {
+    window.location.assign(url);
+  }
+
+  function swap(html, url) {
+    const parsed = new window.DOMParser().parseFromString(html, "text/html");
+    const next = parsed.getElementById(LIVE_ID);
+    const current = document.getElementById(LIVE_ID);
+    if (!next || !current) {
+      // Loading page, error page or anything else without the region.
+      fallback(url);
+      return;
+    }
+    const active = document.activeElement;
+    const focusId = active && active.id ? active.id : "";
+    emit("dependaboard:before-swap");
+    current.replaceWith(document.importNode(next, true));
+    window.history.replaceState(null, "", url);
+    emit("dependaboard:swapped");
+    const again = focusId ? document.getElementById(focusId) : null;
+    if (again) {
+      again.focus();
+    }
+  }
+
+  function load(url) {
+    if (controller) {
+      controller.abort();
+    }
+    controller = new window.AbortController();
+    sequence += 1;
+    const mine = sequence;
+    const live = document.getElementById(LIVE_ID);
+    live.setAttribute("aria-busy", "true");
+    window
+      .fetch(url, { headers: { Accept: "text/html" }, signal: controller.signal })
+      .then(function (response) {
+        const type = response.headers.get("content-type") || "";
+        if (!response.ok || type.indexOf("text/html") === -1) {
+          throw new Error("unexpected " + response.status);
+        }
+        return response.text();
+      })
+      .then(function (html) {
+        if (mine === sequence) {
+          swap(html, url);
+        }
+      })
+      .catch(function (err) {
+        // A newer request superseded this one: not a failure.
+        if (mine === sequence && !(err && err.name === "AbortError")) {
+          fallback(url);
+        }
+      });
+  }
+
+  function formUrl(form) {
+    const query = new window.URLSearchParams(new window.FormData(form)).toString();
+    return form.getAttribute("action") + (query ? "?" + query : "");
+  }
+
+  function isPlainClick(event) {
+    return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+  }
+
+  // Delegated on document so the listeners survive each swap.
+  document.addEventListener("change", function (event) {
+    const form = event.target.closest ? event.target.closest("form.filters") : null;
+    if (form) {
+      load(formUrl(form));
+    }
+  });
+
+  document.addEventListener("submit", function (event) {
+    if (event.target.matches && event.target.matches("form.filters")) {
+      event.preventDefault();
+      load(formUrl(event.target));
+    }
+  });
+
+  document.addEventListener("click", function (event) {
+    if (event.defaultPrevented || !isPlainClick(event) || !event.target.closest) {
+      return;
+    }
+    const link = event.target.closest("#" + LIVE_ID + " a.chip, #" + LIVE_ID + " a.sort");
+    if (link && link.getAttribute("href")) {
+      event.preventDefault();
+      load(link.getAttribute("href"));
+    }
+  });
+})();

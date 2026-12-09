@@ -24,7 +24,7 @@ if (scenario === "malformedEmpty") {
   chartData.trend = { labels, series };
 }
 
-const canvas = {};
+const canvas = { id: "chart-trend" };
 const select = { value: scenario === "invalid" ? "abc" : "90",
   listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; } };
 const nodes = {
@@ -36,6 +36,9 @@ if (scenario !== "noselect") {
 }
 
 const created = [];
+const listeners = {};
+const registry = {};
+let destroyed = 0;
 let updates = 0;
 class Chart {
   constructor(target, config) {
@@ -43,7 +46,10 @@ class Chart {
     this.config = config;
     this.data = config.data;
     created.push(this);
+    if (target.id) { registry[target.id] = this; }
   }
+  destroy() { destroyed += 1; delete registry[this.target.id]; }
+  static getChart(id) { return registry[id]; }
   update() { updates += 1; }
 }
 Chart.defaults = { plugins: { legend: { labels: {} } } };
@@ -52,6 +58,7 @@ const context = {
   window: { Chart },
   document: {
     documentElement: {},
+    addEventListener: (name, fn) => { listeners[name] = fn; },
     getElementById: (id) => nodes[id] ?? null,
   },
   getComputedStyle: () => ({ getPropertyValue: () => "" }),
@@ -84,5 +91,19 @@ if (trend) {
   out.stacked = trend.config.options.scales.y.stacked;
   out.state = describe();
   out.updates = updates;
+}
+if (scenario === "swap") {
+  select.value = "30";
+  select.listeners.change();
+  listeners["dependaboard:before-swap"]();
+  out.destroyed = destroyed;
+  // The swapped-in DOM brings a fresh select showing the default range.
+  select.value = "90";
+  created.length = 0;
+  listeners["dependaboard:swapped"]();
+  const again = created.find((c) => c.target === canvas);
+  out.redrawn = again !== undefined;
+  out.rangeKept = select.value;
+  out.redrawnLabels = again ? again.data.labels.length : 0;
 }
 process.stdout.write(JSON.stringify(out));
