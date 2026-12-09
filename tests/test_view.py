@@ -6,11 +6,19 @@ from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 
-from dependaboard.models import Alert, FixStatus, RepoResult, RepoStatus, Severity
+from dependaboard.models import (
+    Alert,
+    ClosedAlert,
+    FixStatus,
+    RepoResult,
+    RepoStatus,
+    Severity,
+)
 from dependaboard.view import (
     AGE_BUCKETS,
     BAR_CELLS,
     TOP_REPOS,
+    TREND_DAYS,
     Coverage,
     SortKey,
     ViewParams,
@@ -26,6 +34,7 @@ from dependaboard.view import (
     sort_alerts,
     sort_href,
     to_query,
+    trend_data,
 )
 from dependaboard.view import (
     chart_data as _chart_data,
@@ -553,3 +562,95 @@ def test_filter_alert_matching_either_unchecked_group_is_hidden():
     assert filter_alerts(alerts, ViewParams(show_dev=False, show_transitive=False)) == [
         plain
     ]
+
+
+NOW = datetime(2026, 12, 9, 15, tzinfo=UTC)
+
+
+def day(month: int, d: int, hour: int = 0) -> datetime:
+    return datetime(2026, month, d, hour, tzinfo=UTC)
+
+
+def closed_mk(sev, created, closed, repo="o/a", eco="pip", **kw):
+    return ClosedAlert(repo, sev, eco, created, closed, **kw)
+
+
+def series_at(data: dict[str, Any], sev: str, iso_day: str) -> int:
+    return data["series"][sev][data["labels"].index(iso_day)]
+
+
+def test_trend_counts_open_alerts_per_day_by_severity():
+    data = cast(
+        "dict[str, Any]", trend_data([mk("o/a", Severity.HIGH, day(12, 1))], [], NOW)
+    )
+    assert len(data["labels"]) == TREND_DAYS == 365
+    assert data["labels"][-1] == "2026-12-09"
+    assert series_at(data, "high", "2026-11-30") == 0
+    assert series_at(data, "high", "2026-12-01") == 1
+    assert series_at(data, "high", "2026-12-09") == 1
+    assert series_at(data, "low", "2026-12-09") == 0
+
+
+def test_trend_closed_alert_counts_until_close_day():
+    closed = [closed_mk(Severity.CRITICAL, day(12, 1), day(12, 5, 10))]
+    data = cast("dict[str, Any]", trend_data([], closed, NOW))
+    assert series_at(data, "critical", "2026-12-01") == 1
+    assert series_at(data, "critical", "2026-12-04") == 1
+    assert series_at(data, "critical", "2026-12-05") == 0
+    assert series_at(data, "critical", "2026-12-09") == 0
+
+
+def test_trend_same_day_create_and_close_never_counted():
+    closed = [closed_mk(Severity.LOW, day(12, 3, 1), day(12, 3, 20))]
+    data = cast("dict[str, Any]", trend_data([], closed, NOW))
+    assert sum(data["series"]["low"]) == 0
+
+
+def test_trend_alert_created_before_window_counts_from_first_day():
+    old = mk("o/a", Severity.MEDIUM, day(12, 1) - timedelta(days=800))
+    data = cast("dict[str, Any]", trend_data([old], [], NOW))
+    assert data["series"]["medium"][0] == 1
+    assert data["series"]["medium"][-1] == 1
+
+
+def test_trend_alert_closed_before_window_never_counted():
+    created = day(12, 1) - timedelta(days=800)
+    closed = [closed_mk(Severity.LOW, created, created + timedelta(days=10))]
+    data = cast("dict[str, Any]", trend_data([], closed, NOW))
+    assert sum(data["series"]["low"]) == 0
+
+
+def test_trend_empty_inputs_all_zero():
+    data = cast("dict[str, Any]", trend_data([], [], NOW))
+    assert list(data["series"]) == ["critical", "high", "medium", "low", "unknown"]
+    assert all(sum(col) == 0 and len(col) == 365 for col in data["series"].values())
+
+
+def test_trend_stacks_open_and_closed_of_same_severity():
+    open_alerts = [mk("o/a", Severity.HIGH, day(12, 1))]
+    closed = [closed_mk(Severity.HIGH, day(12, 1), day(12, 8))]
+    data = cast("dict[str, Any]", trend_data(open_alerts, closed, NOW))
+    assert series_at(data, "high", "2026-12-07") == 2
+    assert series_at(data, "high", "2026-12-08") == 1
+
+
+def test_filter_alerts_applies_to_closed_alerts():
+    items = [
+        closed_mk(Severity.HIGH, T0, T0, repo="o/a", eco="pip"),
+        closed_mk(Severity.LOW, T0, T0, repo="o/b", eco="npm"),
+        closed_mk(Severity.LOW, T0, T0, scope="development"),
+        closed_mk(Severity.LOW, T0, T0, relationship="transitive"),
+    ]
+    assert filter_alerts(items, ViewParams(repo="o/b")) == [items[1]]
+    assert filter_alerts(items, ViewParams(severity=Severity.HIGH)) == [items[0]]
+    assert filter_alerts(items, ViewParams(ecosystem="npm")) == [items[1]]
+    assert items[2] not in filter_alerts(items, ViewParams(show_dev=False))
+    assert items[3] not in filter_alerts(items, ViewParams(show_transitive=False))
+
+
+def test_chart_data_includes_trend():
+    alerts = [mk("o/a", Severity.HIGH, day(12, 1))]
+    closed = [closed_mk(Severity.LOW, day(12, 1), day(12, 4))]
+    data = cast("dict[str, Any]", _chart_data(alerts, NOW, closed))
+    assert data["trend"] == trend_data(alerts, closed, NOW)
+    assert "trend" in chart_data(alerts, NOW)

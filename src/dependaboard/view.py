@@ -3,11 +3,19 @@
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
+from typing import Protocol
 from urllib.parse import urlencode
 
-from dependaboard.models import Alert, FixStatus, RepoResult, RepoStatus, Severity
+from dependaboard.models import (
+    Alert,
+    ClosedAlert,
+    FixStatus,
+    RepoResult,
+    RepoStatus,
+    Severity,
+)
 
 _DIR_ASC = "asc"
 _DIR_DESC = "desc"
@@ -21,6 +29,7 @@ _UNKNOWN_STATUSES = frozenset(
     {RepoStatus.FORBIDDEN, RepoStatus.ERROR, RepoStatus.RATE_LIMITED}
 )
 TOP_REPOS = 15
+TREND_DAYS = 365
 AGE_BUCKETS: tuple[tuple[str, int | None], ...] = (
     ("<7d", 7),
     ("7–30d", 30),  # noqa: RUF001
@@ -183,7 +192,20 @@ def affected_repo_count(alerts: Iterable[Alert]) -> int:
     return len({a.repo for a in alerts})
 
 
-def filter_alerts(alerts: Iterable[Alert], params: ViewParams) -> list[Alert]:
+class _Filterable(Protocol):
+    @property
+    def repo(self) -> str: ...
+    @property
+    def severity(self) -> Severity: ...
+    @property
+    def ecosystem(self) -> str: ...
+    @property
+    def scope(self) -> str | None: ...
+    @property
+    def relationship(self) -> str | None: ...
+
+
+def filter_alerts[A: _Filterable](alerts: Iterable[A], params: ViewParams) -> list[A]:
     return [
         a
         for a in alerts
@@ -255,8 +277,57 @@ def _ecosystem_chart(alerts: Sequence[Alert]) -> dict[str, object]:
     return {"labels": labels, "counts": [counts[e] for e in labels]}
 
 
-def chart_data(alerts: Sequence[Alert], now: datetime) -> dict[str, object]:
-    """JSON-serializable aggregates (plain str/int only) for the four charts."""
+def _utc_date(moment: datetime) -> date:
+    return moment.astimezone(UTC).date()
+
+
+def trend_data(
+    open_alerts: Sequence[Alert],
+    closed: Sequence[ClosedAlert],
+    now: datetime,
+    days: int = TREND_DAYS,
+) -> dict[str, object]:
+    """Open alerts per UTC day and severity, oldest first, ending on `now`'s date.
+
+    An alert counts on every day from its creation day up to, but not including,
+    its close day (so one created and closed the same day never shows).
+    """
+    last = _utc_date(now)
+    first = last - timedelta(days=days - 1)
+    severities = _severity_values()
+    # Difference arrays: +1 where an alert starts counting, -1 where it stops.
+    deltas = {sev: [0] * (days + 1) for sev in severities}
+
+    def add(severity: Severity, created: datetime, ended: datetime | None) -> None:
+        start = max(0, (_utc_date(created) - first).days)
+        stop = days if ended is None else min(days, (_utc_date(ended) - first).days)
+        if stop <= start:
+            return
+        deltas[severity.value][start] += 1
+        deltas[severity.value][stop] -= 1
+
+    for alert in open_alerts:
+        add(alert.severity, alert.created_at, None)
+    for item in closed:
+        add(item.severity, item.created_at, item.closed_at)
+
+    series: dict[str, list[int]] = {}
+    for sev, delta in deltas.items():
+        running, column = 0, []
+        for step in delta[:days]:
+            running += step
+            column.append(running)
+        series[sev] = column
+    labels = [(first + timedelta(days=i)).isoformat() for i in range(days)]
+    return {"labels": labels, "series": series}
+
+
+def chart_data(
+    alerts: Sequence[Alert],
+    now: datetime,
+    closed: Sequence[ClosedAlert] = (),
+) -> dict[str, object]:
+    """JSON-serializable aggregates (plain str/int only) for the charts."""
     by_severity = Counter(a.severity.value for a in alerts)
     severities = _severity_values()
     ages = [0] * len(AGE_BUCKETS)
@@ -270,4 +341,5 @@ def chart_data(alerts: Sequence[Alert], now: datetime) -> dict[str, object]:
         "repos": _repo_chart(alerts),
         "ecosystems": _ecosystem_chart(alerts),
         "age": {"labels": [label for label, _ in AGE_BUCKETS], "counts": ages},
+        "trend": trend_data(alerts, closed, now),
     }
