@@ -127,7 +127,11 @@
     if (trend === undefined || trend === null || target === null || select === null) {
       return;
     }
-    const severities = Object.keys(trend.series);
+    // Object key order is not reliable (the server's JSON sorts keys), so stack in
+    // the fixed severity order: critical at the bottom.
+    const severities = Object.keys(SEVERITY_TOKENS).filter(function (severity) {
+      return Object.prototype.hasOwnProperty.call(trend.series, severity);
+    });
     const datasets = severities.map(function (severity) {
       const color = severityColor(severity);
       return {

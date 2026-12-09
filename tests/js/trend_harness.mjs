@@ -10,7 +10,8 @@ const scenario = process.argv[2];
 
 const labels = Array.from({ length: 365 }, (_, i) => "d" + i);
 const column = () => Array.from({ length: 365 }, (_, i) => i);
-const series = { critical: column(), high: column(), medium: column(), low: column(), unknown: column() };
+// Jinja's tojson sorts keys alphabetically, so the page never delivers severity order.
+const series = { critical: column(), high: column(), low: column(), medium: column(), unknown: column() };
 const chartData = { severity: { labels: [], counts: [] }, repos: { labels: [], series: {} },
   ecosystems: { labels: [], counts: [] }, age: { labels: [], counts: [] } };
 if (scenario !== "missing") {
