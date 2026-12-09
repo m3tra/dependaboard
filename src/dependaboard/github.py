@@ -13,6 +13,7 @@ import httpx
 
 from dependaboard.models import (
     Alert,
+    ClosedAlert,
     FixFailure,
     FixStatus,
     Repo,
@@ -21,6 +22,7 @@ from dependaboard.models import (
     Snapshot,
     make_fix_failure,
     parse_alert,
+    parse_closed_alert,
     parse_repo,
 )
 
@@ -33,6 +35,7 @@ MAX_PAGES = 50
 CONCURRENCY = 8
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 PER_PAGE = 100
+CLOSED_STATES = "fixed,dismissed,auto_dismissed"
 _HTTPS_PORT = 443
 _MSG_UNEXPECTED = "Unexpected response from GitHub"
 _MSG_RATE_LIMITED = "GitHub rate limit reached"
@@ -370,6 +373,31 @@ class GitHubClient:
             return alerts
         return _merge_fix_status(alerts, failures)
 
+    async def fetch_closed_alerts(self, repo: Repo) -> tuple[ClosedAlert, ...]:
+        """Fixed/dismissed alerts for the history chart. May raise FetchError."""
+        raw = await self._get_paginated(
+            f"/repos/{repo.owner}/{repo.name}/dependabot/alerts",
+            {"state": CLOSED_STATES},
+        )
+        parsed = (parse_closed_alert(entry, repo.full_name) for entry in raw)
+        return tuple(alert for alert in parsed if alert is not None)
+
+    async def _fetch_closed_best_effort(
+        self, repo: Repo
+    ) -> tuple[tuple[ClosedAlert, ...], bool]:
+        """Closed alerts and whether they loaded. Never raises."""
+        try:
+            return await self.fetch_closed_alerts(repo), True
+        except FetchError as err:
+            logger.warning(
+                "Closed alerts for %s unavailable: %s", repo.full_name, err.status.value
+            )
+        except Exception:
+            logger.exception(
+                "Unexpected error fetching closed alerts for %s", repo.full_name
+            )
+        return (), False
+
     async def fetch_repo_alerts(self, repo: Repo) -> RepoResult:
         """Fetch open alerts for one repo. Never raises."""
         name = repo.full_name
@@ -386,7 +414,9 @@ class GitHubClient:
         except Exception:
             logger.exception("Unexpected error fetching alerts for %s", name)
             return RepoResult(name, RepoStatus.ERROR, (), "Unexpected error")
-        return RepoResult(name, RepoStatus.OK, await self._enrich(repo, alerts))
+        enriched = await self._enrich(repo, alerts)
+        closed, closed_ok = await self._fetch_closed_best_effort(repo)
+        return RepoResult(name, RepoStatus.OK, enriched, "", closed, closed_ok)
 
     async def fetch_snapshot(
         self,

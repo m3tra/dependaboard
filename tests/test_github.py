@@ -337,6 +337,99 @@ async def test_fetch_repo_alerts_ok(caplog):
     )
 
 
+CLOSED_STATES = "fixed,dismissed,auto_dismissed"
+
+
+def closed_json(**overrides: object) -> dict:
+    return alert_json(state="fixed", fixed_at="2026-11-05T00:00:00Z", **overrides)
+
+
+def mock_open(name: str = "app", alerts: list | None = None) -> respx.Route:
+    route = respx.get(alerts_url(name), params={"state": "open"})
+    return route.respond(200, json=[alert_json()] if alerts is None else alerts)
+
+
+@respx.mock
+async def test_fetch_repo_alerts_includes_closed_alerts():
+    mock_open()
+    respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(
+        200, json=[closed_json(number=7)]
+    )
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert len(result.alerts) == 1
+    assert len(result.closed) == 1
+    assert result.closed[0].repo == "me/app"
+    assert result.closed_ok is True
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"status_code": 403, "json": {"message": "Forbidden"}},
+        {"status_code": 500},
+        {"side_effect": httpx.ConnectTimeout("slow")},
+        {"status_code": 429},
+    ],
+)
+@respx.mock
+async def test_closed_failure_keeps_open_alerts(failure):
+    mock_open()
+    route = respx.get(alerts_url("app"), params={"state": CLOSED_STATES})
+    if "side_effect" in failure:
+        route.mock(side_effect=failure["side_effect"])
+    else:
+        route.respond(**failure)
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.OK
+    assert [a.number for a in result.alerts] == [1]
+    assert result.closed == ()
+    assert result.closed_ok is False
+
+
+@respx.mock
+async def test_closed_entries_without_close_date_are_dropped():
+    mock_open(alerts=[])
+    respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(
+        200, json=[closed_json(number=7), alert_json(number=8)]
+    )
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert len(result.closed) == 1
+    assert result.closed_ok is True
+
+
+@respx.mock
+async def test_closed_truncated_at_max_pages_is_not_a_failure(monkeypatch, caplog):
+    monkeypatch.setattr(github, "MAX_PAGES", 1)
+    mock_open(alerts=[])
+    respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(
+        200,
+        json=[closed_json()],
+        headers=link("https://api.github.com/repos/me/app/dependabot/alerts?page=2"),
+    )
+    with caplog.at_level(logging.WARNING):
+        async with build_client("t") as client:
+            result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert len(result.closed) == 1
+    assert result.closed_ok is True
+    assert "Stopped pagination" in caplog.text
+
+
+@respx.mock
+async def test_open_failure_fails_repo_without_closed_call():
+    mock_open().respond(403, json={"message": "Resource not accessible"})
+    closed = respx.get(alerts_url("app"), params={"state": CLOSED_STATES})
+    closed.respond(200, json=[])
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.FORBIDDEN
+    assert closed.called is False
+
+
 @respx.mock
 async def test_fetch_repo_alerts_empty_ok():
     respx.get(alerts_url("app")).respond(200, json=[])
@@ -746,7 +839,8 @@ async def test_only_get_and_read_only_graphql_requests_are_sent():
     respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
     async with build_client("t") as client:
         await GitHubClient(client).fetch_snapshot(True, True)
-    assert len(respx.calls) == 7
+    # 1 repo list + 3 repos x (open + closed alerts + 1 GraphQL).
+    assert len(respx.calls) == 10
     for call in respx.calls:
         if call.request.method == "GET":
             continue
