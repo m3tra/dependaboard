@@ -1,6 +1,6 @@
 # Rate-limit banner: design
 
-Status: awaiting approval. Size: small change (short design).
+Status: approved and built. Size: small change (short design).
 
 ## Intent
 
@@ -32,7 +32,7 @@ When GitHub rate-limits a fetch, say so prominently on the page. Today a REST li
 ## Design
 
 - `models.RateLimitSource` (StrEnum): `REST`, `GRAPHQL`, `CLOSED`. `models.RateLimit` (frozen dataclass): `source: RateLimitSource`, `reset_at: datetime | None`. `Snapshot.rate_limits: tuple[RateLimit, ...] = ()`.
-- `github.py`: `parse_reset(headers, now) -> datetime | None`. It uses `x-ratelimit-reset` (epoch seconds) when present, else `retry-after` (seconds from now). It accepts only digit strings, and returns None for missing, non-numeric, or out-of-range values (reset must fall within now to now+24h, else None).
+- `github.py`: `parse_reset(headers, now) -> datetime | None`. It tries `retry-after` (seconds from now) first, then `x-ratelimit-reset` (epoch seconds), and takes the first plausible one (amended after review). It accepts only digit strings, and returns None for missing, non-numeric, or out-of-range values (reset must fall within now to now+24h, else None).
 - `GitHubClient` stores `rate_limit_events: dict[RateLimitSource, RateLimit]`, set at the same places the three flags are set (`_mark_limited`, and the GraphQL in-body `RATE_LIMITED` case, where the response headers are used if present). The first event per source wins. `fetch_snapshot` puts them on `Snapshot.rate_limits`, ordered REST, GRAPHQL, CLOSED.
 - `view.rate_limit_banner(limits, now) -> RateLimitBanner | None`: pure. It returns the sources, plus the latest reset time and minutes remaining (min 1) when any limit has one.
 - `index.html`: a `<section class="panel panel-warn" role="alert">` above the stats area, rendered only when the banner is not None. Text lists the affected parts ("Repo alerts may be missing", "Fix status is incomplete", "Closed-alert history is incomplete"), the reset as `<time datetime="...">HH:MM UTC</time>` plus "(in about N min)", and "Click Refresh after that."

@@ -958,7 +958,23 @@ DAY = 24 * 3600
         ),
         ({"retry-after": "60"}, RESET_NOW + timedelta(seconds=60)),
         (
-            {"x-ratelimit-reset": str(RESET_EPOCH + 600), "retry-after": "60"},
+            {"x-ratelimit-reset": str(RESET_EPOCH + 3000), "retry-after": "60"},
+            RESET_NOW + timedelta(seconds=60),
+        ),
+        (
+            {"x-ratelimit-reset": str(RESET_EPOCH - 60), "retry-after": "60"},
+            RESET_NOW + timedelta(seconds=60),
+        ),
+        (
+            {"x-ratelimit-reset": str(RESET_EPOCH + 600), "retry-after": "abc"},
+            RESET_NOW + timedelta(minutes=10),
+        ),
+        (
+            {"x-ratelimit-reset": str(RESET_EPOCH + 600), "retry-after": "9" * 18},
+            RESET_NOW + timedelta(minutes=10),
+        ),
+        (
+            {"x-ratelimit-reset": str(RESET_EPOCH + 600), "retry-after": "99999999"},
             RESET_NOW + timedelta(minutes=10),
         ),
         ({"x-ratelimit-reset": str(RESET_EPOCH + DAY)}, RESET_NOW + timedelta(days=1)),
@@ -1031,3 +1047,18 @@ async def test_fetch_snapshot_carries_rate_limits_in_source_order(monkeypatch):
         RateLimitSource.GRAPHQL,
         RateLimitSource.CLOSED,
     ]
+
+
+async def test_record_limit_keeps_first_event_per_source():
+    # Reachable in practice: several repos are fetched concurrently, so more than
+    # one in-flight request can come back limited before the sticky flag is seen.
+    async with build_client("t") as client:
+        gh = GitHubClient(client)
+        gh._record_limit(
+            RateLimitSource.REST, {"x-ratelimit-reset": str(int(time.time()) + 100)}
+        )
+        kept = gh.rate_limit_events[RateLimitSource.REST]
+        gh._record_limit(
+            RateLimitSource.REST, {"x-ratelimit-reset": str(int(time.time()) + 900)}
+        )
+    assert gh.rate_limit_events == {RateLimitSource.REST: kept}

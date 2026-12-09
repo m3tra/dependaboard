@@ -107,20 +107,32 @@ def _digits(value: str | None) -> int | None:
         return None
 
 
-def parse_reset(headers: Mapping[str, str], now: datetime) -> datetime | None:
-    """When the limit resets, or None if unknown or implausible (not within 24 h)."""
-    epoch = _digits(headers.get(_RESET_HEADER))
-    seconds = _digits(headers.get(_RETRY_AFTER_HEADER))
+def _retry_after_reset(value: str | None, now: datetime) -> datetime | None:
+    seconds = _digits(value)
     try:
-        if epoch is not None:
-            reset = datetime.fromtimestamp(epoch, UTC)
-        elif seconds is not None:
-            reset = now + timedelta(seconds=seconds)
-        else:
-            return None
+        return None if seconds is None else now + timedelta(seconds=seconds)
+    except OverflowError:
+        return None
+
+
+def _epoch_reset(value: str | None) -> datetime | None:
+    epoch = _digits(value)
+    try:
+        return None if epoch is None else datetime.fromtimestamp(epoch, UTC)
     except (OverflowError, OSError, ValueError):
         return None
-    return reset if now < reset <= now + _RESET_HORIZON else None
+
+
+def parse_reset(headers: Mapping[str, str], now: datetime) -> datetime | None:
+    """First plausible reset (later than now, within 24 h); `retry-after` wins."""
+    candidates = (
+        _retry_after_reset(headers.get(_RETRY_AFTER_HEADER), now),
+        _epoch_reset(headers.get(_RESET_HEADER)),
+    )
+    for reset in candidates:
+        if reset is not None and now < reset <= now + _RESET_HORIZON:
+            return reset
+    return None
 
 
 def _error_message(response: httpx.Response) -> str:
