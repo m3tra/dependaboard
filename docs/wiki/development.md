@@ -32,4 +32,4 @@ See ADR 0005 and the [quality checklist](../quality-checklist.md). Pre-commit ru
 
 ## Dependencies
 
-`uv.lock` is committed. Dependabot (uv and pre-commit, weekly; add github-actions with the first workflow) opens update PRs.
+`uv.lock` is committed. Dependabot (uv, pre-commit and github-actions, weekly) opens update PRs. CI (`.github/workflows/ci.yml`) runs ruff, ty and `pytest --cov` on every push to main and every PR.
