@@ -83,6 +83,26 @@
         </canvas>
       </div>
     </figure>
+    <figure class="chart-card chart-card-wide">
+      <figcaption>
+        Open alerts over time
+        <label class="trend-range-label" for="trend-range">Range</label>
+        <select id="trend-range" class="trend-range">
+          <option value="30">Last 30 days</option>
+          <option value="90" selected>Last 90 days</option>
+          <option value="180">Last 180 days</option>
+          <option value="365">Last 365 days</option>
+        </select>
+      </figcaption>
+      <div class="chart-box">
+        <canvas id="chart-trend" role="img" aria-label="Stacked area chart of open alerts over time, layered by severity">
+          Open today: {% for sev, column in charts.trend.series.items() %}{{ sev|capitalize }}: {{ column[-1] }}{% if not loop.last %}; {% endif %}{% endfor %}
+        </canvas>
+      </div>
+      {% if closed_unavailable %}
+      <p class="chart-note">Closed-alert history unavailable for {{ closed_unavailable }} {{ "repo" if closed_unavailable == 1 else "repos" }}; the trend may undercount earlier days.</p>
+      {% endif %}
+    </figure>
   </div>
 </section>
 <script type="application/json" id="chart-data">{{ charts|tojson }}</script>

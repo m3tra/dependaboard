@@ -205,6 +205,23 @@ button:hover {
   margin-bottom: 0.25rem;
 }
 
+.chart-card-wide {
+  grid-column: 1 / -1;
+}
+
+.trend-range-label {
+  margin-left: 0.75rem;
+}
+
+.trend-range {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font: inherit;
+  padding: 0.1rem 0.25rem;
+}
+
 .chart-note {
   margin: 0 0 0.5rem;
   color: var(--muted);

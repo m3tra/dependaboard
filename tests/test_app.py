@@ -25,6 +25,7 @@ from dependaboard.app import (
 from dependaboard.github import FetchError, Progress
 from dependaboard.models import (
     Alert,
+    ClosedAlert,
     FixFailure,
     FixStatus,
     RepoResult,
@@ -544,14 +545,14 @@ def test_index_has_no_inline_executable_script(client: TestClient) -> None:
         assert 'src="/static/' in tag or 'type="application/json"' in tag, tag
 
 
-def test_index_has_four_accessible_canvases(client: TestClient) -> None:
+def test_index_has_five_accessible_canvases(client: TestClient) -> None:
     body = client.get("/").text
-    for name in ("severity", "repos", "ecosystems", "age"):
+    for name in ("severity", "repos", "ecosystems", "age", "trend"):
         match = re.search(rf'<canvas id="chart-{name}"[^>]*>', body)
         assert match is not None, name
         assert 'role="img"' in match.group(0)
         assert "aria-label=" in match.group(0)
-    assert body.count("</canvas>") == 4
+    assert body.count("</canvas>") == 5
 
 
 @pytest.mark.parametrize("name", ["vendor/chart.umd.min.js", "charts.js"])
@@ -1984,3 +1985,78 @@ def test_fix_unknown_notice_survives_filters_matching_nothing() -> None:
     body = client.get("/?dev=0").text
     assert "No alerts match these filters" in body
     assert "Fix status unavailable for 1 repo<" in body
+
+
+def make_closed(**overrides: object) -> ClosedAlert:
+    data: dict = {
+        "repo": "me/app",
+        "severity": Severity.LOW,
+        "ecosystem": "pip",
+        "created_at": datetime(2026, 10, 1, tzinfo=UTC),
+        "closed_at": datetime(2026, 10, 20, tzinfo=UTC),
+    }
+    data.update(overrides)
+    return ClosedAlert(**data)
+
+
+def test_index_renders_trend_card() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("me/app", RepoStatus.OK, (make_alert(),), "", (make_closed(),))
+        )
+    )
+    body = client.get("/").text
+    assert 'id="chart-trend"' in body
+    assert 'id="trend-range"' in body
+    for days in ("30", "90", "180", "365"):
+        assert f'<option value="{days}"' in body
+    assert re.search(r'<option value="90"[^>]*selected', body)
+    trend = chart_json(body)["trend"]
+    assert len(trend["labels"]) == 365
+    assert trend["series"]["high"][-1] == 1
+    assert sum(trend["series"]["low"]) > 0
+
+
+def test_trend_respects_filters() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("me/app", RepoStatus.OK, (make_alert(),), "", (make_closed(),)),
+            RepoResult(
+                "me/other",
+                RepoStatus.OK,
+                (make_alert(repo="me/other", severity=Severity.CRITICAL),),
+            ),
+        )
+    )
+    own = chart_json(client.get("/", params={"repo": "me/app"}).text)["trend"]
+    assert sum(own["series"]["low"]) > 0
+    trend = chart_json(client.get("/", params={"repo": "me/other"}).text)["trend"]
+    assert trend["series"]["critical"][-1] == 1
+    assert trend["series"]["high"][-1] == 0
+    assert sum(trend["series"]["low"]) == 0
+
+
+def test_trend_unavailable_note_shown_when_closed_fetch_failed() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("me/app", RepoStatus.OK, (make_alert(),), "", (), False),
+            RepoResult("me/ok", RepoStatus.OK, (), "", ()),
+        )
+    )
+    body = client.get("/").text
+    assert "Closed-alert history unavailable for 1 repo" in body
+    assert "requests" in body
+
+
+def test_trend_note_pluralizes() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("me/a", RepoStatus.OK, (), "", (), False),
+            RepoResult("me/b", RepoStatus.OK, (), "", (), False),
+        )
+    )
+    assert "unavailable for 2 repos" in client.get("/").text
+
+
+def test_no_trend_note_when_all_closed_fetches_ok(client: TestClient) -> None:
+    assert "Closed-alert history unavailable" not in client.get("/").text

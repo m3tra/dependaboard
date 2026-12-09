@@ -265,7 +265,10 @@ def _index_context(
         "problems": [r for r in snapshot.results if r.status in _PROBLEM_STATUSES],
         "fetched_at": snapshot.fetched_at.astimezone(UTC),
         "now": now,
-        "charts": chart_data(shown, now),
+        "charts": chart_data(shown, now, filter_alerts(snapshot.closed, params)),
+        "closed_unavailable": sum(
+            1 for r in snapshot.results if r.status is RepoStatus.OK and not r.closed_ok
+        ),
         "age_days": age_days,
         "total_repos": len(snapshot.results),
         "overall_counts": severity_counts(alerts),
