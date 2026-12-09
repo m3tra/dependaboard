@@ -68,6 +68,8 @@ A `FetchError` becomes `error.html` with status 502. Any other exception becomes
 
 The "Open alerts over time" card is a stacked area chart (`chart-trend`): `view.trend_data` gives 365 daily points per severity from open and closed alerts, and the Range select (30, 90, 180, 365 days, default 90) slices them in `charts.js` without a reload. Layers stack critical at the bottom; `charts.js` orders them by its own severity list because `tojson` sorts keys. The same filters apply as for the other charts. When `closed_ok` is false for some repos (`closed_unavailable` context key), a note says the history is unavailable for N repos. Known limits: reopened alerts count as never closed, and closed alerts beyond 50 pages per repo are not fetched.
 
+When `Snapshot.rate_limits` is not empty, `index.html` shows a `rate-limit-banner` (`panel-warn`, `role="alert"`) at the top, built by `view.rate_limit_banner`: which parts are affected (repo alerts, fix status, closed-alert history), the latest reset as UTC time plus "in about N min" when known, and "Click Refresh after that." It reflects the last fetch only.
+
 `style.css` defines colour tokens on `:root` (dark) and in `prefers-color-scheme: light`. `charts.js` reads them with `getComputedStyle` on load; `.chart-box` fixes the height and charts use `maintainAspectRatio: false`.
 
 ## Fetch flow
@@ -87,6 +89,7 @@ flowchart TD
 - `GitHubClient._get` and `_post_query` (one shared `_request` path) are the only methods that send HTTP. `_post_query` only posts the constant `FIX_QUERY` to `/graphql` ([ADR 0010](../adr/0010-read-only-graphql.md)). Pages are capped at 50 per listing; 100 items per page.
 - `fetch_repo_alerts` never raises: one bad repo never breaks the page. After REST succeeds it calls `fetch_fix_failures` (GraphQL, cursor-paginated) and merges `FixStatus` by alert number; any GraphQL failure leaves that repo's alerts `unknown` and never fails the repo. Repos with no alerts skip the call. Then it calls `fetch_closed_alerts` (a second REST GET, `state=fixed,dismissed,auto_dismissed`) in its own try: any failure gives `closed=()` and `closed_ok=False` on the `RepoResult` and never fails the repo. A rate limit on that call sets a separate sticky `closed_rate_limited` flag and never `rate_limited`, so open fetches for later repos continue ([ADR 0011](../adr/0011-closed-alert-history.md)).
 - After a rate limit, `GitHubClient.rate_limited` is sticky and remaining repos get `rate_limited` without further requests. Any 403 carrying `retry-after` counts as a rate limit (GitHub uses it for secondary limits), so the run halts rather than keep hitting the API.
+- Each time a limit is marked, `GitHubClient._record_limit` stores a `RateLimit` (source `rest`, `graphql` or `closed`, reset time from `x-ratelimit-reset` or `retry-after` when plausible) in `rate_limit_events`; `fetch_snapshot` puts them on `Snapshot.rate_limits` ([ADR 0012](../adr/0012-rate-limit-banner.md)).
 - A listing failure (for example a bad token on `/user/repos`) raises `FetchError` and the whole page shows the error.
 
 ## Shutdown
