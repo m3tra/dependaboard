@@ -1,5 +1,6 @@
 """Pure view logic: allow-listed query params, filtering, sorting, counts."""
 
+import math
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -12,6 +13,8 @@ from dependaboard.models import (
     Alert,
     ClosedAlert,
     FixStatus,
+    RateLimit,
+    RateLimitSource,
     RepoResult,
     RepoStatus,
     Severity,
@@ -30,6 +33,7 @@ _UNKNOWN_STATUSES = frozenset(
 )
 TOP_REPOS = 15
 TREND_DAYS = 365
+_SECONDS_PER_MINUTE = 60
 AGE_BUCKETS: tuple[tuple[str, int | None], ...] = (
     ("<7d", 7),
     ("7–30d", 30),  # noqa: RUF001
@@ -190,6 +194,28 @@ def fix_unknown_repo_count(alerts: Iterable[Alert]) -> int:
 
 def affected_repo_count(alerts: Iterable[Alert]) -> int:
     return len({a.repo for a in alerts})
+
+
+@dataclass(frozen=True)
+class RateLimitBanner:
+    sources: tuple[RateLimitSource, ...]
+    reset_at: datetime | None
+    minutes: int | None
+
+
+def rate_limit_banner(
+    limits: Sequence[RateLimit], now: datetime
+) -> RateLimitBanner | None:
+    """Banner data for the limits hit in the last fetch; None when there were none."""
+    if not limits:
+        return None
+    sources = tuple(dict.fromkeys(item.source for item in limits))
+    upcoming = [r for item in limits if (r := item.reset_at) is not None and r > now]
+    if not upcoming:
+        return RateLimitBanner(sources, None, None)
+    reset_at = max(upcoming)
+    minutes = max(1, math.ceil((reset_at - now).total_seconds() / _SECONDS_PER_MINUTE))
+    return RateLimitBanner(sources, reset_at, minutes)
 
 
 class _Filterable(Protocol):

@@ -10,6 +10,8 @@ from dependaboard.models import (
     Alert,
     ClosedAlert,
     FixStatus,
+    RateLimit,
+    RateLimitSource,
     RepoResult,
     RepoStatus,
     Severity,
@@ -29,6 +31,7 @@ from dependaboard.view import (
     filter_alerts,
     fix_unknown_repo_count,
     parse_view_params,
+    rate_limit_banner,
     severity_counts,
     severity_href,
     sort_alerts,
@@ -654,3 +657,55 @@ def test_chart_data_includes_trend():
     data = cast("dict[str, Any]", _chart_data(alerts, NOW, closed))
     assert data["trend"] == trend_data(alerts, closed, NOW)
     assert "trend" in chart_data(alerts, NOW)
+
+
+def limit(source: RateLimitSource, reset: datetime | None = None) -> RateLimit:
+    return RateLimit(source, reset)
+
+
+def test_banner_none_without_limits():
+    assert rate_limit_banner((), NOW) is None
+
+
+def test_banner_lists_sources_in_given_order_and_dedupes():
+    limits = [
+        limit(RateLimitSource.REST),
+        limit(RateLimitSource.CLOSED),
+        limit(RateLimitSource.REST),
+    ]
+    banner = rate_limit_banner(limits, NOW)
+    assert banner is not None
+    assert banner.sources == (RateLimitSource.REST, RateLimitSource.CLOSED)
+
+
+def test_banner_uses_latest_reset_and_rounds_minutes_up():
+    soon = NOW + timedelta(seconds=90)
+    later = NOW + timedelta(minutes=10)
+    banner = rate_limit_banner(
+        [limit(RateLimitSource.REST, soon), limit(RateLimitSource.CLOSED, later)], NOW
+    )
+    assert banner is not None
+    assert banner.reset_at == later
+    assert banner.minutes == 10
+    for seconds, minutes in ((61, 2), (5, 1), (60, 1)):
+        single = rate_limit_banner(
+            [limit(RateLimitSource.REST, NOW + timedelta(seconds=seconds))], NOW
+        )
+        assert single is not None
+        assert single.minutes == minutes
+
+
+def test_banner_without_any_reset_has_no_time():
+    banner = rate_limit_banner([limit(RateLimitSource.GRAPHQL)], NOW)
+    assert banner is not None
+    assert banner.sources == (RateLimitSource.GRAPHQL,)
+    assert banner.reset_at is None
+    assert banner.minutes is None
+
+
+def test_banner_ignores_resets_in_the_past():
+    past = NOW - timedelta(minutes=1)
+    banner = rate_limit_banner([limit(RateLimitSource.REST, past)], NOW)
+    assert banner is not None
+    assert banner.reset_at is None
+    assert banner.minutes is None
