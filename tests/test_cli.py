@@ -7,6 +7,7 @@ import pytest
 
 import dependaboard
 from dependaboard import cli
+from dependaboard.app import SnapshotCache
 from dependaboard.auth import AuthError
 
 
@@ -31,7 +32,13 @@ class _ImmediateThread:
 @pytest.fixture
 def fakes(monkeypatch):
     state = SimpleNamespace(
-        run=[], open=[], resolve=[], events=[], token="tok_abc", err=None
+        run=[],
+        open=[],
+        resolve=[],
+        events=[],
+        token="tok_abc",
+        err=None,
+        server_args=None,
     )
 
     def fake_resolve(**kwargs):
@@ -45,8 +52,9 @@ def fakes(monkeypatch):
             state.run.append(kwargs)
 
     class FakeServer(_FakeServer):
-        def __init__(self, config):
+        def __init__(self, config, cache):
             super().__init__()
+            state.server_args = (config, cache)
 
         def run(self):
             state.events.append("server.run")
@@ -62,7 +70,7 @@ def fakes(monkeypatch):
 
     monkeypatch.setattr("dependaboard.cli.resolve_token", fake_resolve)
     monkeypatch.setattr("dependaboard.cli.uvicorn.Config", FakeConfig)
-    monkeypatch.setattr("dependaboard.cli.uvicorn.Server", FakeServer)
+    monkeypatch.setattr("dependaboard.cli.GracefulServer", FakeServer)
     monkeypatch.setattr("dependaboard.cli.webbrowser.open", fake_open)
     monkeypatch.setattr("dependaboard.cli.threading.Thread", RecordingThread)
     return state
@@ -144,7 +152,7 @@ def test_main_wires_one_progress_into_fetcher_and_app(fakes, monkeypatch):
 
     def fake_create_app(fetcher, settings, **kwargs):
         seen["app"] = kwargs.get("progress")
-        return object()
+        return SimpleNamespace(state=SimpleNamespace(cache=object()))
 
     monkeypatch.setattr("dependaboard.cli.make_fetcher", fake_make_fetcher)
     monkeypatch.setattr("dependaboard.cli.create_app", fake_create_app)
@@ -207,3 +215,58 @@ def test_open_when_started_gives_up_after_timeout(monkeypatch, caplog):
         cli._open_when_started(server, "http://x/", timeout=0.02, interval=0.005)
     assert opened == []
     assert "browser" in caplog.text.lower()
+
+
+def test_main_gives_server_the_apps_cache_to_cancel_on_shutdown(fakes, monkeypatch):
+    apps = []
+    real_create_app = cli.create_app
+
+    def spy(*args, **kwargs):
+        apps.append(real_create_app(*args, **kwargs))
+        return apps[-1]
+
+    monkeypatch.setattr("dependaboard.cli.create_app", spy)
+    cli.main(["--no-browser"])
+    _config, cache = fakes.server_args
+    assert isinstance(cache, SnapshotCache)
+    assert cache is apps[0].state.cache
+
+
+def test_main_sets_a_graceful_shutdown_ceiling(fakes):
+    cli.main(["--no-browser"])
+    (kwargs,) = fakes.run
+    assert kwargs["timeout_graceful_shutdown"] == cli.SHUTDOWN_TIMEOUT_SECONDS
+    assert 0 < cli.SHUTDOWN_TIMEOUT_SECONDS <= 30
+
+
+def test_main_returns_zero_and_logs_when_stopped_with_ctrl_c(
+    fakes, monkeypatch, capsys
+):
+    class Interrupted(_FakeServer):
+        def __init__(self, config, cache):
+            super().__init__()
+
+        def run(self):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr("dependaboard.cli.GracefulServer", Interrupted)
+    assert cli.main(["--no-browser"]) == 0
+    # main() reconfigures root logging, so read what it wrote to stderr.
+    assert "Stopped" in capsys.readouterr().err
+
+
+class _ServerCrash(Exception):
+    pass
+
+
+def test_main_does_not_swallow_other_errors(fakes, monkeypatch):
+    class Broken(_FakeServer):
+        def __init__(self, config, cache):
+            super().__init__()
+
+        def run(self):
+            raise _ServerCrash
+
+    monkeypatch.setattr("dependaboard.cli.GracefulServer", Broken)
+    with pytest.raises(_ServerCrash):
+        cli.main(["--no-browser"])

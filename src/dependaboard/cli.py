@@ -15,6 +15,7 @@ from dependaboard.app import LOCAL_IP, Settings, create_app
 from dependaboard.auth import AuthError, resolve_token
 from dependaboard.github import Progress, make_fetcher
 from dependaboard.logging_setup import configure_logging
+from dependaboard.server import GracefulServer
 
 HOST = LOCAL_IP
 DEFAULT_PORT = 8000
@@ -22,6 +23,8 @@ MIN_PORT = 1024
 MAX_PORT = 65535
 BROWSER_WAIT_SECONDS = 10.0
 BROWSER_POLL_SECONDS = 0.1
+# Ceiling for open connections after Ctrl+C; the running refresh is cancelled first.
+SHUTDOWN_TIMEOUT_SECONDS = 10
 EXIT_AUTH_ERROR = 2
 _MSG_BAD_PORT = f"port must be an integer between {MIN_PORT} and {MAX_PORT}"
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
@@ -114,13 +117,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         log_config=None,
         server_header=False,
         access_log=False,
+        timeout_graceful_shutdown=SHUTDOWN_TIMEOUT_SECONDS,
     )
-    server = uvicorn.Server(config)
+    server = GracefulServer(config, app.state.cache)
     if not args.no_browser:
         threading.Thread(
             target=_open_when_started,
             args=(server, f"http://{HOST}:{args.port}/"),
             daemon=True,
         ).start()
-    server.run()
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        # After a clean shutdown uvicorn re-raises the Ctrl+C that triggered it.
+        log.info("Stopped")
     return 0

@@ -5,12 +5,13 @@
 | Module | Role |
 |---|---|
 | `__init__.py` | `main()` entry point, calls `cli.main` |
-| `cli.py` | argparse flags, token resolution, logging setup, `uvicorn.Server`, browser opener thread |
+| `cli.py` | argparse flags, token resolution, logging setup, `server.GracefulServer`, browser opener thread, clean Ctrl+C exit |
 | `auth.py` | `resolve_token`: env, `.env`, `gh` |
 | `logging_setup.py` | `configure_logging`, `RedactingFormatter` |
 | `github.py` | `GitHubClient`, pagination guard, error classification, `make_fetcher` |
 | `models.py` | `Alert`, `Repo`, `RepoResult`, `Snapshot`, `Severity`, `RepoStatus`, tolerant parsers |
 | `view.py` | Pure logic: allow-listed query params, filter, sort, counts, `chart_data`; link helpers `to_query`, `severity_href`, `sort_href`; `affected_repo_count` |
+| `server.py` | `GracefulServer`: cancels the running fetch when shutdown starts |
 | `app.py` | `create_app`, `SnapshotCache`, CSRF check, middleware, routes |
 | `templates/`, `static/` | `index.html`, `error.html`, `base.html`; `style.css`, `charts.js`, vendored Chart.js |
 
@@ -85,6 +86,10 @@ flowchart TD
 - `fetch_repo_alerts` never raises: one bad repo never breaks the page. After REST succeeds it calls `fetch_fix_failures` (GraphQL, cursor-paginated) and merges `FixStatus` by alert number; any GraphQL failure leaves that repo's alerts `unknown` and never fails the repo. Repos with no alerts skip the call.
 - After a rate limit, `GitHubClient.rate_limited` is sticky and remaining repos get `rate_limited` without further requests. Any 403 carrying `retry-after` counts as a rate limit (GitHub uses it for secondary limits), so the run halts rather than keep hitting the API.
 - A listing failure (for example a bad token on `/user/repos`) raises `FetchError` and the whole page shows the error.
+
+## Shutdown
+
+`server.GracefulServer` is a `uvicorn.Server` that cancels the running GitHub fetch (`SnapshotCache.cancel`) as soon as shutdown starts. uvicorn waits for open requests before it tells the app to shut down, and a legacy `POST /refresh` waits for the whole fetch, so without this Ctrl+C blocked until the fetch finished (about 30 s in a probe). Cancelling first releases those requests with the usual redirect, and the process exits in well under a second. `cli.SHUTDOWN_TIMEOUT_SECONDS` (10) is the ceiling for any other open connection. After a clean shutdown uvicorn re-raises the Ctrl+C that caused it, so `cli.main` catches `KeyboardInterrupt`, logs "Stopped" and returns 0 instead of printing a traceback. Tests: `tests/test_server.py` (real uvicorn in a thread, plus a real subprocess that receives SIGINT).
 
 ## Snapshot cache
 
