@@ -6,6 +6,7 @@ import pytest
 from dependaboard.models import (
     FIX_TITLE_MAX,
     Alert,
+    ClosedAlert,
     FixStatus,
     RepoResult,
     RepoStatus,
@@ -13,6 +14,7 @@ from dependaboard.models import (
     Snapshot,
     make_fix_failure,
     parse_alert,
+    parse_closed_alert,
     parse_repo,
     safe_github_url,
     safe_repo_settings_url,
@@ -345,3 +347,81 @@ def test_parse_alert_negative_zero_is_plain_zero():
 def test_make_fix_failure_truncation_leaves_no_trailing_space():
     title = make_fix_failure("x" * (FIX_TITLE_MAX - 1) + " " + "y" * 50).title
     assert title == "x" * (FIX_TITLE_MAX - 1)
+
+
+def _dependency(**extra: object) -> dict:
+    return {
+        "package": {"name": "requests", "ecosystem": "pip"},
+        "manifest_path": "requirements.txt",
+        **extra,
+    }
+
+
+def test_parse_closed_alert_uses_fixed_at():
+    raw = alert_json(state="fixed", fixed_at="2026-11-05T00:00:00Z")
+    closed = parse_closed_alert(raw, "me/app")
+    assert closed is not None
+    assert closed.closed_at == datetime(2026, 11, 5, tzinfo=UTC)
+    assert closed.created_at == datetime(2026, 11, 1, tzinfo=UTC)
+    assert closed.severity is Severity.HIGH
+    assert closed.repo == "me/app"
+    assert closed.ecosystem == "pip"
+
+
+def test_parse_closed_alert_falls_back_to_dismissed_then_auto_dismissed():
+    dismissed = alert_json(fixed_at=None, dismissed_at="2026-11-06T00:00:00Z")
+    auto = alert_json(auto_dismissed_at="2026-11-07T00:00:00Z")
+    first = parse_closed_alert(dismissed, "me/app")
+    second = parse_closed_alert(auto, "me/app")
+    assert first is not None
+    assert first.closed_at == datetime(2026, 11, 6, tzinfo=UTC)
+    assert second is not None
+    assert second.closed_at == datetime(2026, 11, 7, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{}, {"fixed_at": "garbage"}, {"fixed_at": 5}],
+)
+def test_parse_closed_alert_skips_missing_or_bad_close_date(extra):
+    assert parse_closed_alert(alert_json(**extra), "me/app") is None
+
+
+@pytest.mark.parametrize("raw", [None, [], "x"])
+def test_parse_closed_alert_skips_non_dict_entries(raw):
+    assert parse_closed_alert(raw, "me/app") is None
+
+
+def test_parse_closed_alert_skips_missing_created_at():
+    raw = alert_json(fixed_at="2026-11-05T00:00:00Z")
+    del raw["created_at"]
+    assert parse_closed_alert(raw, "me/app") is None
+
+
+def test_parse_closed_alert_allow_lists_scope_and_relationship():
+    base = {"fixed_at": "2026-11-05T00:00:00Z"}
+    evil = parse_closed_alert(
+        alert_json(**base, dependency=_dependency(scope="evil", relationship="x")),
+        "me/app",
+    )
+    dependency = _dependency(scope="development", relationship="transitive")
+    good = parse_closed_alert(alert_json(**base, dependency=dependency), "me/app")
+    assert evil is not None
+    assert evil.scope is None
+    assert evil.relationship is None
+    assert good is not None
+    assert good.scope == "development"
+    assert good.relationship == "transitive"
+
+
+def test_snapshot_closed_only_from_ok_repos():
+    when = datetime(2026, 11, 5, tzinfo=UTC)
+    item = ClosedAlert("a/b", Severity.LOW, "pip", when, when)
+    snap = Snapshot(
+        (
+            RepoResult("a/b", RepoStatus.OK, (), "", (item,)),
+            RepoResult("a/c", RepoStatus.ERROR, (), "", (item,)),
+        ),
+        when,
+    )
+    assert snap.closed == [item]

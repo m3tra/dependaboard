@@ -118,11 +118,26 @@ class Alert:
 
 
 @dataclass(frozen=True)
+class ClosedAlert:
+    """A fixed or dismissed alert; only what the history chart needs."""
+
+    repo: str
+    severity: Severity
+    ecosystem: str
+    created_at: datetime
+    closed_at: datetime
+    scope: str | None = None
+    relationship: str | None = None
+
+
+@dataclass(frozen=True)
 class RepoResult:
     repo: str
     status: RepoStatus
     alerts: tuple[Alert, ...] = ()
     message: str = ""
+    closed: tuple[ClosedAlert, ...] = ()
+    closed_ok: bool = True
 
 
 @dataclass(frozen=True)
@@ -133,6 +148,10 @@ class Snapshot:
     @property
     def alerts(self) -> list[Alert]:
         return [a for r in self.results if r.status is RepoStatus.OK for a in r.alerts]
+
+    @property
+    def closed(self) -> list[ClosedAlert]:
+        return [c for r in self.results if r.status is RepoStatus.OK for c in r.closed]
 
     def repos_with(self, status: RepoStatus) -> list[RepoResult]:
         return [r for r in self.results if r.status is status]
@@ -236,6 +255,44 @@ def _one_of(value: object, allowed: frozenset[str]) -> str | None:
     return value if isinstance(value, str) and value in allowed else None
 
 
+def _parse_severity(raw: object) -> Severity:
+    try:
+        return Severity(_dig(raw, _ADVISORY, "severity"))
+    except ValueError:
+        return Severity.UNKNOWN
+
+
+_CLOSE_FIELDS = ("fixed_at", "dismissed_at", "auto_dismissed_at")
+
+
+def _first_close_time(raw: object) -> datetime | None:
+    for field in _CLOSE_FIELDS:
+        parsed = _parse_created_at(_dig(raw, field))
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def parse_closed_alert(raw: object, repo: str) -> ClosedAlert | None:
+    ecosystem = _dig(raw, _DEPENDENCY, "package", "ecosystem")
+    created_at = _parse_created_at(_dig(raw, "created_at"))
+    closed_at = _first_close_time(raw)
+    if not (
+        isinstance(ecosystem, str) and created_at is not None and closed_at is not None
+    ):
+        logger.warning("Skipping malformed closed alert in %s", repo)
+        return None
+    return ClosedAlert(
+        repo=repo,
+        severity=_parse_severity(raw),
+        ecosystem=ecosystem,
+        created_at=created_at,
+        closed_at=closed_at,
+        scope=_one_of(_dig(raw, _DEPENDENCY, "scope"), _SCOPES),
+        relationship=_one_of(_dig(raw, _DEPENDENCY, "relationship"), _RELATIONSHIPS),
+    )
+
+
 def parse_alert(raw: object, repo: str) -> Alert | None:
     number = _dig(raw, "number")
     package = _dig(raw, _DEPENDENCY, "package", "name")
@@ -255,12 +312,7 @@ def parse_alert(raw: object, repo: str) -> Alert | None:
         )
         return None
 
-    raw_severity = _dig(raw, _ADVISORY, "severity")
-    try:
-        severity = Severity(raw_severity)
-    except ValueError:
-        severity = Severity.UNKNOWN
-
+    severity = _parse_severity(raw)
     patched = _dig(raw, "security_vulnerability", "first_patched_version", "identifier")
     return Alert(
         repo=repo,
