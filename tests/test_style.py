@@ -232,3 +232,30 @@ def test_bar_cell_classes_use_expected_tokens(cls, token):
 
 def test_coverage_panel_has_its_own_rule():
     assert re.search(r"^\.coverage\s*\{", CSS, flags=re.MULTILINE)
+
+
+def _rule(selector_block: str) -> str:
+    match = re.search(rf"{re.escape(selector_block)}\s*\{{([^}}]*)\}}", CSS)
+    assert match is not None, selector_block
+    return match.group(1)
+
+
+def test_chart_grid_has_no_orphan_row_at_any_width() -> None:
+    # auto-fit made 4 cards wrap 3+1 (two empty cells) at mid widths; explicit
+    # column counts give 4, 2x2, or 1 so rows are always full.
+    base = _rule(".chart-grid")
+    assert "auto-fit" not in base
+    assert "repeat(4, minmax(0, 1fr))" in base
+    two = re.search(
+        r"@media \(max-width: 62rem\)\s*\{\s*\.chart-grid\s*\{([^}]*)\}", CSS
+    )
+    one = re.search(
+        r"@media \(max-width: 36rem\)\s*\{\s*\.chart-grid\s*\{([^}]*)\}", CSS
+    )
+    assert two is not None
+    assert "repeat(2, minmax(0, 1fr))" in two.group(1)
+    assert one is not None
+    assert "1fr" in one.group(1)
+    assert "repeat" not in one.group(1)
+    # Later queries must win: 36rem comes after 62rem in the file.
+    assert CSS.index("max-width: 36rem") > CSS.index("max-width: 62rem")

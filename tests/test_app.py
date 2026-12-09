@@ -2176,3 +2176,14 @@ def test_banner_keeps_problem_rows() -> None:
     )
     assert "rate-limit-banner" in body
     assert "me/slow: rate limited" in body
+
+
+def test_trend_card_sits_outside_the_auto_fit_chart_grid(client: TestClient) -> None:
+    # A card spanning every column inside the auto-fit grid keeps empty tracks
+    # alive, leaving blank space to the right of the four small charts.
+    body = client.get("/").text
+    grid = body.split('<div class="chart-grid">', 1)[1].split('class="chart-row"', 1)[0]
+    assert grid.count("<figure") == 4
+    assert "chart-trend" not in grid
+    row = body.split('class="chart-row"', 1)[1]
+    assert "chart-trend" in row.split("</figure>", 1)[0]

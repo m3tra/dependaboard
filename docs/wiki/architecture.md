@@ -70,7 +70,7 @@ The "Open alerts over time" card is a stacked area chart (`chart-trend`): `view.
 
 When `Snapshot.rate_limits` is not empty, `index.html` shows a `rate-limit-banner` (`panel-warn`, `role="alert"`) at the top, built by `view.rate_limit_banner`: which parts are affected (repo alerts, fix status, closed-alert history), the latest reset as UTC time plus "in about N min" when known, and "Click Refresh after that." Without a known reset it says "Click Refresh in a few minutes."; once the reset time has passed (the snapshot stays cached) it says "The limit should have reset by now. Click Refresh." It reflects the last fetch only, and is a plain labelled section, not a live region.
 
-`style.css` defines colour tokens on `:root` (dark) and in `prefers-color-scheme: light`. `charts.js` reads them with `getComputedStyle` on load; `.chart-box` fixes the height and charts use `maintainAspectRatio: false`.
+`style.css` defines colour tokens on `:root` (dark) and in `prefers-color-scheme: light`. `charts.js` reads them with `getComputedStyle` on load; `.chart-box` fixes the height and charts use `maintainAspectRatio: false`. The four small charts sit in `.chart-grid` with explicit columns (4 across, 2×2 below 62rem, 1 below 36rem) so no row ends with empty cells; the trend card is in its own full-width `.chart-row` below, because a card spanning every column inside an `auto-fit` grid keeps empty tracks alive.
 
 ## Fetch flow
 
