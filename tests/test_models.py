@@ -450,3 +450,7 @@ def test_parse_closed_alert_falls_back_past_overflowing_close_date():
 
 def test_parse_alert_skips_created_at_that_overflows_utc_conversion():
     assert parse_alert(alert_json(created_at=HOSTILE_DATE), "me/app") is None
+
+
+def test_snapshot_rate_limits_default_empty():
+    assert Snapshot((), datetime(2026, 12, 9, tzinfo=UTC)).rate_limits == ()

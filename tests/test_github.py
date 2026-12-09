@@ -1,7 +1,8 @@
 import inspect
 import json
 import logging
-from datetime import timedelta
+import time
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -16,8 +17,15 @@ from dependaboard.github import (
     build_client,
     classify_error,
     is_allowed_next_url,
+    parse_reset,
 )
-from dependaboard.models import FixStatus, Repo, RepoStatus, Snapshot
+from dependaboard.models import (
+    FixStatus,
+    RateLimitSource,
+    Repo,
+    RepoStatus,
+    Snapshot,
+)
 from tests.conftest import (
     GRAPHQL_URL,
     alert_json,
@@ -934,3 +942,92 @@ async def test_failure_on_any_page_wins_for_a_duplicate_alert_number(failed_firs
     assert [a.fix_status for a in result.alerts] == [FixStatus.FAILED]
     assert result.alerts[0].fix_failure is not None
     assert result.alerts[0].fix_failure.title == "Boom"
+
+
+RESET_NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+RESET_EPOCH = int(RESET_NOW.timestamp())
+DAY = 24 * 3600
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        (
+            {"x-ratelimit-reset": str(RESET_EPOCH + 600)},
+            RESET_NOW + timedelta(minutes=10),
+        ),
+        ({"retry-after": "60"}, RESET_NOW + timedelta(seconds=60)),
+        (
+            {"x-ratelimit-reset": str(RESET_EPOCH + 600), "retry-after": "60"},
+            RESET_NOW + timedelta(minutes=10),
+        ),
+        ({"x-ratelimit-reset": str(RESET_EPOCH + DAY)}, RESET_NOW + timedelta(days=1)),
+        ({"x-ratelimit-reset": str(RESET_EPOCH + DAY + 1)}, None),
+        ({}, None),
+        ({"retry-after": "abc"}, None),
+        ({"retry-after": "-5"}, None),
+        ({"retry-after": "+5"}, None),
+        ({"retry-after": "1e3"}, None),
+        ({"retry-after": " 60"}, None),
+        ({"retry-after": ""}, None),
+        ({"retry-after": "0"}, None),
+        ({"x-ratelimit-reset": "99999999999"}, None),
+        ({"x-ratelimit-reset": str(RESET_EPOCH - 60)}, None),
+        ({"retry-after": "9" * 400}, None),
+    ],
+)
+def test_parse_reset(headers, expected):
+    assert parse_reset(headers, RESET_NOW) == expected
+
+
+@respx.mock
+async def test_rest_limit_records_event_with_reset():
+    reset = int(time.time()) + 600
+    respx.get(alerts_url("app")).respond(429, headers={"x-ratelimit-reset": str(reset)})
+    async with build_client("t") as client:
+        gh = GitHubClient(client)
+        await gh.fetch_repo_alerts(make_repo())
+    assert list(gh.rate_limit_events) == [RateLimitSource.REST]
+    event = gh.rate_limit_events[RateLimitSource.REST]
+    assert event.reset_at is not None
+    assert abs(event.reset_at.timestamp() - reset) < 2
+
+
+@respx.mock
+async def test_graphql_in_body_limit_records_event_without_reset():
+    mock_open()
+    respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(200, json=[])
+    respx.post(GRAPHQL_URL).respond(200, json={"errors": [{"type": "RATE_LIMITED"}]})
+    async with build_client("t") as client:
+        gh = GitHubClient(client)
+        await gh.fetch_repo_alerts(make_repo())
+    assert list(gh.rate_limit_events) == [RateLimitSource.GRAPHQL]
+    assert gh.rate_limit_events[RateLimitSource.GRAPHQL].reset_at is None
+
+
+@respx.mock
+async def test_closed_limit_records_closed_event_only():
+    mock_open()
+    respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(429)
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
+    async with build_client("t") as client:
+        gh = GitHubClient(client)
+        await gh.fetch_repo_alerts(make_repo())
+    assert list(gh.rate_limit_events) == [RateLimitSource.CLOSED]
+
+
+@respx.mock
+async def test_fetch_snapshot_carries_rate_limits_in_source_order(monkeypatch):
+    monkeypatch.setattr(github, "CONCURRENCY", 1)
+    respx.get(REPOS_URL).respond(200, json=[repo_json(name="a"), repo_json(name="b")])
+    mock_open("a")
+    respx.get(alerts_url("a"), params={"state": CLOSED_STATES}).respond(429)
+    respx.get(alerts_url("b")).respond(429)
+    respx.post(GRAPHQL_URL).respond(200, json={"errors": [{"type": "RATE_LIMITED"}]})
+    async with build_client("t") as client:
+        snap = await GitHubClient(client).fetch_snapshot(True, True)
+    assert [r.source for r in snap.rate_limits] == [
+        RateLimitSource.REST,
+        RateLimitSource.GRAPHQL,
+        RateLimitSource.CLOSED,
+    ]

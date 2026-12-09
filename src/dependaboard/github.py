@@ -5,7 +5,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from urllib.parse import urlparse
 
@@ -16,6 +16,8 @@ from dependaboard.models import (
     ClosedAlert,
     FixFailure,
     FixStatus,
+    RateLimit,
+    RateLimitSource,
     Repo,
     RepoResult,
     RepoStatus,
@@ -88,6 +90,37 @@ def is_allowed_next_url(url: str) -> bool:
         and parsed.password is None
         and port in (None, _HTTPS_PORT)
     )
+
+
+_RESET_HEADER = "x-ratelimit-reset"
+_RETRY_AFTER_HEADER = "retry-after"
+_RESET_HORIZON = timedelta(hours=24)
+
+
+def _digits(value: str | None) -> int | None:
+    """Plain ASCII digits only; headers are untrusted."""
+    if value is None or not (value.isascii() and value.isdigit()):
+        return None
+    try:
+        return int(value)
+    except ValueError:  # absurdly long digit strings
+        return None
+
+
+def parse_reset(headers: Mapping[str, str], now: datetime) -> datetime | None:
+    """When the limit resets, or None if unknown or implausible (not within 24 h)."""
+    epoch = _digits(headers.get(_RESET_HEADER))
+    seconds = _digits(headers.get(_RETRY_AFTER_HEADER))
+    try:
+        if epoch is not None:
+            reset = datetime.fromtimestamp(epoch, UTC)
+        elif seconds is not None:
+            reset = now + timedelta(seconds=seconds)
+        else:
+            return None
+    except (OverflowError, OSError, ValueError):
+        return None
+    return reset if now < reset <= now + _RESET_HORIZON else None
 
 
 def _error_message(response: httpx.Response) -> str:
@@ -201,6 +234,12 @@ def _merge_fix_status(
     return tuple(merged)
 
 
+def _limit_source(method: str, closed: bool) -> RateLimitSource:
+    if closed:
+        return RateLimitSource.CLOSED
+    return RateLimitSource.GRAPHQL if method == "POST" else RateLimitSource.REST
+
+
 class GitHubClient:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
@@ -211,6 +250,14 @@ class GitHubClient:
         # Same reason for the closed-alert history: it must never stop the REST
         # fetches that carry the open alerts.
         self.closed_rate_limited = False
+        self.rate_limit_events: dict[RateLimitSource, RateLimit] = {}
+
+    def _record_limit(
+        self, source: RateLimitSource, headers: Mapping[str, str]
+    ) -> None:
+        """Remember the first limit per source, with its reset time when known."""
+        reset_at = parse_reset(headers, datetime.now(UTC))
+        self.rate_limit_events.setdefault(source, RateLimit(source, reset_at))
 
     def _is_limited(self, method: str, *, closed: bool = False) -> bool:
         if closed:
@@ -262,6 +309,7 @@ class GitHubClient:
             error = classify_error(response)
             if error.status is RepoStatus.RATE_LIMITED:
                 self._mark_limited(method, closed=closed)
+                self._record_limit(_limit_source(method, closed), response.headers)
             raise error
         return response
 
@@ -292,6 +340,7 @@ class GitHubClient:
             if _has_rate_limit_error(errors):
                 # GraphQL reports its primary rate limit as HTTP 200 + errors.
                 self._mark_limited("POST")
+                self._record_limit(RateLimitSource.GRAPHQL, response.headers)
                 raise FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
             logger.warning("GraphQL response carried errors")
             raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
@@ -453,7 +502,12 @@ class GitHubClient:
 
         results = await asyncio.gather(*(limited(repo) for repo in repos))
         ordered = tuple(sorted(results, key=lambda r: r.repo))
-        snapshot = Snapshot(ordered, datetime.now(UTC))
+        limits = tuple(
+            self.rate_limit_events[source]
+            for source in RateLimitSource
+            if source in self.rate_limit_events
+        )
+        snapshot = Snapshot(ordered, datetime.now(UTC), limits)
         logger.info(
             "Snapshot fetch finished: %d repos, %d alerts, %d ms",
             len(ordered),

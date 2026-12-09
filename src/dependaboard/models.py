@@ -140,10 +140,23 @@ class RepoResult:
     closed_ok: bool = True
 
 
+class RateLimitSource(StrEnum):
+    REST = "rest"
+    GRAPHQL = "graphql"
+    CLOSED = "closed"
+
+
+@dataclass(frozen=True)
+class RateLimit:
+    source: RateLimitSource
+    reset_at: datetime | None = None
+
+
 @dataclass(frozen=True)
 class Snapshot:
     results: tuple[RepoResult, ...]
     fetched_at: datetime
+    rate_limits: tuple[RateLimit, ...] = ()
 
     @property
     def alerts(self) -> list[Alert]:
