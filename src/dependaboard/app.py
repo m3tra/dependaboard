@@ -36,6 +36,7 @@ from dependaboard.view import (
     filter_alerts,
     fix_unknown_repo_count,
     parse_view_params,
+    rate_limit_banner,
     severity_counts,
     severity_href,
     sort_alerts,
@@ -266,6 +267,7 @@ def _index_context(
         "fetched_at": snapshot.fetched_at.astimezone(UTC),
         "now": now,
         "charts": chart_data(shown, now, filter_alerts(snapshot.closed, params)),
+        "rate_limit_banner": rate_limit_banner(snapshot.rate_limits, now),
         "closed_unavailable": sum(
             1 for r in snapshot.results if r.status is RepoStatus.OK and not r.closed_ok
         ),

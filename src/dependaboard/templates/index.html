@@ -19,6 +19,15 @@
   <button type="button" id="refresh-cancel" class="refresh-cancel" hidden>Cancel</button>
 </div>
 
+{% if rate_limit_banner %}
+<section class="panel panel-warn rate-limit-banner" role="alert">
+  <p><strong>GitHub rate limit reached.</strong>
+    {% for source in rate_limit_banner.sources %}{% if source.value == "rest" %}Repo alerts may be missing.{% elif source.value == "graphql" %}Fix status is incomplete.{% elif source.value == "closed" %}Closed-alert history is incomplete.{% endif %}{% if not loop.last %} {% endif %}{% endfor %}
+    {% if rate_limit_banner.reset_at %}Limit resets at <time datetime="{{ rate_limit_banner.reset_at.isoformat() }}">{{ rate_limit_banner.reset_at.strftime("%H:%M") }} UTC</time> (in about {{ rate_limit_banner.minutes }} min).{% endif %}
+    Click Refresh after that.</p>
+</section>
+{% endif %}
+
 <section aria-labelledby="summary-heading">
   <h2 id="summary-heading" class="visually-hidden">{{ total_open }} open</h2>
   <div class="tiles">

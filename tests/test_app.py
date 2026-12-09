@@ -28,6 +28,8 @@ from dependaboard.models import (
     ClosedAlert,
     FixFailure,
     FixStatus,
+    RateLimit,
+    RateLimitSource,
     RepoResult,
     RepoStatus,
     Severity,
@@ -2060,3 +2062,77 @@ def test_trend_note_pluralizes() -> None:
 
 def test_no_trend_note_when_all_closed_fetches_ok(client: TestClient) -> None:
     assert "Closed-alert history unavailable" not in client.get("/").text
+
+
+def limited_client(
+    *limits: RateLimit, results: tuple[RepoResult, ...] = ()
+) -> TestClient:
+    base = results or (RepoResult("me/app", RepoStatus.OK, (make_alert(),)),)
+    client, _ = build_client(Snapshot(base, FETCHED_AT, tuple(limits)))
+    return client
+
+
+def soon(minutes: int = 12) -> datetime:
+    return datetime.now(UTC) + timedelta(minutes=minutes, seconds=30)
+
+
+def test_banner_absent_without_rate_limits(client: TestClient) -> None:
+    assert "rate-limit-banner" not in client.get("/").text
+
+
+def test_banner_for_rest_limit() -> None:
+    body = limited_client(RateLimit(RateLimitSource.REST, soon())).get("/").text
+    assert "rate-limit-banner" in body
+    assert 'role="alert"' in body
+    assert "GitHub rate limit reached" in body
+    assert "Repo alerts may be missing" in body
+    assert "<time datetime=" in body
+    assert "UTC" in body
+    assert "in about 13 min" in body
+    assert "Click Refresh after that" in body
+    assert "Closed-alert history is incomplete" not in body
+    assert "Fix status is incomplete" not in body
+
+
+def test_banner_only_history_limit() -> None:
+    body = limited_client(RateLimit(RateLimitSource.CLOSED)).get("/").text
+    assert "Closed-alert history is incomplete" in body
+    assert "Repo alerts may be missing" not in body
+    assert "Fix status is incomplete" not in body
+
+
+def test_banner_all_three_sources_in_order() -> None:
+    body = (
+        limited_client(
+            RateLimit(RateLimitSource.REST, soon(5)),
+            RateLimit(RateLimitSource.GRAPHQL),
+            RateLimit(RateLimitSource.CLOSED, soon(2)),
+        )
+        .get("/")
+        .text
+    )
+    repo = body.index("Repo alerts may be missing")
+    fix = body.index("Fix status is incomplete")
+    history = body.index("Closed-alert history is incomplete")
+    assert repo < fix < history
+    assert "in about 6 min" in body
+
+
+def test_banner_without_reset_omits_time() -> None:
+    body = limited_client(RateLimit(RateLimitSource.GRAPHQL)).get("/").text
+    assert "Fix status is incomplete" in body
+    assert "<time" not in body
+    assert "Limit resets" not in body
+
+
+def test_banner_keeps_problem_rows() -> None:
+    limited = RepoResult(
+        "me/slow", RepoStatus.RATE_LIMITED, (), "GitHub rate limit reached"
+    )
+    body = (
+        limited_client(RateLimit(RateLimitSource.REST), results=(limited,))
+        .get("/")
+        .text
+    )
+    assert "rate-limit-banner" in body
+    assert "me/slow: rate limited" in body
