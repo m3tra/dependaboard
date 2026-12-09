@@ -13,7 +13,8 @@ We want a GitHub-style "open alerts over time" chart. Open alerts alone carry no
 - `view.trend_data` builds a 365-day series per severity: an alert counts on each UTC day from its creation day up to, not including, its close day. The same filters as the other charts apply. `charts.js` slices the series for the 30/90/180/365 day dropdown, so changing it does not reload the page.
 
 ## Consequences
-- Two REST calls per repo instead of one; a rate limit hit by the closed call is sticky like any other REST limit.
+- Two REST calls per repo instead of one. A rate limit on the closed call sets its own sticky `closed_rate_limited` flag (like `graphql_rate_limited` in ADR 0010), so it only stops further closed fetches and never sets `rate_limited`; later repos' open fetches still run. If `rate_limited` is already set, closed fetches are skipped too.
+- Timestamps that cannot be converted to UTC (year 1 or 9999 with an offset) are rejected by the parsers instead of crashing the page.
 - An alert that was reopened loses its close date on GitHub, so it counts as never closed.
 - Closed alerts beyond the page cap (50 pages of 100, newest first) are not fetched, so very old history of a repo with a huge closed backlog is truncated and undercounted. A warning is logged; `closed_ok` stays true.
 - Dismissed-then-fixed alerts use whichever close time GitHub reports.

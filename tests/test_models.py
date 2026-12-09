@@ -425,3 +425,28 @@ def test_snapshot_closed_only_from_ok_repos():
         when,
     )
     assert snap.closed == [item]
+
+
+HOSTILE_DATE = "0001-01-01T00:00:00+05:00"
+
+
+def test_parse_closed_alert_skips_dates_that_overflow_utc_conversion():
+    assert (
+        parse_closed_alert(
+            alert_json(created_at=HOSTILE_DATE, fixed_at="2026-11-05T00:00:00Z"),
+            "me/app",
+        )
+        is None
+    )
+    assert parse_closed_alert(alert_json(fixed_at=HOSTILE_DATE), "me/app") is None
+
+
+def test_parse_closed_alert_falls_back_past_overflowing_close_date():
+    raw = alert_json(fixed_at=HOSTILE_DATE, dismissed_at="2026-11-06T00:00:00Z")
+    closed = parse_closed_alert(raw, "me/app")
+    assert closed is not None
+    assert closed.closed_at == datetime(2026, 11, 6, tzinfo=UTC)
+
+
+def test_parse_alert_skips_created_at_that_overflows_utc_conversion():
+    assert parse_alert(alert_json(created_at=HOSTILE_DATE), "me/app") is None

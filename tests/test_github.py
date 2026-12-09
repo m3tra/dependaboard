@@ -391,6 +391,25 @@ async def test_closed_failure_keeps_open_alerts(failure):
 
 
 @respx.mock
+async def test_closed_rate_limit_does_not_block_later_repos_open_fetch(monkeypatch):
+    monkeypatch.setattr(github, "CONCURRENCY", 1)
+    respx.get(REPOS_URL).respond(200, json=[repo_json(name="a"), repo_json(name="b")])
+    mock_open("a", alerts=[])
+    respx.get(alerts_url("a"), params={"state": CLOSED_STATES}).respond(429)
+    mock_open("b")
+    respx.get(alerts_url("b"), params={"state": CLOSED_STATES}).respond(200, json=[])
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
+    async with build_client("t") as client:
+        snap = await GitHubClient(client).fetch_snapshot(True, True)
+    by_name = {r.repo: r for r in snap.results}
+    assert by_name["me/a"].status is RepoStatus.OK
+    assert by_name["me/a"].closed_ok is False
+    assert by_name["me/b"].status is RepoStatus.OK
+    assert len(by_name["me/b"].alerts) == 1
+    assert by_name["me/b"].closed_ok is False
+
+
+@respx.mock
 async def test_closed_entries_without_close_date_are_dropped():
     mock_open(alerts=[])
     respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(

@@ -208,12 +208,19 @@ class GitHubClient:
         # Separate from `rate_limited`: GraphQL is best-effort enrichment, so its
         # limit must never block the REST fetches that carry the actual alerts.
         self.graphql_rate_limited = False
+        # Same reason for the closed-alert history: it must never stop the REST
+        # fetches that carry the open alerts.
+        self.closed_rate_limited = False
 
-    def _is_limited(self, method: str) -> bool:
+    def _is_limited(self, method: str, *, closed: bool = False) -> bool:
+        if closed:
+            return self.closed_rate_limited or self.rate_limited
         return self.graphql_rate_limited if method == "POST" else self.rate_limited
 
-    def _mark_limited(self, method: str) -> None:
-        if method == "POST":
+    def _mark_limited(self, method: str, *, closed: bool = False) -> None:
+        if closed:
+            self.closed_rate_limited = True
+        elif method == "POST":
             self.graphql_rate_limited = True
         else:
             self.rate_limited = True
@@ -225,8 +232,9 @@ class GitHubClient:
         *,
         params: Mapping[str, str | int] | None = None,
         json: Mapping[str, object] | None = None,
+        closed: bool = False,
     ) -> httpx.Response:
-        if self._is_limited(method):
+        if self._is_limited(method, closed=closed):
             raise FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
         try:
             path = httpx.URL(url).path
@@ -253,14 +261,18 @@ class GitHubClient:
         if not response.is_success:
             error = classify_error(response)
             if error.status is RepoStatus.RATE_LIMITED:
-                self._mark_limited(method)
+                self._mark_limited(method, closed=closed)
             raise error
         return response
 
     async def _get(
-        self, url: str, params: Mapping[str, str | int] | None = None
+        self,
+        url: str,
+        params: Mapping[str, str | int] | None = None,
+        *,
+        closed: bool = False,
     ) -> httpx.Response:
-        return await self._request("GET", url, params=params)
+        return await self._request("GET", url, params=params, closed=closed)
 
     async def _post_query(
         self, variables: Mapping[str, str | None]
@@ -289,13 +301,13 @@ class GitHubClient:
         return data
 
     async def _get_paginated(
-        self, path: str, params: Mapping[str, str | int]
+        self, path: str, params: Mapping[str, str | int], *, closed: bool = False
     ) -> list[object]:
         items: list[object] = []
         url = path
         page_params: Mapping[str, str | int] | None = {**params, "per_page": PER_PAGE}
         for _ in range(MAX_PAGES):
-            response = await self._get(url, page_params)
+            response = await self._get(url, page_params, closed=closed)
             try:
                 data = response.json()
             except ValueError as exc:
@@ -378,6 +390,7 @@ class GitHubClient:
         raw = await self._get_paginated(
             f"/repos/{repo.owner}/{repo.name}/dependabot/alerts",
             {"state": CLOSED_STATES},
+            closed=True,
         )
         parsed = (parse_closed_alert(entry, repo.full_name) for entry in raw)
         return tuple(alert for alert in parsed if alert is not None)

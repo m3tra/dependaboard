@@ -232,9 +232,11 @@ def _parse_created_at(value: object) -> datetime | None:
         return None
     try:
         parsed = datetime.fromisoformat(value)
-    except ValueError:
+        # Normalising can overflow at the extremes of the calendar (year 1 or 9999
+        # with an offset); untrusted JSON must not get that far.
+        return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
+    except (ValueError, OverflowError):
         return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 def _bounded_float(value: object, high: float) -> float | None:
