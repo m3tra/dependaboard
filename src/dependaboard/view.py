@@ -201,6 +201,8 @@ class RateLimitBanner:
     sources: tuple[RateLimitSource, ...]
     reset_at: datetime | None
     minutes: int | None
+    # True when GitHub gave a reset time but it is already behind us.
+    reset_passed: bool = False
 
 
 def rate_limit_banner(
@@ -210,9 +212,10 @@ def rate_limit_banner(
     if not limits:
         return None
     sources = tuple(dict.fromkeys(item.source for item in limits))
-    upcoming = [r for item in limits if (r := item.reset_at) is not None and r > now]
+    known = [r for item in limits if (r := item.reset_at) is not None]
+    upcoming = [r for r in known if r > now]
     if not upcoming:
-        return RateLimitBanner(sources, None, None)
+        return RateLimitBanner(sources, None, None, reset_passed=bool(known))
     reset_at = max(upcoming)
     minutes = max(1, math.ceil((reset_at - now).total_seconds() / _SECONDS_PER_MINUTE))
     return RateLimitBanner(sources, reset_at, minutes)

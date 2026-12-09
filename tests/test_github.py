@@ -1062,3 +1062,46 @@ async def test_record_limit_keeps_first_event_per_source():
             RateLimitSource.REST, {"x-ratelimit-reset": str(int(time.time()) + 900)}
         )
     assert gh.rate_limit_events == {RateLimitSource.REST: kept}
+
+
+@respx.mock
+async def test_retry_after_only_records_reset():
+    respx.get(alerts_url("app")).respond(403, headers={"retry-after": "90"})
+    async with build_client("t") as client:
+        gh = GitHubClient(client)
+        await gh.fetch_repo_alerts(make_repo())
+    event = gh.rate_limit_events[RateLimitSource.REST]
+    assert event.reset_at is not None
+    remaining = (event.reset_at - datetime.now(UTC)).total_seconds()
+    assert 80 < remaining <= 90
+
+
+@respx.mock
+async def test_graphql_in_body_limit_with_reset_header_records_reset():
+    mock_open()
+    respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(200, json=[])
+    reset = int(time.time()) + 300
+    respx.post(GRAPHQL_URL).respond(
+        200,
+        json={"errors": [{"type": "RATE_LIMITED"}]},
+        headers={"x-ratelimit-reset": str(reset)},
+    )
+    async with build_client("t") as client:
+        gh = GitHubClient(client)
+        await gh.fetch_repo_alerts(make_repo())
+    event = gh.rate_limit_events[RateLimitSource.GRAPHQL]
+    assert event.reset_at is not None
+    assert abs(event.reset_at.timestamp() - reset) < 2
+
+
+@respx.mock
+async def test_closed_call_blocked_by_rest_limit_records_no_closed_event():
+    route = respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(200)
+    async with build_client("t") as client:
+        gh = GitHubClient(client)
+        gh.rate_limited = True
+        with pytest.raises(FetchError) as exc:
+            await gh.fetch_closed_alerts(make_repo())
+    assert exc.value.status is RepoStatus.RATE_LIMITED
+    assert gh.rate_limit_events == {}
+    assert route.called is False

@@ -2064,16 +2064,23 @@ def test_no_trend_note_when_all_closed_fetches_ok(client: TestClient) -> None:
     assert "Closed-alert history unavailable" not in client.get("/").text
 
 
+FIXED_NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+
+
+def client_at(snapshot: Snapshot) -> TestClient:
+    app = create_app(Stub(snapshot), Settings(port=8000), clock=lambda: FIXED_NOW)
+    return TestClient(app, base_url=BASE_URL)
+
+
 def limited_client(
     *limits: RateLimit, results: tuple[RepoResult, ...] = ()
 ) -> TestClient:
     base = results or (RepoResult("me/app", RepoStatus.OK, (make_alert(),)),)
-    client, _ = build_client(Snapshot(base, FETCHED_AT, tuple(limits)))
-    return client
+    return client_at(Snapshot(base, FETCHED_AT, tuple(limits)))
 
 
 def soon(minutes: int = 12) -> datetime:
-    return datetime.now(UTC) + timedelta(minutes=minutes, seconds=30)
+    return FIXED_NOW + timedelta(minutes=minutes, seconds=30)
 
 
 def test_banner_absent_without_rate_limits(client: TestClient) -> None:
@@ -2083,11 +2090,11 @@ def test_banner_absent_without_rate_limits(client: TestClient) -> None:
 def test_banner_for_rest_limit() -> None:
     body = limited_client(RateLimit(RateLimitSource.REST, soon())).get("/").text
     assert "rate-limit-banner" in body
-    assert 'role="alert"' in body
+    assert 'role="alert"' not in body
+    assert 'aria-label="GitHub rate limit"' in body
     assert "GitHub rate limit reached" in body
     assert "Repo alerts may be missing" in body
-    assert "<time datetime=" in body
-    assert "UTC" in body
+    assert '<time datetime="2026-12-09T12:12:30+00:00">12:12 UTC</time>' in body
     assert "in about 13 min" in body
     assert "Click Refresh after that" in body
     assert "Closed-alert history is incomplete" not in body
@@ -2123,6 +2130,16 @@ def test_banner_without_reset_omits_time() -> None:
     assert "Fix status is incomplete" in body
     assert "<time" not in body
     assert "Limit resets" not in body
+    assert "Click Refresh in a few minutes" in body
+    assert "after that" not in body
+
+
+def test_banner_after_reset_passed_says_so() -> None:
+    past = FIXED_NOW - timedelta(minutes=5)
+    body = limited_client(RateLimit(RateLimitSource.REST, past)).get("/").text
+    assert "The limit should have reset by now. Click Refresh." in body
+    assert "<time" not in body
+    assert "after that" not in body
 
 
 def test_banner_keeps_problem_rows() -> None:

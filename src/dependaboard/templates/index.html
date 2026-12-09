@@ -20,11 +20,12 @@
 </div>
 
 {% if rate_limit_banner %}
-<section class="panel panel-warn rate-limit-banner" role="alert">
+<section class="panel panel-warn rate-limit-banner" aria-label="GitHub rate limit">
   <p><strong>GitHub rate limit reached.</strong>
     {% for source in rate_limit_banner.sources %}{% if source.value == "rest" %}Repo alerts may be missing.{% elif source.value == "graphql" %}Fix status is incomplete.{% elif source.value == "closed" %}Closed-alert history is incomplete.{% endif %}{% if not loop.last %} {% endif %}{% endfor %}
-    {% if rate_limit_banner.reset_at %}Limit resets at <time datetime="{{ rate_limit_banner.reset_at.isoformat() }}">{{ rate_limit_banner.reset_at.strftime("%H:%M") }} UTC</time> (in about {{ rate_limit_banner.minutes }} min).{% endif %}
-    Click Refresh after that.</p>
+    {% if rate_limit_banner.reset_at %}Limit resets at <time datetime="{{ rate_limit_banner.reset_at.isoformat() }}">{{ rate_limit_banner.reset_at.strftime("%H:%M") }} UTC</time> (in about {{ rate_limit_banner.minutes }} min). Click Refresh after that.
+    {% elif rate_limit_banner.reset_passed %}The limit should have reset by now. Click Refresh.
+    {% else %}Click Refresh in a few minutes.{% endif %}</p>
 </section>
 {% endif %}
 

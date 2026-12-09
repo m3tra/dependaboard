@@ -709,3 +709,27 @@ def test_banner_ignores_resets_in_the_past():
     assert banner is not None
     assert banner.reset_at is None
     assert banner.minutes is None
+    assert banner.reset_passed is True
+
+
+def test_banner_reset_equal_to_now_counts_as_passed():
+    banner = rate_limit_banner([limit(RateLimitSource.REST, NOW)], NOW)
+    assert banner is not None
+    assert banner.reset_at is None
+    assert banner.reset_passed is True
+
+
+def test_banner_reset_passed_only_when_known_resets_are_all_past():
+    unknown = rate_limit_banner([limit(RateLimitSource.GRAPHQL)], NOW)
+    upcoming = rate_limit_banner(
+        [
+            limit(RateLimitSource.REST, NOW - timedelta(minutes=1)),
+            limit(RateLimitSource.CLOSED, NOW + timedelta(minutes=3)),
+        ],
+        NOW,
+    )
+    assert unknown is not None
+    assert unknown.reset_passed is False
+    assert upcoming is not None
+    assert upcoming.reset_passed is False
+    assert upcoming.minutes == 3
