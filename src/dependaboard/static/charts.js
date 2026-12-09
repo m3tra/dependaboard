@@ -105,6 +105,63 @@
     });
   }
 
+  const TREND_RANGES = [30, 90, 180, 365];
+  const TREND_DEFAULT = 90;
+
+  function capitalize(word) {
+    return word.charAt(0).toUpperCase() + word.slice(1);
+  }
+
+  function trendRange(select) {
+    const days = Number(select.value);
+    return TREND_RANGES.indexOf(days) === -1 ? TREND_DEFAULT : days;
+  }
+
+  function lastN(values, days) {
+    return values.slice(Math.max(0, values.length - days));
+  }
+
+  function trendChart(trend) {
+    const target = canvas("chart-trend");
+    const select = canvas("trend-range");
+    if (trend === undefined || trend === null || target === null || select === null) {
+      return;
+    }
+    const severities = Object.keys(trend.series);
+    const datasets = severities.map(function (severity) {
+      const color = severityColor(severity);
+      return {
+        label: capitalize(severity),
+        data: lastN(trend.series[severity], trendRange(select)),
+        fill: true,
+        backgroundColor: color,
+        borderColor: color,
+        borderWidth: 1,
+        pointRadius: 0,
+      };
+    });
+    const chart = new window.Chart(target, {
+      type: "line",
+      data: { labels: lastN(trend.labels, trendRange(select)), datasets: datasets },
+      options: {
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        scales: {
+          x: { ticks: { autoSkip: true, maxTicksLimit: 8 } },
+          y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } },
+        },
+      },
+    });
+    select.addEventListener("change", function () {
+      const days = trendRange(select);
+      chart.data.labels = lastN(trend.labels, days);
+      chart.data.datasets.forEach(function (dataset, index) {
+        dataset.data = lastN(trend.series[severities[index]], days);
+      });
+      chart.update();
+    });
+  }
+
   function init() {
     if (typeof window.Chart !== "function") {
       return;
@@ -123,6 +180,7 @@
     repoChart(data.repos);
     barChart("chart-ecosystems", data.ecosystems.labels, data.ecosystems.counts, token("--accent"));
     barChart("chart-age", data.age.labels, data.age.counts, token("--accent"));
+    trendChart(data.trend);
   }
 
   init();
