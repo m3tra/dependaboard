@@ -1,0 +1,20 @@
+# 0011. Closed-alert history for the open-alerts trend
+
+## Status
+Accepted. Extends [0010](0010-read-only-graphql.md)'s best-effort enrichment idea to REST.
+
+## Context
+We want a GitHub-style "open alerts over time" chart. Open alerts alone carry no history: to know how many alerts were open on a past day we also need the alerts that have since been fixed or dismissed, with their close time. Nothing is persisted, so the history has to come from GitHub on every fetch.
+
+## Decision
+- Per repo, after the open-alert fetch, send a second REST GET to `/repos/{owner}/{repo}/dependabot/alerts` with `state=fixed,dismissed,auto_dismissed` (`GitHubClient.fetch_closed_alerts`). It goes through `_request`, so the read-only and rate-limit rules are unchanged.
+- Each entry becomes a `ClosedAlert` (repo, severity, ecosystem, scope, relationship, `created_at`, `closed_at`). `closed_at` is the first parseable of `fixed_at`, `dismissed_at`, `auto_dismissed_at`; entries with none are dropped.
+- The closed fetch is best effort. Any failure (HTTP error, timeout, rate limit, unexpected exception) leaves the repo's open alerts and `RepoStatus.OK` untouched; the repo gets `closed=()` and `closed_ok=False`, and the page says closed history is unavailable for N repos.
+- `view.trend_data` builds a 365-day series per severity: an alert counts on each UTC day from its creation day up to, not including, its close day. The same filters as the other charts apply. `charts.js` slices the series for the 30/90/180/365 day dropdown, so changing it does not reload the page.
+
+## Consequences
+- Two REST calls per repo instead of one; a rate limit hit by the closed call is sticky like any other REST limit.
+- An alert that was reopened loses its close date on GitHub, so it counts as never closed.
+- Closed alerts beyond the page cap (50 pages of 100, newest first) are not fetched, so very old history of a repo with a huge closed backlog is truncated and undercounted. A warning is logged; `closed_ok` stays true.
+- Dismissed-then-fixed alerts use whichever close time GitHub reports.
+- `tojson` sorts object keys, so `charts.js` orders the layers by its own severity list instead of key order.

@@ -9,8 +9,8 @@
 | `auth.py` | `resolve_token`: env, `.env`, `gh` |
 | `logging_setup.py` | `configure_logging`, `RedactingFormatter` |
 | `github.py` | `GitHubClient`, pagination guard, error classification, `make_fetcher` |
-| `models.py` | `Alert`, `Repo`, `RepoResult`, `Snapshot`, `Severity`, `RepoStatus`, tolerant parsers |
-| `view.py` | Pure logic: allow-listed query params, filter, sort, counts, `chart_data`; link helpers `to_query`, `severity_href`, `sort_href`; `affected_repo_count` |
+| `models.py` | `Alert`, `ClosedAlert`, `Repo`, `RepoResult`, `Snapshot`, `Severity`, `RepoStatus`, tolerant parsers |
+| `view.py` | Pure logic: allow-listed query params, filter, sort, counts, `chart_data`, `trend_data`; link helpers `to_query`, `severity_href`, `sort_href`; `affected_repo_count` |
 | `server.py` | `GracefulServer`: cancels the running fetch when shutdown starts |
 | `app.py` | `create_app`, `SnapshotCache`, CSRF check, middleware, routes |
 | `templates/`, `static/` | `index.html`, `error.html`, `base.html`; `style.css`, `charts.js`, vendored Chart.js |
@@ -66,6 +66,8 @@ A `FetchError` becomes `error.html` with status 502. Any other exception becomes
 
 `index.html` renders severity chips as links (`aria-current` on the active one), sortable header links (`aria-sort`), a "Dependabot coverage" panel (`coverage` and `bar` context keys: on/off/unknown counts, a 20-cell bar, collapsed lists with safe settings links via `settings_url`) and an "Alerts on" tile, a `panel-warn` for repo problems, and an empty state with a "Clear filters" link. The table has a Fix column (warning symbol for a failed Dependabot fix, `?` when unknown, title as hover text), `dev` and `transitive` tags on the package, "no fix" when unpatched, and a sortable EPSS column (CVSS in its hover text). `fix_unknown_repos` drives a "Fix status unavailable for N repos" notice: repos with at least one alert whose fix status is unknown (GraphQL failed, or the alert was missing from its response). It shows whatever the filters match. When any filter is active, a note above the charts says they show the filtered alerts (N of M) while the tiles and chips count all open alerts. Two checkboxes ("Dev dependencies", "Transitive dependencies", both checked by default) hide those alerts when unchecked. Each sends a hidden `0` before the checkbox `1`, so an unchecked box submits `dev=0` / `transitive=0`; only an exact `0` hides, and `to_query` emits the param only when hidden. An alert is hidden if it matches any unchecked group; alerts with unknown scope or relationship are never hidden. Tiles and severity chips still show snapshot totals. Sorting is done only through the header links; there is no sort or direction select. The Apply form carries the active sort as hidden `sort` and `dir=asc` inputs (sent only when not the default), so applying a filter keeps the order. The severity select is not in the GET form; a hidden input keeps the active severity. Filtering reloads the page ([ADR 0006](../adr/0006-ui-dark-console-overview.md), [ADR 0007](../adr/0007-dependabot-coverage-panel.md)).
 
+The "Open alerts over time" card is a stacked area chart (`chart-trend`): `view.trend_data` gives 365 daily points per severity from open and closed alerts, and the Range select (30, 90, 180, 365 days, default 90) slices them in `charts.js` without a reload. Layers stack critical at the bottom; `charts.js` orders them by its own severity list because `tojson` sorts keys. The same filters apply as for the other charts. When `closed_ok` is false for some repos (`closed_unavailable` context key), a note says the history is unavailable for N repos. Known limits: reopened alerts count as never closed, and closed alerts beyond 50 pages per repo are not fetched.
+
 `style.css` defines colour tokens on `:root` (dark) and in `prefers-color-scheme: light`. `charts.js` reads them with `getComputedStyle` on load; `.chart-box` fixes the height and charts use `maintainAspectRatio: false`.
 
 ## Fetch flow
@@ -74,16 +76,16 @@ A `FetchError` becomes `error.html` with status 502. Any other exception becomes
 flowchart TD
     A[fetch_snapshot] --> B[list_owned_repos: /user/repos affiliation=owner]
     B --> C[skip forks/archived unless flagged]
-    C --> D[per repo, 8 at a time: /repos/o/n/dependabot/alerts state=open]
+    C --> D[per repo, 8 at a time: /repos/o/n/dependabot/alerts state=open, then state=fixed,dismissed,auto_dismissed]
     D --> E{result}
-    E -->|ok| F[RepoResult ok + alerts]
+    E -->|ok| F[RepoResult ok + alerts + closed]
     E -->|FetchError| G[RepoResult with status + message]
     F --> H[Snapshot sorted by repo, fetched_at UTC]
     G --> H
 ```
 
 - `GitHubClient._get` and `_post_query` (one shared `_request` path) are the only methods that send HTTP. `_post_query` only posts the constant `FIX_QUERY` to `/graphql` ([ADR 0010](../adr/0010-read-only-graphql.md)). Pages are capped at 50 per listing; 100 items per page.
-- `fetch_repo_alerts` never raises: one bad repo never breaks the page. After REST succeeds it calls `fetch_fix_failures` (GraphQL, cursor-paginated) and merges `FixStatus` by alert number; any GraphQL failure leaves that repo's alerts `unknown` and never fails the repo. Repos with no alerts skip the call.
+- `fetch_repo_alerts` never raises: one bad repo never breaks the page. After REST succeeds it calls `fetch_fix_failures` (GraphQL, cursor-paginated) and merges `FixStatus` by alert number; any GraphQL failure leaves that repo's alerts `unknown` and never fails the repo. Repos with no alerts skip the call. Then it calls `fetch_closed_alerts` (a second REST GET, `state=fixed,dismissed,auto_dismissed`) in its own try: any failure gives `closed=()` and `closed_ok=False` on the `RepoResult` and never fails the repo ([ADR 0011](../adr/0011-closed-alert-history.md)).
 - After a rate limit, `GitHubClient.rate_limited` is sticky and remaining repos get `rate_limited` without further requests. Any 403 carrying `retry-after` counts as a rate limit (GitHub uses it for secondary limits), so the run halts rather than keep hitting the API.
 - A listing failure (for example a bad token on `/user/repos`) raises `FetchError` and the whole page shows the error.
 

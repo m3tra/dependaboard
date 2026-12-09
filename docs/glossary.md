@@ -1,6 +1,6 @@
 # Glossary
 
-- **Alert**: one open Dependabot finding for a dependency in a repo (`models.Alert`). Only `state=open` is fetched.
+- **Alert**: one open Dependabot finding for a dependency in a repo (`models.Alert`). Only `state=open` is fetched for the alert list; fixed and dismissed alerts are fetched separately as `ClosedAlert`s for the trend chart only.
 - **Advisory / GHSA**: the published vulnerability record (GitHub Security Advisory, id `GHSA-xxxx-xxxx-xxxx`) that an alert refers to.
 - **CSP**: Content-Security-Policy header limiting what the browser may load. Here: same-origin only, no inline script or style.
 - **CSRF**: cross-site request forgery. A foreign page making your browser POST to `/refresh`. Blocked by an Origin check.
