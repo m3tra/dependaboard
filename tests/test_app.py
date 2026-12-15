@@ -172,8 +172,12 @@ def test_snapshot_cached_across_loads(client: TestClient, stub: Stub) -> None:
     assert stub.calls == 1
 
 
-def test_refresh_refetches_and_redirects(client: TestClient, stub: Stub) -> None:
+def test_refresh_refetches_and_redirects(snapshot: Snapshot) -> None:
+    stub, now = Stub(snapshot), [FETCHED_AT]
+    app = create_app(stub, Settings(port=8000), clock=lambda: now[0])
+    client = TestClient(app, base_url=BASE_URL)
     client.get("/")
+    now[0] += timedelta(minutes=1)
     response = client.post(
         "/refresh", headers={"Origin": BASE_URL}, follow_redirects=False
     )
@@ -1171,7 +1175,7 @@ def test_fetched_time_is_shown_in_utc() -> None:
     plus_two = timezone(timedelta(hours=2))
     snap = Snapshot((), datetime(2026, 12, 1, 12, 30, tzinfo=plus_two))
     client, _ = build_client(snap)
-    assert "fetched 10:30 UTC" in client.get("/").text
+    assert "fetched 2026-12-01 10:30 UTC" in client.get("/").text
 
 
 def _request(headers: dict[str, str]) -> Request:
@@ -1278,8 +1282,10 @@ async def test_cancel_stops_running_fetch_and_keeps_old_snapshot(
             await gate.wait()
         return snapshot
 
-    cache = SnapshotCache(fetcher)
+    now = [FETCHED_AT]
+    cache = SnapshotCache(fetcher, clock=lambda: now[0])
     await cache.refresh()
+    now[0] += timedelta(minutes=1)
     cache.start_refresh()
     await asyncio.sleep(0)
     assert cache.cancel() is True
@@ -2183,3 +2189,62 @@ def test_static_filters_js_served(client: TestClient) -> None:
     response = client.get("/static/filters.js")
     assert response.status_code == 200
     assert "javascript" in response.headers["content-type"]
+
+
+# --- cache expiry and refresh limit --------------------------------------
+
+
+def test_refresh_within_a_minute_is_refused(client: TestClient, stub: Stub) -> None:
+    client.get("/")
+    headers = {"Origin": BASE_URL}
+    page = client.post("/refresh", headers=headers, follow_redirects=False)
+    started = client.post("/refresh/start", headers=headers)
+    for response in (page, started):
+        assert response.status_code == 429
+        assert 0 < int(response.headers["retry-after"]) <= 60
+    assert "once a minute" in page.text
+    assert started.json()["retry_after"] == int(started.headers["retry-after"])
+    assert stub.calls == 1
+
+
+async def test_expired_page_shows_old_data_and_follows_the_refresh(
+    snapshot: Snapshot,
+) -> None:
+    gate, now = Gate(snapshot), [FETCHED_AT]
+    gate.release.set()
+    app = create_app(gate, Settings(port=8000), clock=lambda: now[0])
+    async with await _async_client(app) as client:
+        fresh = await client.get("/")
+        assert "data-resume" not in fresh.text
+        gate.release.clear()
+        now[0] += timedelta(minutes=5)
+        expired = await client.get("/")
+        assert "requests" in expired.text
+        region = re.search(r'<div id="refresh-status"[^>]*>', expired.text)
+        assert region
+        assert 'data-resume="true"' in region[0]
+        assert "hidden" not in region[0]
+        gate.release.set()
+        await app.state.cache.refresh()
+        assert "data-resume" not in (await client.get("/")).text
+        assert gate.calls == 2
+
+
+async def test_failed_background_refresh_is_reported_above_old_data(
+    snapshot: Snapshot,
+) -> None:
+    stub, now = Stub(snapshot), [FETCHED_AT]
+    app = create_app(stub, Settings(port=8000), clock=lambda: now[0])
+    async with await _async_client(app) as client:
+        assert "Last refresh failed" not in (await client.get("/")).text
+        stub.outcome = FetchError(RepoStatus.ERROR, "timed <out>")
+        now[0] += timedelta(minutes=5)
+        await client.get("/")
+        for _ in range(5):
+            await asyncio.sleep(0)
+        shown = await client.get("/")
+    assert shown.status_code == 200
+    assert "Last refresh failed: timed &lt;out&gt;" in shown.text
+    assert "requests" in shown.text
+    assert "data-resume" not in shown.text
+    assert stub.calls == 2

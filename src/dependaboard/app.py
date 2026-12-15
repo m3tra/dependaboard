@@ -1,6 +1,5 @@
 """FastAPI app: snapshot cache, routes and server-rendered templates."""
 
-import asyncio
 import contextlib
 import logging
 import time
@@ -24,8 +23,16 @@ from jinja2 import Environment, PackageLoader
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import Receive, Scope, Send
 
+from dependaboard.cache import (
+    GENERIC_ERROR,
+    RefreshCancelled,
+    RefreshLimited,
+    SnapshotCache,
+    traceback_logged,
+)
 from dependaboard.github import Fetcher, FetchError, Progress
 from dependaboard.models import RepoStatus, Snapshot, safe_repo_settings_url
+from dependaboard.store import SnapshotStore
 from dependaboard.view import (
     SortKey,
     affected_repo_count,
@@ -57,7 +64,6 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-store",
 }
-GENERIC_ERROR = "Something went wrong. Check the server logs."
 log = logging.getLogger("dependaboard")
 http_log = logging.getLogger("dependaboard.http")
 STATIC_DIR = Path(__file__).parent / "static"
@@ -111,139 +117,6 @@ def is_same_origin(request: Request, settings: Settings) -> bool:
     if referer is None:
         return False
     return _origin_of(referer) in settings.allowed_origins
-
-
-class RefreshCancelled(Exception):
-    """The shared fetch was cancelled by the user while a caller waited on it."""
-
-
-class SnapshotCache:
-    """Holds the latest snapshot; concurrent refreshes collapse into one fetch."""
-
-    def __init__(self, fetcher: Fetcher, progress: Progress | None = None) -> None:
-        self._fetcher = fetcher
-        self._snapshot: Snapshot | None = None
-        self._inflight: asyncio.Task[Snapshot] | None = None
-        # Outcome of a fetch nobody was waiting on (loading page, background
-        # refresh); shown once on the next page load, then forgotten.
-        self._failure: Exception | None = None
-        self.progress = progress if progress is not None else Progress()
-        self.state = "idle"
-        self.message = ""
-
-    @property
-    def snapshot(self) -> Snapshot | None:
-        return self._snapshot
-
-    async def get(self) -> Snapshot:
-        if self._snapshot is not None:
-            return self._snapshot
-        return await self.refresh()
-
-    async def get_within(self, seconds: float) -> Snapshot | None:
-        """Snapshot if it is ready (or arrives within `seconds`), else None.
-
-        Giving up waiting does not stop the fetch; it keeps running in the background.
-        """
-        if self._snapshot is not None:
-            return self._snapshot
-        try:
-            return await asyncio.wait_for(self.refresh(), seconds)
-        except TimeoutError:
-            return None
-
-    def take_failure(self) -> Exception | None:
-        """Return and forget the stored outcome of an unwatched failed fetch."""
-        failure, self._failure = self._failure, None
-        return failure
-
-    async def _fetch(self) -> Snapshot:
-        """The one real fetch; every caller path goes through here."""
-        try:
-            self._snapshot = await self._fetcher()
-        except FetchError as err:
-            log.warning("Refresh failed: %s", err.status.value)
-            self.state, self.message = "error", err.message
-            self._failure = err
-            raise
-        except asyncio.CancelledError:
-            # A newer fetch may already own the state; only the current one reports.
-            if asyncio.current_task() is self._inflight:
-                self.state, self.message = "cancelled", ""
-            raise
-        except Exception as exc:
-            log.exception("Refresh crashed")
-            _mark_traceback_logged(exc)  # the 500 handler must not log it again
-            self.state, self.message = "error", GENERIC_ERROR
-            self._failure = FetchError(RepoStatus.ERROR, GENERIC_ERROR)
-            raise
-        self.state = "done"
-        return self._snapshot
-
-    def _ensure_fetch(self) -> asyncio.Task[Snapshot]:
-        """Return the running fetch, starting one if none is running."""
-        task = self._inflight
-        if task is None or task.done():
-            self.state, self.message = "running", ""
-            self._failure = None
-            self.progress.reset(0)
-            task = asyncio.create_task(self._fetch())
-            # Mark the error retrieved even if every waiter was cancelled.
-            task.add_done_callback(lambda t: t.cancelled() or t.exception())
-            self._inflight = task
-        return task
-
-    async def refresh(self) -> Snapshot:
-        """Fetch once; callers that arrive mid-fetch share its result or error."""
-        task = self._ensure_fetch()
-        try:
-            # shield: cancelling one waiter must not cancel the shared fetch.
-            return await asyncio.shield(task)
-        except Exception:
-            self._failure = None  # delivered to this caller; nothing to show later
-            raise
-        except asyncio.CancelledError:
-            # Fetch cancelled under a live waiter: report it. A cancelled waiter
-            # (its own task is being cancelled) must keep propagating.
-            current = asyncio.current_task()
-            if task.cancelled() and not (current and current.cancelling()):
-                self._failure = None
-                raise RefreshCancelled from None
-            raise
-
-    def start_refresh(self) -> None:
-        """Start a fetch in the background; a running one is not restarted."""
-        self._ensure_fetch()
-
-    def cancel(self) -> bool:
-        """Cancel the running fetch, if any; the previous snapshot is kept."""
-        task = self._inflight
-        if task is None or task.done():
-            return False
-        self.state, self.message = "cancelled", ""
-        self._failure = RefreshCancelled()
-        task.cancel()
-        # Detach now so a refresh started right away gets a fresh fetch instead of
-        # joining this dying one.
-        self._inflight = None
-        return True
-
-    async def aclose(self) -> None:
-        """Cancel a running fetch (app shutdown)."""
-        task = self._inflight
-        if task is None or task.done():
-            return
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
-
-    def status(self) -> dict[str, object]:
-        return {
-            "state": self.state,
-            "done": self.progress.done,
-            "total": self.progress.total,
-            "message": self.message,
-        }
 
 
 def _index_context(
@@ -327,13 +200,24 @@ async def add_security_headers(request: Request, call_next: Handler) -> Response
     return response
 
 
+def _retry_headers(limited: RefreshLimited) -> dict[str, str]:
+    return {"Retry-After": str(limited.retry_after)}
+
+
 def _add_progress_routes(app: FastAPI, settings: Settings) -> None:
     @app.post("/refresh/start")
     async def refresh_start(request: Request) -> Response:
         if not is_same_origin(request, settings):
             log.warning("Rejected cross-origin POST %r", request.url.path)
             return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
-        app.state.cache.start_refresh()
+        try:
+            app.state.cache.start_refresh()
+        except RefreshLimited as limited:
+            return JSONResponse(
+                {"retry_after": limited.retry_after},
+                status_code=HTTPStatus.TOO_MANY_REQUESTS,
+                headers=_retry_headers(limited),
+            )
         return JSONResponse(app.state.cache.status(), status_code=HTTPStatus.ACCEPTED)
 
     @app.post("/refresh/cancel")
@@ -382,6 +266,26 @@ def _failure_page(
     )
 
 
+def _limited_page(
+    templates: Jinja2Templates, request: Request, limited: RefreshLimited
+) -> Response:
+    return templates.TemplateResponse(
+        request,
+        "error.html",
+        {
+            "heading": "Refreshed a moment ago",
+            "message": (
+                "Refresh is limited to once a minute. "
+                f"Try again in {limited.retry_after} s."
+            ),
+            "hint": "",
+            "back": True,
+        },
+        status_code=HTTPStatus.TOO_MANY_REQUESTS,
+        headers=_retry_headers(limited),
+    )
+
+
 def _add_page_routes(
     app: FastAPI,
     settings: Settings,
@@ -397,9 +301,12 @@ def _add_page_routes(
             return _failure_page(templates, request, failure)
         if snapshot is None:
             return templates.TemplateResponse(request, "loading.html", {})
-        return templates.TemplateResponse(
-            request, "index.html", _index_context(snapshot, request, clock())
-        )
+        cache = app.state.cache
+        context = _index_context(snapshot, request, clock()) | {
+            "refreshing": cache.state == "running",
+            "refresh_error": cache.message if cache.state == "error" else "",
+        }
+        return templates.TemplateResponse(request, "index.html", context)
 
     @app.post("/refresh")
     async def refresh(request: Request) -> Response:
@@ -410,21 +317,14 @@ def _add_page_routes(
             await app.state.cache.refresh()
         except FetchError as err:
             return _failure_page(templates, request, err)
+        except RefreshLimited as limited:
+            return _limited_page(templates, request, limited)
         except RefreshCancelled:
             pass  # cancelled by the user: just go back to the page
         return RedirectResponse("/", status_code=HTTPStatus.SEE_OTHER)
 
 
 _LOGGED_KEY = "dependaboard.logged"
-_TRACEBACK_LOGGED = "_dependaboard_traceback_logged"
-
-
-def _mark_traceback_logged(exc: BaseException) -> None:
-    setattr(exc, _TRACEBACK_LOGGED, True)
-
-
-def _traceback_logged(exc: BaseException) -> bool:
-    return getattr(exc, _TRACEBACK_LOGGED, False) is True
 
 
 class _App(FastAPI):
@@ -448,8 +348,9 @@ def create_app(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     progress: Progress | None = None,
     first_load_wait: float = FIRST_LOAD_WAIT_SECONDS,
+    store: SnapshotStore | None = None,
 ) -> FastAPI:
-    cache = SnapshotCache(fetcher, progress)
+    cache = SnapshotCache(fetcher, progress, clock, store=store)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -470,7 +371,7 @@ def create_app(
 
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception) -> Response:
-        if not _traceback_logged(exc):
+        if not traceback_logged(exc):
             log.exception("Unhandled error", exc_info=exc)
         request.scope[_LOGGED_KEY] = True
         response = templates.TemplateResponse(

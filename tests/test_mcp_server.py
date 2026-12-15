@@ -1,0 +1,282 @@
+"""MCP tools, driven through a real in-memory MCP client."""
+
+import json
+import os
+import sys
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from mcp import Client, StdioServerParameters
+
+from dependaboard.cache import SnapshotCache
+from dependaboard.github import FetchError
+from dependaboard.mcp_server import create_mcp_server
+from dependaboard.models import (
+    Alert,
+    FixFailure,
+    FixStatus,
+    RateLimit,
+    RateLimitSource,
+    RepoResult,
+    RepoStatus,
+    Severity,
+    Snapshot,
+)
+
+NOW = datetime(2026, 12, 1, tzinfo=UTC)
+
+
+def alert(**overrides: object) -> Alert:
+    data: dict = {
+        "repo": "me/app",
+        "number": 1,
+        "package": "requests",
+        "ecosystem": "pip",
+        "severity": Severity.HIGH,
+        "summary": "Bad thing",
+        "ghsa_id": "GHSA-xxxx-yyyy-zzzz",
+        "manifest_path": "requirements.txt",
+        "created_at": NOW - timedelta(days=10),
+        "patched_version": "2.32.0",
+        "html_url": "https://github.com/me/app/security/dependabot/1",
+        "fix_status": FixStatus.OK,
+    }
+    data.update(overrides)
+    return Alert(**data)
+
+
+ALERTS = (
+    alert(),
+    alert(number=2, severity=Severity.CRITICAL, scope="development"),
+    alert(number=3, severity=Severity.LOW, ecosystem="npm", relationship="transitive"),
+)
+HEALTHY = Snapshot((RepoResult("me/app", RepoStatus.OK, ALERTS),), NOW)
+
+
+class Harness:
+    def __init__(self, *outcomes: Snapshot | Exception) -> None:
+        self.outcomes = list(outcomes)
+        self.calls = 0
+        self.now = NOW
+        self.cache = SnapshotCache(self.fetch, clock=lambda: self.now)
+        self.server = create_mcp_server(self.cache, clock=lambda: self.now)
+
+    async def fetch(self) -> Snapshot:
+        outcome = self.outcomes[min(self.calls, len(self.outcomes) - 1)]
+        self.calls += 1
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    async def ok(self, tool: str, **arguments: object) -> dict:
+        async with Client(self.server) as client:
+            result = await client.call_tool(tool, arguments)
+        assert not result.is_error, result.content
+        assert isinstance(result.structured_content, dict)
+        return result.structured_content
+
+    async def error(self, tool: str, **arguments: object) -> str:
+        async with Client(self.server) as client:
+            result = await client.call_tool(tool, arguments)
+        assert result.is_error
+        return json.dumps([c.model_dump(mode="json") for c in result.content])
+
+
+async def test_tools_are_listed_as_read_only() -> None:
+    async with Client(Harness(HEALTHY).server) as client:
+        tools = (await client.list_tools()).tools
+    assert {t.name for t in tools} == {
+        "get_alert_summary",
+        "list_alerts",
+        "refresh_alerts",
+    }
+    for tool in tools:
+        assert tool.annotations is not None
+        assert tool.annotations.read_only_hint is True
+
+
+async def test_summary_counts() -> None:
+    out = await Harness(HEALTHY).ok("get_alert_summary")
+    assert out["total_open"] == 3
+    assert out["by_severity"] == {
+        "critical": 1,
+        "high": 1,
+        "medium": 0,
+        "low": 1,
+        "unknown": 0,
+    }
+    assert out["by_ecosystem"] == {"npm": 1, "pip": 2}
+    assert out["by_repo"] == {"me/app": 3}
+    assert out["data"]["complete"] is True
+    assert out["data"]["fetched_at"] == NOW.isoformat()
+
+
+async def test_partial_data_is_never_reported_as_complete() -> None:
+    snapshot = Snapshot(
+        (
+            RepoResult("me/bad", RepoStatus.FORBIDDEN, (), "Token lacks access"),
+            RepoResult("me/off", RepoStatus.ALERTS_DISABLED),
+        ),
+        NOW,
+        (RateLimit(RateLimitSource.GRAPHQL),),
+    )
+    out = await Harness(snapshot).ok("list_alerts")
+    assert out["alerts"] == []
+    data = out["data"]
+    assert data["complete"] is False
+    assert data["problem_repos"] == [
+        {"repo": "me/bad", "status": "forbidden", "message": "Token lacks access"}
+    ]
+    assert data["alerts_disabled_repos"] == ["me/off"]
+    assert data["rate_limited"] == ["graphql"]
+
+
+async def test_alerts_disabled_alone_is_not_complete() -> None:
+    snapshot = Snapshot((RepoResult("me/off", RepoStatus.ALERTS_DISABLED),), NOW)
+    out = await Harness(snapshot).ok("get_alert_summary")
+    assert out["data"]["complete"] is False
+
+
+async def test_list_returns_alert_fields_worst_first() -> None:
+    out = await Harness(HEALTHY).ok("list_alerts")
+    assert [a["number"] for a in out["alerts"]] == [2, 1, 3]
+    assert out["alerts"][1] == {
+        "repo": "me/app",
+        "number": 1,
+        "package": "requests",
+        "ecosystem": "pip",
+        "severity": "high",
+        "summary": None,
+        "ghsa_id": "GHSA-xxxx-yyyy-zzzz",
+        "manifest_path": "requirements.txt",
+        "patched_version": "2.32.0",
+        "created_at": (NOW - timedelta(days=10)).isoformat(),
+        "age_days": 10,
+        "scope": None,
+        "relationship": None,
+        "epss_percent": None,
+        "cvss": None,
+        "dependabot_fix": "ok",
+        "dependabot_fix_error": None,
+        "url": "https://github.com/me/app/security/dependabot/1",
+    }
+
+
+@pytest.mark.parametrize(
+    ("arguments", "numbers"),
+    [
+        ({"severity": "critical"}, [2]),
+        ({"ecosystem": "NPM"}, [3]),
+        ({"repo": "ME/App"}, [2, 1, 3]),
+        ({"include_dev": False}, [1, 3]),
+        ({"include_transitive": False}, [2, 1]),
+        ({"descending": False}, [3, 1, 2]),
+    ],
+)
+async def test_list_filters(arguments: dict, numbers: list[int]) -> None:
+    out = await Harness(HEALTHY).ok("list_alerts", **arguments)
+    assert [a["number"] for a in out["alerts"]] == numbers
+    assert out["total_matching"] == len(numbers)
+
+
+async def test_list_pages() -> None:
+    harness = Harness(HEALTHY)
+    first = await harness.ok("list_alerts", limit=2)
+    assert ([a["number"] for a in first["alerts"]], first["next_offset"]) == ([2, 1], 2)
+    rest = await harness.ok("list_alerts", limit=2, offset=2)
+    assert ([a["number"] for a in rest["alerts"]], rest["next_offset"]) == ([3], None)
+    assert first["total_matching"] == rest["total_matching"] == 3
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"repo": "me/typo"},
+        {"ecosystem": "cobol"},
+        {"severity": "urgent"},
+        {"limit": 0},
+        {"limit": 201},
+        {"offset": -1},
+    ],
+)
+async def test_bad_filters_are_errors_not_empty_lists(arguments: dict) -> None:
+    message = await Harness(HEALTHY).error("list_alerts", **arguments)
+    assert next(iter(arguments)) in message.lower()
+
+
+async def test_github_text_is_stripped_of_hidden_characters_and_bounded() -> None:
+    nasty = alert(
+        summary="a\u202eb\x00c\n" + "x" * 5000,
+        package="req\u200buests",
+        fix_status=FixStatus.FAILED,
+        fix_failure=FixFailure("No fix"),
+    )
+    snapshot = Snapshot((RepoResult("me/app", RepoStatus.OK, (nasty,)),), NOW)
+    out = await Harness(snapshot).ok("list_alerts", include_advisory_text=True)
+    (row,) = out["alerts"]
+    assert row["summary"].startswith("abc xxx")
+    assert len(row["summary"]) <= 500
+    assert row["package"] == "requests"
+    assert (row["dependabot_fix"], row["dependabot_fix_error"]) == ("failed", "No fix")
+
+
+async def test_advisory_text_is_left_out_unless_asked_for() -> None:
+    harness = Harness(HEALTHY)
+    default = await harness.ok("list_alerts")
+    assert "Bad thing" not in json.dumps(default)
+    asked = await harness.ok("list_alerts", include_advisory_text=True)
+    assert {a["summary"] for a in asked["alerts"]} == {"Bad thing"}
+
+
+async def test_tools_share_the_cache_and_refetch_after_five_minutes() -> None:
+    harness = Harness(HEALTHY)
+    await harness.ok("get_alert_summary")
+    await harness.ok("list_alerts")
+    assert harness.calls == 1
+    harness.now += timedelta(minutes=5)
+    await harness.ok("list_alerts")
+    assert harness.calls == 2
+
+
+async def test_refresh_tool_is_limited_and_says_when_to_retry() -> None:
+    harness = Harness(HEALTHY)
+    first = await harness.ok("refresh_alerts")
+    assert (first["refreshed"], first["retry_after_seconds"]) == (True, 0)
+    harness.now += timedelta(seconds=15)
+    second = await harness.ok("refresh_alerts")
+    assert (second["refreshed"], second["retry_after_seconds"]) == (False, 45)
+    assert second["summary"]["total_open"] == 3
+    assert harness.calls == 1
+
+
+async def test_first_fetch_failure_is_a_readable_tool_error() -> None:
+    harness = Harness(FetchError(RepoStatus.FORBIDDEN, "Token rejected"))
+    for tool in ("get_alert_summary", "list_alerts", "refresh_alerts"):
+        assert "Token rejected" in await harness.error(tool)
+
+
+async def test_crash_details_do_not_reach_the_agent() -> None:
+    message = await Harness(RuntimeError("secret detail")).error("list_alerts")
+    assert "secret detail" not in message
+
+
+async def test_old_data_after_a_failed_refresh_is_marked() -> None:
+    harness = Harness(HEALTHY, FetchError(RepoStatus.ERROR, "timed out"))
+    await harness.ok("list_alerts")
+    harness.now += timedelta(minutes=5)
+    out = await harness.ok("list_alerts")
+    assert len(out["alerts"]) == 3
+    assert out["data"]["stale"] is True
+    assert out["data"]["last_refresh_error"] == "timed out"
+
+
+async def test_real_process_speaks_mcp_over_stdio(tmp_path) -> None:
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-c", "from dependaboard import main; main()", "mcp"],
+        env={**os.environ, "GITHUB_TOKEN": "not_a_real_token_for_tests"},
+        cwd=tmp_path,
+    )
+    async with Client(params) as client:
+        tools = (await client.list_tools()).tools
+    assert len(tools) == 3

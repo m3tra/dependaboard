@@ -2,7 +2,7 @@
 {% block title %}Dependabot alerts - dependaboard{% endblock %}
 {% block header_extra %}
 <div class="header-meta">
-  <p>{{ total_repos }} repos &middot; fetched {{ fetched_at.strftime("%H:%M UTC") }}</p>
+  <p>{{ total_repos }} repos &middot; fetched {{ fetched_at.strftime("%Y-%m-%d %H:%M UTC") }}</p>
   <form id="refresh-form" method="post" action="/refresh">
     <button type="submit">Refresh</button>
   </form>
@@ -13,11 +13,15 @@
 <th scope="col"{% if params.sort == key %} aria-sort="{{ 'descending' if params.desc else 'ascending' }}"{% endif %}><a class="sort" href="{{ sort_href(params, key) }}">{{ label }}</a></th>
 {% endmacro %}
 {% block content %}
-<div id="refresh-status" class="refresh-status" role="status" aria-live="polite" hidden>
+<div id="refresh-status" class="refresh-status" role="status" aria-live="polite"{% if refreshing %} data-resume="true"{% else %} hidden{% endif %}>
   <progress id="refresh-progress" class="refresh-progress" aria-labelledby="refresh-text" max="1" value="0"></progress>
-  <span id="refresh-text" class="refresh-text"></span>
-  <button type="button" id="refresh-cancel" class="refresh-cancel" hidden>Cancel</button>
+  <span id="refresh-text" class="refresh-text">{% if refreshing %}Refreshing&hellip;{% endif %}</span>
+  <button type="button" id="refresh-cancel" class="refresh-cancel"{% if not refreshing %} hidden{% endif %}>Cancel</button>
 </div>
+
+{% if refresh_error %}
+<p class="notice" role="status">Last refresh failed: {{ refresh_error }}. Showing data from {{ fetched_at.strftime("%Y-%m-%d %H:%M UTC") }}.</p>
+{% endif %}
 
 {% if rate_limit_banner %}
 <section class="panel panel-warn rate-limit-banner" aria-label="GitHub rate limit">

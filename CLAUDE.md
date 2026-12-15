@@ -22,9 +22,9 @@ CI (`.github/workflows/ci.yml`) runs ruff, ty and `pytest --cov`; `zizmor.yml` r
 
 ## Architecture
 
-Request path: `cli.main` resolves the token, builds a fetcher (`github.make_fetcher`), then `app.create_app(fetcher, ...)`, served by `server.GracefulServer` (a `uvicorn.Server` that cancels the in-flight fetch on shutdown). `app.SnapshotCache` holds one in-memory `Snapshot` and shares a single fetch task across first load, `POST /refresh`, and the progress/cancel endpoints. Nothing is persisted. Full diagrams: [docs/wiki/architecture.md](docs/wiki/architecture.md).
+Request path: `cli.main` resolves the token, builds a fetcher (`github.make_fetcher`), then `app.create_app(fetcher, ...)` (or, for `dependaboard mcp`, `mcp_server.create_mcp_server` on stdio), served by `server.GracefulServer` (a `uvicorn.Server` that cancels the in-flight fetch on shutdown). `cache.SnapshotCache` holds one in-memory `Snapshot`, expires it after 5 minutes, limits refreshes to one a minute (ADR 0016) and shares a single fetch task across first load, `POST /refresh`, and the progress/cancel endpoints. `store.SnapshotStore` saves the latest snapshot in `~/.cache/dependaboard/`, so restarts reuse it (ADR 0017); tests must pass `tmp_path`, never the real file. Full diagrams: [docs/wiki/architecture.md](docs/wiki/architecture.md).
 
-Layering: `view.py` and `models.py` are pure and import nothing from the rest. `app` uses `view`, `models` and `github`. `cli` wires everything.
+Layering: `view.py` and `models.py` are pure and import nothing from the rest. `app` and `mcp_server` use `cache`, `view`, `models` and `github`, never each other. `cli` wires everything.
 
 Non-obvious rules that span files:
 
@@ -33,6 +33,7 @@ Non-obvious rules that span files:
 - **API JSON is untrusted.** Parsers in `models.py` are tolerant and allow-list scope, relationship, EPSS (GitHub sends a 0-1 fraction, stored as percent) and CVSS. Fix-failure titles are stripped of control/format characters and capped at 200 chars. Links go through `safe_github_url`; repo names must match a strict regex before entering a URL path.
 - **Filtering and sorting are server-side GET links**, not JS. Query params are allow-listed in `view.parse_view_params`; unknown values are ignored. Sorting is done only by header links. `dev=0` / `transitive=0` hide those alerts, and only an exact `0` hides.
 - **Strict CSP, no inline anything.** Styles are in `static/style.css`, charts in `static/charts.js` (vendored, hash-pinned Chart.js). No `style=` attributes, no `|safe`, autoescape on. `tests/test_style.py` and `tests/test_app.py` guard this. `POST` routes check Origin/Sec-Fetch-Site; Host is restricted to localhost.
+- **MCP tools are read-only and never hide gaps.** Every result carries `data` (freshness, completeness, problem repos); unknown filter values are errors, unlike the web page; GitHub text goes through `clean_text` and a length cap. stdout is protocol-only: never print (ADR 0015).
 - **Token handling.** Read only by the app, from env, a `.env` file or `~/.config/dependaboard/.env` (never loaded into `os.environ`), or `gh auth token` as a warned fallback. `RedactingFormatter` scrubs it from logs. Never print it in checks or tests.
 - **An unhandled error logs one traceback.** `_App.__call__` swallows Starlette's re-raise after the 500 handler logged it; `_mark_traceback_logged` stops double logging of exceptions the fetch task already logged.
 

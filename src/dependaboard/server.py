@@ -5,7 +5,7 @@ import socket
 
 import uvicorn
 
-from dependaboard.app import SnapshotCache
+from dependaboard.cache import SnapshotCache
 
 log = logging.getLogger(__name__)
 

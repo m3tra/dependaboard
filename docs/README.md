@@ -5,6 +5,7 @@ Knowledge base for the developer and for agents. Start here.
 | Where | What |
 |---|---|
 | [wiki/architecture.md](wiki/architecture.md) | Module map, request and fetch flows, snapshot cache |
+| [wiki/mcp-server.md](wiki/mcp-server.md) | MCP server for agents: tools, data status, limits |
 | [wiki/setup-and-tokens.md](wiki/setup-and-tokens.md) | Install, fine-grained PAT, `.env`, per-user env file, `gh` fallback |
 | [wiki/development.md](wiki/development.md) | Pre-commit, tests, coverage gate, updating Chart.js |
 | [wiki/security-model.md](wiki/security-model.md) | Threat model summary |

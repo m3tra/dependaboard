@@ -270,3 +270,54 @@ def test_main_does_not_swallow_other_errors(fakes, monkeypatch):
     monkeypatch.setattr("dependaboard.cli.GracefulServer", Broken)
     with pytest.raises(_ServerCrash):
         cli.main(["--no-browser"])
+
+
+def test_mcp_command_runs_stdio_server_without_web_server(fakes, monkeypatch):
+    runs = []
+
+    class FakeMcp:
+        def run(self, transport):
+            runs.append(transport)
+
+    def fake_create(cache):
+        assert isinstance(cache, SnapshotCache)
+        return FakeMcp()
+
+    monkeypatch.setattr("dependaboard.cli.create_mcp_server", fake_create)
+    assert cli.main(["mcp", "--env-file", "x.env"]) == 0
+    assert runs == ["stdio"]
+    assert fakes.resolve == [{"env_file": Path("x.env")}]
+    assert (fakes.run, fakes.open) == ([], [])
+
+
+def test_mcp_command_auth_failure_keeps_stdout_clean(fakes, capsys):
+    fakes.err = AuthError("no token anywhere")
+    assert cli.main(["mcp"]) == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "no token anywhere" in err
+
+
+@pytest.mark.parametrize("command", ["serve", "mcp"])
+def test_both_commands_use_the_saved_snapshot(fakes, monkeypatch, command):
+    made, used = [], []
+
+    def fake_make_store(token, forks, archived):
+        made.append((token, forks, archived))
+        return "the store"
+
+    class SpyCache(SnapshotCache):
+        def __init__(self, *args, store=None, **kwargs):
+            super().__init__(*args, **kwargs)
+            used.append(store)
+
+    monkeypatch.setattr("dependaboard.cli.make_store", fake_make_store)
+    monkeypatch.setattr("dependaboard.cli.SnapshotCache", SpyCache)
+    monkeypatch.setattr("dependaboard.app.SnapshotCache", SpyCache)
+    monkeypatch.setattr(
+        "dependaboard.cli.create_mcp_server",
+        lambda cache: SimpleNamespace(run=lambda transport: None),
+    )
+    assert cli.main([command, "--no-browser", "--include-forks"]) == 0
+    assert made == [("tok_abc", True, False)]
+    assert used == ["the store"]

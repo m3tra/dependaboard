@@ -4,12 +4,14 @@ Full control-to-OWASP mapping: [ADR 0002](../adr/0002-security-posture.md).
 
 ## Assets
 - The GitHub token (read access to alert data).
+- The saved snapshot (`~/.cache/dependaboard/snapshot.json`): private repo names and their open vulnerabilities in plain text, owner-only on POSIX. It holds a hash of the token, never the token.
 - The user's local session: other sites must not drive the app.
 
 ## Trust boundaries
 - **GitHub JSON**: untrusted. Parsed tolerantly; malformed alerts are skipped. Links are only rendered under `https://github.com/`.
 - **Browser requests**: untrusted. Host header checked (DNS rebinding), query params allow-listed, `POST /refresh` needs same origin.
 - **Pagination URLs**: untrusted. Followed only to `https://api.github.com` (SSRF guard).
+- **Agent (MCP)**: gets GitHub text, which an advisory author can write. Hidden characters are removed, length is bounded and the server instructions declare it untrusted. Advisory summaries are left out unless asked for. Even so, prompt injection cannot be ruled out. The tools here can only read; what else the agent may do is up to its own setup.
 - **Local user**: trusted. Anyone with local shell access can read the token anyway.
 
 ## Key controls

@@ -12,10 +12,13 @@
 | `models.py` | `Alert`, `ClosedAlert`, `Repo`, `RepoResult`, `Snapshot`, `Severity`, `RepoStatus`, tolerant parsers |
 | `view.py` | Pure logic: allow-listed query params, filter, sort, counts, `chart_data`, `trend_data`; link helpers `to_query`, `severity_href`, `sort_href`; `affected_repo_count` |
 | `server.py` | `GracefulServer`: cancels the running fetch when shutdown starts |
-| `app.py` | `create_app`, `SnapshotCache`, CSRF check, middleware, routes |
+| `cache.py` | `SnapshotCache`: one shared fetch, 5-minute expiry, one-minute refresh limit |
+| `store.py` | `SnapshotStore`, `make_store`: last snapshot on disk |
+| `mcp_server.py` | `create_mcp_server`: read-only MCP tools ([MCP server](mcp-server.md)) |
+| `app.py` | `create_app`, CSRF check, middleware, routes |
 | `templates/`, `static/` | `index.html`, `error.html`, `base.html`; `style.css`, `charts.js`, `filters.js`, `refresh.js`, vendored Chart.js |
 
-Dependency direction: `cli` to `app` and `github`; `app` to `view`, `models`, `github` (for `Fetcher`, `FetchError`). `view` and `models` import nothing from the rest.
+Dependency direction: `cli` to `app`, `mcp_server`, `cache` and `github`; `app` and `mcp_server` to `cache`, `view`, `models`, `github` (neither imports the other); `cache` to `github`, `models` and `store`; `store` to `models`. `view` and `models` import nothing from the rest.
 
 ## Startup
 
@@ -26,7 +29,8 @@ flowchart LR
     C -->|AuthError| X[exit 2]
     C --> D[redactor.add_secret]
     D --> E[make_fetcher]
-    E --> F[create_app]
+    E -->|mcp| M[create_mcp_server: stdio]
+    E -->|serve| F[create_app]
     F --> G[Thread: open browser once the server is bound]
     F --> H[uvicorn.run 127.0.0.1]
 ```
@@ -46,6 +50,7 @@ sequenceDiagram
     R->>S: get()
     alt cached
         S-->>R: Snapshot
+        S->>G: fetcher() in background if older than 5 min
     else first load
         S->>G: fetcher()
         G-->>S: Snapshot
@@ -98,7 +103,7 @@ flowchart TD
 
 ## Snapshot cache
 
-`SnapshotCache` keeps one `Snapshot` in memory. `get()` returns it, or fetches on first use. `refresh()` runs one shared fetch task: callers that arrive while it is running await the same task (shielded, so cancelling one caller does not cancel the fetch) and get the same snapshot or the same error instead of fetching again. `aclose()` cancels it on shutdown. Nothing is persisted.
+`SnapshotCache` keeps one `Snapshot` in memory and a copy on disk (`SnapshotStore`, `~/.cache/dependaboard/snapshot.json`). When memory is empty or expired it takes a newer saved copy before fetching, so a restart within 5 minutes does not fetch ([ADR 0017](../adr/0017-snapshot-saved-on-disk.md)). It expires after 5 minutes (`SNAPSHOT_TTL`), checked on read. `get()` (MCP) returns it, or waits for a fetch when it is missing or expired. `get_within()` (web page) returns an expired one at once and starts a background fetch; `index.html` then sets `data-resume` so `refresh.js` follows it and reloads, and `filters.js` loads the full page instead of swapping. If the fetch fails, the old snapshot stays and the page shows "Last refresh failed". With data present, a fetch may start at most once a minute after the last attempt ended (`MIN_REFRESH_INTERVAL`); otherwise `RefreshLimited` is raised, which the routes answer with 429 and `Retry-After` ([ADR 0016](../adr/0016-cache-expiry-and-refresh-limit.md)). `refresh()` runs one shared fetch task: callers that arrive while it is running await the same task (shielded, so cancelling one caller does not cancel the fetch) and get the same snapshot or the same error instead of fetching again. `aclose()` cancels it on shutdown.
 
 ## Refresh progress
 `SnapshotCache` runs one shared fetch for every path (first load, `POST /refresh`, `POST /refresh/start`) and exposes `GET /refresh/status` (`state` idle, running, done, error or cancelled, plus `done`, `total`, `message`). `POST /refresh/cancel` cancels it and keeps the old snapshot. A first load that takes over 1 s returns `loading.html`, which resumes polling and reloads when done ([ADR 0009](../adr/0009-first-load-progress-and-cancel.md)). `github.Progress` is fed by `fetch_snapshot` and shared with the app by `cli.main`. `static/refresh.js` polls the status and reloads when done ([ADR 0008](../adr/0008-refresh-progress-polling.md)). The coverage strip (legend and bar) sits in the top stats area; the On/Off lists live in a "Coverage details" panel below.

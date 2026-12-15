@@ -8,8 +8,9 @@
   const region = document.getElementById("refresh-status");
   const bar = document.getElementById("refresh-progress");
   const text = document.getElementById("refresh-text");
-  // The loading page has no form: the server already started the fetch, so the
-  // script only follows it and reloads, letting the server show the outcome.
+  // The loading page (no form) and a dashboard whose data expired: the server
+  // already started the fetch, so the script only follows it and reloads, letting
+  // the server show the outcome.
   const resume = Boolean(region && region.dataset && region.dataset.resume === "true");
   if (!window.fetch || !region || !bar || !text || (!form && !resume)) {
     return;
@@ -55,7 +56,7 @@
     const done = Number(status.done) || 0;
     bar.max = Math.max(total, 1);
     bar.value = Math.min(done, bar.max);
-    const label = resume ? "Loading" : "Refreshing";
+    const label = resume && !form ? "Loading" : "Refreshing";
     show(total > 0 ? label + ": " + done + " / " + total + " repos" : label + "…");
   }
 
@@ -136,10 +137,17 @@
     window
       .fetch("/refresh/start", { method: "POST", headers: { Accept: "application/json" } })
       .then(function (response) {
+        if (response.status === 429) {
+          return response.json().then(function (body) {
+            const wait = Number(body.retry_after) || 60;
+            fail("Refresh is limited to once a minute. Try again in " + wait + " s.");
+          });
+        }
         if (response.status !== 202) {
           throw new Error("start " + response.status);
         }
         poll(0);
+        return undefined;
       })
       .catch(function () {
         fail("Refresh failed, check the server");

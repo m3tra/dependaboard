@@ -16,5 +16,5 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 ## v2 ideas
 - Reachability: REST alerts now carry a `reachability` verdict (is a vulnerable function reachable from the repo's code). Show it as another risk signal. GitHub exposes no timestamp for failed Dependabot fixes, so "how long ago" stays unavailable.
 - Dismiss action (needs a write token and a new ADR; v1 is read-only per ADR 0001).
-- Trend history across restarts: the trend is rebuilt from GitHub's closed alerts each fetch; persisting snapshots would add history for reopened alerts.
+- Trend history across restarts: the trend is rebuilt from GitHub's closed alerts each fetch; keeping more than the latest snapshot would add history for reopened alerts.
 - Organization repos and repos where the user is a collaborator.

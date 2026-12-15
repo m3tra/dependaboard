@@ -5,6 +5,7 @@
   // the page keeps its scroll position. Without JS they stay plain GET links and
   // a form, and any unexpected response falls back to a normal navigation.
   const LIVE_ID = "live";
+  const STATUS_ID = "refresh-status";
   if (!window.fetch || !window.DOMParser || !document.getElementById(LIVE_ID)) {
     return;
   }
@@ -20,12 +21,22 @@
     window.location.assign(url);
   }
 
+  // The data expired and the server began a refresh this page is not following.
+  function refreshBegan(parsed) {
+    const next = parsed.getElementById(STATUS_ID);
+    const current = document.getElementById(STATUS_ID);
+    return Boolean(
+      next && next.dataset && next.dataset.resume === "true" && current && current.hidden
+    );
+  }
+
   function swap(html, url) {
     const parsed = new window.DOMParser().parseFromString(html, "text/html");
     const next = parsed.getElementById(LIVE_ID);
     const current = document.getElementById(LIVE_ID);
-    if (!next || !current) {
-      // Loading page, error page or anything else without the region.
+    if (!next || !current || refreshBegan(parsed)) {
+      // Loading page, error page, anything else without the region, or a page
+      // that must be loaded in full to follow the refresh.
       fallback(url);
       return;
     }

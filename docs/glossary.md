@@ -8,6 +8,7 @@
 - **Ecosystem**: package manager namespace of an alert, for example `pip`, `npm`, `rust`.
 - **Fetcher**: async callable returning a `Snapshot` (`github.make_fetcher`). Injected into the app, so tests use a stub.
 - **Fine-grained PAT**: GitHub personal access token scoped to chosen repos and permissions. Preferred over classic tokens.
+- **MCP**: Model Context Protocol, how an agent calls tools. `dependaboard mcp` is an MCP server on stdin/stdout.
 - **Manifest**: the file declaring the vulnerable dependency (for example `requirements.txt`).
 - **Repo status** (`models.RepoStatus`):
   - `ok`: alerts fetched.
@@ -16,6 +17,7 @@
   - `rate_limited`: GitHub rate limit hit; remaining repos are skipped.
   - `error`: timeout, network failure, unexpected response or other HTTP error.
 - **Secondary rate limit**: GitHub's abuse throttle on rapid or concurrent requests, reported as 403/429 with a message or `retry-after` header.
+- **Stale**: a snapshot older than 5 minutes. It is served only while, or because, a newer one could not be fetched.
 - **Severity**: `critical`, `high`, `medium`, `low` or `unknown` (anything unrecognized).
-- **Snapshot**: immutable result of one full fetch (`models.Snapshot`): per-repo results plus `fetched_at`. Cached in memory until Refresh.
+- **Snapshot**: immutable result of one full fetch (`models.Snapshot`): per-repo results plus `fetched_at`. Cached in memory and on disk for 5 minutes or until Refresh.
 - **Coverage**: how many repos have Dependabot alerts **on** (status `ok`), **off** (`alerts_disabled`) or **unknown** (`forbidden`, `error`, `rate_limited`). Unknown is never counted as off.

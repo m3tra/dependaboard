@@ -78,11 +78,11 @@ class FixFailure:
     title: str
 
 
-def _clean_title(title: str) -> str:
+def clean_text(text: str) -> str:
     """Drop control and format chars (bidi overrides, zero-width); collapse space."""
     kept = (
         " " if ch.isspace() else ch
-        for ch in title
+        for ch in text
         if ch.isspace() or not unicodedata.category(ch).startswith("C")
     )
     return " ".join("".join(kept).split())
@@ -90,7 +90,7 @@ def _clean_title(title: str) -> str:
 
 def make_fix_failure(title: object) -> FixFailure:
     """Keep only a clean, bounded title; the error body is never stored."""
-    cleaned = _clean_title(title) if isinstance(title, str) else ""
+    cleaned = clean_text(title) if isinstance(title, str) else ""
     if cleaned:
         return FixFailure(cleaned[:FIX_TITLE_MAX].rstrip())
     return FixFailure(_FIX_TITLE_FALLBACK)

@@ -95,3 +95,17 @@ def test_newer_change_supersedes_older_request() -> None:
 @needs_node
 def test_without_fetch_support_nothing_is_wired() -> None:
     assert run("no-fetch")["listeners"] == []
+
+
+@needs_node
+def test_expired_data_loads_the_full_page_so_it_can_follow_the_refresh() -> None:
+    out = run("refresh-began")
+    assert out["swaps"] == 0
+    assert out["assigned"] == ["/?repo=me/app&dev=0"]
+
+
+@needs_node
+def test_filtering_during_a_followed_refresh_still_swaps_in_place() -> None:
+    out = run("refresh-followed")
+    assert out["swaps"] == 1
+    assert out["assigned"] == []

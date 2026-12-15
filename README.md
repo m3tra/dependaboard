@@ -48,7 +48,25 @@ uv run dependaboard --port 8765 --no-browser
 | `--log-level L` | INFO | DEBUG, INFO, WARNING or ERROR |
 | `--env-file PATH` | `.env` | File to read `GITHUB_TOKEN` from, before the per-user file |
 
-The first page load fetches all alerts; the **Refresh** button fetches again. Repos where alerts are off, or where fetching failed, are listed separately. See [troubleshooting](docs/wiki/troubleshooting.md).
+The first page load fetches all alerts, unless a recent run saved them; the **Refresh** button fetches again. Repos where alerts are off, or where fetching failed, are listed separately. See [troubleshooting](docs/wiki/troubleshooting.md).
+
+Alerts are cached for 5 minutes, also across restarts: the last result is saved in `~/.cache/dependaboard/snapshot.json` (plain text, readable only by you on macOS and Linux; delete it any time). Opening or filtering the page after that shows the cached data and fetches new data behind it. **Refresh** fetches sooner, at most once a minute.
+
+## Use from an agent (MCP)
+
+`dependaboard mcp` runs a read-only [MCP](https://modelcontextprotocol.io) server on stdin/stdout instead of the web page. The agent's MCP client starts it. Install the tool and put the token in `~/.config/dependaboard/.env` (see above), then register it, for example in Claude Code:
+
+```bash
+claude mcp add dependaboard -- dependaboard mcp
+```
+
+| Tool | What it does |
+|---|---|
+| `get_alert_summary` | Counts by severity, ecosystem and repo |
+| `list_alerts` | Alerts with filters, sorting and paging; advisory text only on request |
+| `refresh_alerts` | Fetches from GitHub now, at most once a minute |
+
+`--include-forks`, `--include-archived`, `--log-level` and `--env-file` work here too. Details: [MCP server](docs/wiki/mcp-server.md).
 
 ## Charts and updating Chart.js
 

@@ -1,7 +1,7 @@
 # 0001. Local, read-only web app
 
 ## Status
-Accepted. Amended by [0010](0010-read-only-graphql.md).
+Accepted. Amended by [0010](0010-read-only-graphql.md) , [0016](0016-cache-expiry-and-refresh-limit.md) and [0017](0017-snapshot-saved-on-disk.md); extended by [0015](0015-mcp-server.md).
 
 ## Context
 The user wants one view of Dependabot alerts across all owned repos, with sorting, filtering and charts. Options: a terminal table, a static HTML report, or a local web app.

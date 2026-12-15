@@ -19,7 +19,8 @@ const focused = [];
 const newNode = (html) => ({ html });
 const doc = {
   activeElement: { id: scenario === "focus" ? "repo" : "" },
-  getElementById: (id) => (id === "live" ? live : id === "repo" ? { focus: () => focused.push("repo") } : null),
+  getElementById: (id) => (id === "live" ? live : id === "repo" ? { focus: () => focused.push("repo") }
+    : id === "refresh-status" ? { hidden: scenario !== "refresh-followed" } : null),
   importNode: (n) => n,
   addEventListener: (name, fn) => { listeners[name] = fn; },
   dispatchEvent: (e) => { log.events.push(e.type); },
@@ -49,7 +50,8 @@ const window = {
   fetch: scenario === "no-fetch" ? undefined : fakeFetch,
   DOMParser: class {
     parseFromString(html) {
-      return { getElementById: (id) => (id === "live" && !html.includes("loading") ? newNode(html) : null) };
+      const status = { dataset: scenario.startsWith("refresh-") ? { resume: "true" } : {} };
+      return { getElementById: (id) => (id === "refresh-status" ? status : id === "live" && !html.includes("loading") ? newNode(html) : null) };
     }
   },
   AbortController: Controller,

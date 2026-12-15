@@ -133,3 +133,16 @@ def test_resume_mode_gives_up_after_poll_failures_without_reloading():
     out = run("resume-poll-fails")
     assert out["text"] == "Refresh failed, check the server"
     assert out["reloads"] == 0
+
+
+def test_refresh_limit_tells_the_user_when_to_retry():
+    out = run("limited")
+    assert out["text"] == "Refresh is limited to once a minute. Try again in 42 s."
+    assert out["buttonDisabled"] is False
+    assert out["fetches"] == ["/refresh/start"]
+
+
+def test_expired_dashboard_follows_the_running_refresh():
+    out = run("resume-with-form")
+    assert out["text"] == "Refreshing: 3 / 10 repos"
+    assert "/refresh/start" not in out["fetches"]

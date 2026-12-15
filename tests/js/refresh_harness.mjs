@@ -31,7 +31,10 @@ let cancelled = false;
 const resume = scenario.startsWith("resume");
 if (resume) {
   // The loading page has no refresh form; the status region asks to be resumed.
-  delete nodes["refresh-form"];
+  // An expired dashboard page keeps its form and asks to be resumed too.
+  if (scenario !== "resume-with-form") {
+    delete nodes["refresh-form"];
+  }
   nodes["refresh-status"].dataset = { resume: "true" };
   nodes["refresh-status"].hidden = false;
   nodes["refresh-cancel"].hidden = false;
@@ -49,6 +52,7 @@ const statuses = {
   "resume-error": [{ state: "running", done: 1, total: 4 }, { state: "error", message: "boom" }],
   "resume-cancelled": [{ state: "cancelled", done: 1, total: 4 }],
   "resume-idle": [{ state: "idle", done: 0, total: 0 }],
+  "resume-with-form": [{ state: "running", done: 3, total: 10 }],
   "resume-running": [{ state: "running", done: 3, total: 10 }],
   "cancel-race": [{ state: "running", done: 1, total: 4 }, { state: "done", done: 4, total: 4 }],
 }[scenario] ?? [];
@@ -57,6 +61,9 @@ let statusIndex = 0;
 function fakeFetch(url) {
   log.fetches.push(url);
   if (url === "/refresh/start") {
+    if (scenario === "limited") {
+      return Promise.resolve({ ok: false, status: 429, json: async () => ({ retry_after: 42 }) });
+    }
     const status = scenario === "start-fails" ? 403 : 202;
     return Promise.resolve({ ok: status === 202, status, json: async () => ({}) });
   }

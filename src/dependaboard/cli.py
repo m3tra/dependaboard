@@ -13,9 +13,12 @@ import uvicorn
 
 from dependaboard.app import LOCAL_IP, Settings, create_app
 from dependaboard.auth import AuthError, resolve_token
-from dependaboard.github import Progress, make_fetcher
+from dependaboard.cache import SnapshotCache
+from dependaboard.github import Fetcher, Progress, make_fetcher
 from dependaboard.logging_setup import configure_logging
+from dependaboard.mcp_server import create_mcp_server
 from dependaboard.server import GracefulServer
+from dependaboard.store import SnapshotStore, make_store
 
 HOST = LOCAL_IP
 DEFAULT_PORT = 8000
@@ -27,6 +30,9 @@ BROWSER_POLL_SECONDS = 0.1
 SHUTDOWN_TIMEOUT_SECONDS = 10
 EXIT_AUTH_ERROR = 2
 _MSG_BAD_PORT = f"port must be an integer between {MIN_PORT} and {MAX_PORT}"
+COMMAND_SERVE = "serve"
+COMMAND_MCP = "mcp"
+COMMANDS = (COMMAND_SERVE, COMMAND_MCP)
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 
 log = logging.getLogger(__name__)
@@ -46,6 +52,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dependaboard",
         description="Local read-only dashboard of Dependabot alerts.",
+    )
+    parser.add_argument(
+        "command",
+        nargs="?",
+        choices=COMMANDS,
+        default=COMMAND_SERVE,
+        help="serve: web dashboard (default); mcp: MCP server on stdio for agents",
     )
     parser.add_argument("--port", type=port_type, default=DEFAULT_PORT)
     parser.add_argument("--no-browser", action="store_true")
@@ -86,17 +99,18 @@ def _open_when_started(
         log.warning("Server did not start within %.0fs; browser not opened", timeout)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    redactor = configure_logging(args.log_level)
+def _run_mcp(fetcher: Fetcher, progress: Progress, store: SnapshotStore | None) -> None:
+    """Serve MCP on stdin/stdout; logs go to stderr, so stdout stays protocol-only."""
+    log.info("Starting MCP server on stdio")
+    create_mcp_server(SnapshotCache(fetcher, progress, store=store)).run("stdio")
 
-    try:
-        token = resolve_token(env_file=args.env_file)
-    except AuthError as err:
-        log.error(str(err))  # noqa: TRY400  # message is already user-facing
-        return EXIT_AUTH_ERROR
-    redactor.add_secret(token)
 
+def _run_web(
+    args: argparse.Namespace,
+    fetcher: Fetcher,
+    progress: Progress,
+    store: SnapshotStore | None,
+) -> None:
     log.info(
         "Starting on port %d (forks=%s, archived=%s, env file=%s)",
         args.port,
@@ -104,9 +118,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.include_archived,
         args.env_file,
     )
-    progress = Progress()
-    fetcher = make_fetcher(token, args.include_forks, args.include_archived, progress)
-    app = create_app(fetcher, Settings(port=args.port), progress=progress)
+    app = create_app(fetcher, Settings(port=args.port), progress=progress, store=store)
 
     # access_log off: uvicorn logs the full request line (query string included);
     # the dependaboard.http middleware logs the path only.
@@ -126,8 +138,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             args=(server, f"http://{HOST}:{args.port}/"),
             daemon=True,
         ).start()
+    server.run()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    redactor = configure_logging(args.log_level)
+
     try:
-        server.run()
+        token = resolve_token(env_file=args.env_file)
+    except AuthError as err:
+        log.error(str(err))  # noqa: TRY400  # message is already user-facing
+        return EXIT_AUTH_ERROR
+    redactor.add_secret(token)
+
+    progress = Progress()
+    fetcher = make_fetcher(token, args.include_forks, args.include_archived, progress)
+    store = make_store(token, args.include_forks, args.include_archived)
+    try:
+        if args.command == COMMAND_MCP:
+            _run_mcp(fetcher, progress, store)
+        else:
+            _run_web(args, fetcher, progress, store)
     except KeyboardInterrupt:
         # After a clean shutdown uvicorn re-raises the Ctrl+C that triggered it.
         log.info("Stopped")

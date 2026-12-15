@@ -34,6 +34,18 @@ You reached the server by a name other than `127.0.0.1` or `localhost`. Use one 
 
 The request was not same-origin (browser extension, proxy stripping `Origin`, or a different port than `--port`). Reload from `http://127.0.0.1:PORT/` and retry.
 
+## Refresh is limited to once a minute
+
+A refresh finished, failed or was cancelled less than a minute ago. Wait the number of seconds shown (the response is 429 with `Retry-After`). The limit protects your GitHub rate limit ([ADR 0016](../adr/0016-cache-expiry-and-refresh-limit.md)).
+
+## "Last refresh failed" above the alerts
+
+The data expired and the automatic refresh failed, so the page still shows the older data. The message names the cause; the next page load more than a minute later tries again.
+
+## Old data after a restart
+
+The last result is reused for 5 minutes, also after a restart. Click Refresh, or delete `~/.cache/dependaboard/snapshot.json` before starting.
+
 ## Charts missing
 
 The table still works without JS. Check that scripts are not blocked and the console for 404s on `/static/...`. The `sourceMappingURL` 404 for Chart.js is harmless.

@@ -9,10 +9,13 @@
 {% endblock %}
 {% block content %}
 <section class="panel panel-warn" role="alert" aria-labelledby="error-heading">
-  <h2 id="error-heading">Could not load alerts</h2>
+  <h2 id="error-heading">{{ heading|default("Could not load alerts") }}</h2>
   <p>{{ message }}</p>
   {% if hint %}
   <p class="hint">{{ hint }}</p>
+  {% endif %}
+  {% if back %}
+  <p><a href="/">Back to the alerts</a></p>
   {% endif %}
 </section>
 {% endblock %}
