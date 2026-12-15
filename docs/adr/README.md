@@ -26,7 +26,7 @@ Trade-offs, follow-ups.
 |---|---|---|
 | [0001](0001-local-web-app-read-only.md) | Local, read-only web app | Accepted |
 | [0002](0002-security-posture.md) | Security posture | Accepted |
-| [0003](0003-token-sources-env-dotenv-gh.md) | Token sources: env, .env, gh | Accepted |
+| [0003](0003-token-sources-env-dotenv-gh.md) | Token sources: env, .env, gh | Superseded by 0014 |
 | [0004](0004-charts-vendored-chartjs.md) | Charts via vendored Chart.js | Accepted |
 | [0005](0005-quality-gates-ruff-ty-coverage.md) | Quality gates | Accepted |
 | [0006](0006-ui-dark-console-overview.md) | Dark console UI with overview layout | Accepted |
@@ -37,3 +37,4 @@ Trade-offs, follow-ups.
 | [0011](0011-closed-alert-history.md) | Closed-alert history for the trend chart | Accepted |
 | [0012](0012-rate-limit-banner.md) | Rate-limit banner | Accepted |
 | [0013](0013-dynamic-filtering.md) | Dynamic filtering without reload | Accepted |
+| [0014](0014-per-user-env-file.md) | Token sources: add a per-user env file | Accepted |

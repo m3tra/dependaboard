@@ -33,7 +33,7 @@ Non-obvious rules that span files:
 - **API JSON is untrusted.** Parsers in `models.py` are tolerant and allow-list scope, relationship, EPSS (GitHub sends a 0-1 fraction, stored as percent) and CVSS. Fix-failure titles are stripped of control/format characters and capped at 200 chars. Links go through `safe_github_url`; repo names must match a strict regex before entering a URL path.
 - **Filtering and sorting are server-side GET links**, not JS. Query params are allow-listed in `view.parse_view_params`; unknown values are ignored. Sorting is done only by header links. `dev=0` / `transitive=0` hide those alerts, and only an exact `0` hides.
 - **Strict CSP, no inline anything.** Styles are in `static/style.css`, charts in `static/charts.js` (vendored, hash-pinned Chart.js). No `style=` attributes, no `|safe`, autoescape on. `tests/test_style.py` and `tests/test_app.py` guard this. `POST` routes check Origin/Sec-Fetch-Site; Host is restricted to localhost.
-- **Token handling.** Read only by the app, from env, a `.env` file (never loaded into `os.environ`), or `gh auth token` as a warned fallback. `RedactingFormatter` scrubs it from logs. Never print it in checks or tests.
+- **Token handling.** Read only by the app, from env, a `.env` file or `~/.config/dependaboard/.env` (never loaded into `os.environ`), or `gh auth token` as a warned fallback. `RedactingFormatter` scrubs it from logs. Never print it in checks or tests.
 - **An unhandled error logs one traceback.** `_App.__call__` swallows Starlette's re-raise after the 500 handler logged it; `_mark_traceback_logged` stops double logging of exceptions the fetch task already logged.
 
 ## Conventions

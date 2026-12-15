@@ -1,7 +1,7 @@
 # 0003. Token sources: env, .env, gh
 
 ## Status
-Accepted
+Superseded by [0014](0014-per-user-env-file.md)
 
 ## Context
 The app needs a GitHub token. A fine-grained PAT with only "Dependabot alerts: read" and "Metadata: read" is the least privilege that works. The `gh` CLI token is convenient but broad.

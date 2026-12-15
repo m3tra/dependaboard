@@ -6,7 +6,7 @@
 |---|---|
 | `__init__.py` | `main()` entry point, calls `cli.main` |
 | `cli.py` | argparse flags, token resolution, logging setup, `server.GracefulServer`, browser opener thread, clean Ctrl+C exit |
-| `auth.py` | `resolve_token`: env, `.env`, `gh` |
+| `auth.py` | `resolve_token`: env, `.env`, per-user env file, `gh` |
 | `logging_setup.py` | `configure_logging`, `RedactingFormatter` |
 | `github.py` | `GitHubClient`, pagination guard, error classification, `make_fetcher` |
 | `models.py` | `Alert`, `ClosedAlert`, `Repo`, `RepoResult`, `Snapshot`, `Severity`, `RepoStatus`, tolerant parsers |

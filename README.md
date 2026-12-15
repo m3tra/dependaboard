@@ -10,6 +10,12 @@ uv sync
 
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
+To run `dependaboard` from any directory, install it as a uv tool from the repo root and put the token in `~/.config/dependaboard/.env` (see below):
+
+```bash
+uv tool install --reinstall .       # repeat after pulling changes
+```
+
 ## Token setup
 
 Create a fine-grained personal access token at <https://github.com/settings/personal-access-tokens/new> with:
@@ -21,7 +27,8 @@ Then provide it in one of these ways. The first match wins:
 
 1. Environment variable: `export GITHUB_TOKEN=github_pat_...`
 2. A git-ignored `.env` file in the working directory containing `GITHUB_TOKEN=...` (start from `cp .env.example .env`). Use `--env-file PATH` to point elsewhere. The file is read directly and never loaded into `os.environ`.
-3. Fallback: the `gh` CLI (`gh auth token`). Its token usually has broader scopes than needed, so dependaboard logs a warning. Prefer options 1 or 2.
+3. `~/.config/dependaboard/.env`, in the same format (on Windows, `%USERPROFILE%\.config\dependaboard\.env`). It is found from any directory.
+4. Fallback: the `gh` CLI (`gh auth token`). Its token usually has broader scopes than needed, so dependaboard logs a warning. Prefer options 1 to 3.
 
 A classic token needs the `security_events` scope (or `repo` for private repos). With `gh`, run `gh auth refresh -s security_events`.
 
@@ -39,7 +46,7 @@ uv run dependaboard --port 8765 --no-browser
 | `--include-forks` | off | Include forked repos |
 | `--include-archived` | off | Include archived repos |
 | `--log-level L` | INFO | DEBUG, INFO, WARNING or ERROR |
-| `--env-file PATH` | `.env` | File to read `GITHUB_TOKEN` from |
+| `--env-file PATH` | `.env` | File to read `GITHUB_TOKEN` from, before the per-user file |
 
 The first page load fetches all alerts; the **Refresh** button fetches again. Repos where alerts are off, or where fetching failed, are listed separately. See [troubleshooting](docs/wiki/troubleshooting.md).
 

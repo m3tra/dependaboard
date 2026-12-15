@@ -5,7 +5,7 @@ Knowledge base for the developer and for agents. Start here.
 | Where | What |
 |---|---|
 | [wiki/architecture.md](wiki/architecture.md) | Module map, request and fetch flows, snapshot cache |
-| [wiki/setup-and-tokens.md](wiki/setup-and-tokens.md) | Install, fine-grained PAT, `.env`, `gh` fallback |
+| [wiki/setup-and-tokens.md](wiki/setup-and-tokens.md) | Install, fine-grained PAT, `.env`, per-user env file, `gh` fallback |
 | [wiki/development.md](wiki/development.md) | Pre-commit, tests, coverage gate, updating Chart.js |
 | [wiki/security-model.md](wiki/security-model.md) | Threat model summary |
 | [wiki/troubleshooting.md](wiki/troubleshooting.md) | Per-status meanings and fixes |

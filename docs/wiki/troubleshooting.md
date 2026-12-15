@@ -18,7 +18,7 @@ If listing repos fails (bad token, network), you get a 502 page with the message
 
 ## No token found
 
-`No GITHUB_TOKEN set and gh CLI not found` (or a `gh auth token` failure): see [setup](setup-and-tokens.md). Exit code is 2.
+`No GITHUB_TOKEN found (env var, env file or ~/.config/dependaboard/.env) and gh CLI not found` (or a `gh auth token` failure): see [setup](setup-and-tokens.md). If it works in the repo but not elsewhere, the token is only in the repo's `.env`: copy it to `~/.config/dependaboard/.env`. Exit code is 2.
 
 ## Browser opens but the page does not load
 
@@ -40,7 +40,7 @@ The table still works without JS. Check that scripts are not blocked and the con
 
 ## Malformed token
 
-`GitHub token is malformed (contains whitespace or control characters)` means the token (from `GITHUB_TOKEN`, `.env` or `gh`) holds a space, newline or other control character after stripping the ends. Re-copy the token without line breaks and check that a quoted `.env` value is on one line. Exit code is 2. See [setup](setup-and-tokens.md).
+`GitHub token is malformed (contains whitespace or control characters)` means the token (from `GITHUB_TOKEN`, an env file or `gh`) holds a space, newline or other control character after stripping the ends. Re-copy the token without line breaks and check that a quoted `.env` value is on one line. Exit code is 2. See [setup](setup-and-tokens.md).
 
 ## Token in logs?
 

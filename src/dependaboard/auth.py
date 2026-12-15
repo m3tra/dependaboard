@@ -1,4 +1,4 @@
-"""GitHub token resolution: GITHUB_TOKEN env var, then .env file, then the gh CLI."""
+"""GitHub token resolution: GITHUB_TOKEN env var, .env files, then the gh CLI."""
 
 import logging
 import os
@@ -13,7 +13,10 @@ logger = logging.getLogger(__name__)
 
 _GH_TIMEOUT_SECONDS = 10
 _ENV_VAR = "GITHUB_TOKEN"
-_MSG_NO_SOURCE = "No GITHUB_TOKEN set and gh CLI not found"
+_MSG_NO_SOURCE = (
+    "No GITHUB_TOKEN found (env var, env file or ~/.config/dependaboard/.env) "
+    "and gh CLI not found"
+)
 _MSG_TIMEOUT = "gh auth token timed out"
 _MSG_CANNOT_RUN = "Could not run gh CLI"
 _MSG_FAILED = "gh auth token failed; run `gh auth login` or set GITHUB_TOKEN"
@@ -23,6 +26,14 @@ _MSG_MALFORMED = "GitHub token is malformed (contains whitespace or control char
 
 class AuthError(Exception):
     """Raised when no GitHub token can be resolved."""
+
+
+def _user_env_file() -> Path | None:
+    """Per-user env file, so an installed tool works from any directory."""
+    try:
+        return Path.home() / ".config" / "dependaboard" / ".env"
+    except RuntimeError:  # home directory cannot be determined
+        return None
 
 
 def _token_from_dotenv(env_file: Path | None) -> str:
@@ -61,10 +72,14 @@ def _find_token(env: Mapping[str, str] | None, env_file: Path | None) -> str:
         logger.debug("GitHub token source: env")
         return token
 
-    token = _token_from_dotenv(env_file)
-    if token:
-        logger.debug("GitHub token source: .env file")
-        return token
+    for source, path in (
+        (".env file", env_file),
+        ("user env file", _user_env_file()),
+    ):
+        token = _token_from_dotenv(path)
+        if token:
+            logger.debug("GitHub token source: %s", source)
+            return token
 
     gh = shutil.which("gh")
     if gh is None:

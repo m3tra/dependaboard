@@ -12,9 +12,12 @@ GH_PATH = "/usr/bin/gh"
 
 
 @pytest.fixture(autouse=True)
-def isolated_cwd(tmp_path, monkeypatch):
-    """Keep the default ./.env lookup off any real token file in the repo."""
+def isolated_lookup(tmp_path, monkeypatch):
+    """Keep the ./.env and per-user lookups off any real token file."""
     monkeypatch.chdir(tmp_path)
+    home = str(tmp_path / "home")
+    monkeypatch.setenv("HOME", home)
+    monkeypatch.setenv("USERPROFILE", home)
 
 
 @pytest.fixture
@@ -242,3 +245,41 @@ def test_gh_malformed_token_raises_without_leak(gh):
     assert "SECRET" not in str(exc.value)
     # Token came from gh, so the message must not blame the env var.
     assert "GITHUB_TOKEN" not in str(exc.value)
+
+
+def _user_dotenv(tmp_path, content):
+    folder = tmp_path / "home" / ".config" / "dependaboard"
+    folder.mkdir(parents=True)
+    return _dotenv(folder, content)
+
+
+def test_user_env_file_used_when_no_local_dotenv(gh, tmp_path):
+    _user_dotenv(tmp_path, "GITHUB_TOKEN=usertok\n")
+    assert resolve_token({}) == "usertok"
+    assert gh.calls == []
+
+
+def test_user_env_file_used_when_local_dotenv_has_no_token(gh, tmp_path):
+    _dotenv(tmp_path, "OTHER=x\n")
+    _user_dotenv(tmp_path, "GITHUB_TOKEN=usertok\n")
+    assert resolve_token({}) == "usertok"
+
+
+def test_local_dotenv_beats_user_env_file(gh, tmp_path):
+    _dotenv(tmp_path, "GITHUB_TOKEN=localtok\n")
+    _user_dotenv(tmp_path, "GITHUB_TOKEN=usertok\n")
+    assert resolve_token({}) == "localtok"
+
+
+def test_unknown_home_falls_back_to_gh(gh, monkeypatch):
+    def no_home():
+        raise RuntimeError
+
+    monkeypatch.setattr(Path, "home", no_home)
+    assert resolve_token({}) == "ghotok"
+
+
+def test_no_source_message_names_user_env_file(monkeypatch):
+    monkeypatch.setattr("dependaboard.auth.shutil.which", lambda _name: None)
+    with pytest.raises(AuthError, match=r"~/\.config/dependaboard/\.env"):
+        resolve_token({})
