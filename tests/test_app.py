@@ -709,7 +709,7 @@ def test_coverage_tile_and_counts() -> None:
 
 
 def test_off_repos_link_to_settings() -> None:
-    section = _coverage_section(_mixed_client().get("/").text)
+    section = _mixed_client().get("/").text
     for name in ("off1", "off2", "off3"):
         assert re.search(
             rf'<a href="https://github.com/me/{name}/settings/security_analysis"'
@@ -725,16 +725,19 @@ def test_coverage_lists_collapsed_and_old_details_gone() -> None:
     assert "alerts-off" not in body
     section = _coverage_section(body)
     details = re.findall(r"<details[^>]*>", section)
-    assert len(details) == 2
+    assert len(details) == 1
     assert all("open" not in tag for tag in details)
 
 
 def test_unknown_repos_in_visible_problems_panel_not_counted_as_off() -> None:
     body = _mixed_client().get("/").text
     assert "3 off" in _strip_section(body)
-    assert "Alerts off (3)" in _coverage_section(body)
+    assert "Dependabot alerts are off for 3 repos" in body
     panel = re.search(
-        r'<section class="panel panel-warn".*?</section>', body, flags=re.DOTALL
+        r'<section class="panel panel-warn" aria-labelledby="problems-heading"'
+        r".*?</section>",
+        body,
+        flags=re.DOTALL,
     )
     assert panel
     assert "me/denied" in panel.group(0)
@@ -754,7 +757,10 @@ def test_problems_panel_settings_link_only_for_forbidden_repos() -> None:
     )
     body = client.get("/").text
     panel = re.search(
-        r'<section class="panel panel-warn".*?</section>', body, flags=re.DOTALL
+        r'<section class="panel panel-warn" aria-labelledby="problems-heading"'
+        r".*?</section>",
+        body,
+        flags=re.DOTALL,
     )
     assert panel
     rows = {
@@ -2248,3 +2254,64 @@ async def test_failed_background_refresh_is_reported_above_old_data(
     assert "requests" in shown.text
     assert "data-resume" not in shown.text
     assert stub.calls == 2
+
+
+def test_index_warns_about_alerts_off_and_missing_config() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("me/off", RepoStatus.ALERTS_DISABLED),
+            RepoResult("me/noconf", RepoStatus.OK, has_config=False),
+            RepoResult("me/conf", RepoStatus.OK, has_config=True),
+        )
+    )
+    body = client.get("/").text
+    assert "Dependabot alerts are off for" in body
+    assert "No dependabot.yml" in body
+    warning = body.split("No dependabot.yml", 1)[1].split("</section>", 1)[0]
+    assert "me/noconf" in warning
+    assert "me/conf" not in warning.replace("me/noconf", "")
+
+
+def test_index_no_warnings_when_everything_configured() -> None:
+    client, _ = build_client(
+        make_snapshot(RepoResult("me/conf", RepoStatus.OK, has_config=True))
+    )
+    body = client.get("/").text
+    assert "Dependabot alerts are off for" not in body
+    assert "No dependabot.yml" not in body
+
+
+def test_open_pr_shows_link_in_fix_column() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult(
+                "me/app",
+                RepoStatus.OK,
+                (make_alert(pr_url="https://github.com/me/app/pull/9"),),
+            )
+        )
+    )
+    body = client.get("/").text
+    assert 'class="fix-pr" href="https://github.com/me/app/pull/9"' in body
+
+
+def test_no_pr_link_without_open_pr(client: TestClient) -> None:
+    assert "fix-pr" not in client.get("/").text
+
+
+def test_no_patched_version_shows_red_cross_in_fix_column() -> None:
+    assert 'class="fix-none"' in _page(make_alert(patched_version=None))
+    assert "fix-none" not in _page(make_alert(patched_version="1.2.3"))
+
+
+def test_archived_repos_left_out_of_warnings() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("me/old-off", RepoStatus.ALERTS_DISABLED, archived=True),
+            RepoResult("me/old-conf", RepoStatus.OK, has_config=False, archived=True),
+        )
+    )
+    body = client.get("/").text
+    assert "Dependabot alerts are off for" not in body
+    assert "No dependabot.yml" not in body
+    assert "1 off" in body

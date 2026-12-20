@@ -894,8 +894,8 @@ async def test_only_get_and_read_only_graphql_requests_are_sent():
     respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
     async with build_client("t") as client:
         await GitHubClient(client).fetch_snapshot(True, True)
-    # 1 repo list + 3 repos x (open + closed alerts + 1 GraphQL).
-    assert len(respx.calls) == 10
+    # 1 repo list + 3 repos x (open + closed alerts + 1 GraphQL + config check).
+    assert len(respx.calls) == 13
     for call in respx.calls:
         if call.request.method == "GET":
             continue
@@ -1133,3 +1133,160 @@ async def test_closed_call_blocked_by_rest_limit_records_no_closed_event():
     assert exc.value.status is RepoStatus.RATE_LIMITED
     assert gh.rate_limit_events == {}
     assert route.called is False
+
+
+def config_url(name: str, filename: str = "dependabot.yml") -> str:
+    return f"https://api.github.com/repos/me/{name}/contents/.github/{filename}"
+
+
+def mock_alerts_only() -> None:
+    mock_open(alerts=[])
+    respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(200, json=[])
+
+
+@respx.mock
+async def test_config_present_yml():
+    mock_alerts_only()
+    respx.get(config_url("app")).respond(200, json={"name": "dependabot.yml"})
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.has_config is True
+
+
+@respx.mock
+async def test_config_present_yaml_extension():
+    mock_alerts_only()
+    respx.get(config_url("app")).respond(404, json={"message": "Not Found"})
+    respx.get(config_url("app", "dependabot.yaml")).respond(200, json={})
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.has_config is True
+
+
+@respx.mock
+async def test_config_missing_when_both_404():
+    mock_alerts_only()
+    respx.get(config_url("app")).respond(404, json={"message": "Not Found"})
+    respx.get(config_url("app", "dependabot.yaml")).respond(404, json={})
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.has_config is False
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"status_code": 500},
+        {"status_code": 403, "json": {"message": "Forbidden"}},
+        {"status_code": 429},
+        {"side_effect": httpx.ConnectTimeout("slow")},
+    ],
+)
+@respx.mock
+async def test_config_failure_is_unknown_and_keeps_alerts(failure):
+    mock_open()
+    respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(200, json=[])
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
+    route = respx.get(config_url("app"))
+    if "side_effect" in failure:
+        route.mock(side_effect=failure["side_effect"])
+    else:
+        route.respond(**failure)
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.status is RepoStatus.OK
+    assert [a.number for a in result.alerts] == [1]
+    assert result.has_config is None
+
+
+@respx.mock
+async def test_config_not_checked_when_alerts_off():
+    respx.get(alerts_url("app")).respond(
+        403, json={"message": "Dependabot alerts are disabled for this repository."}
+    )
+    config = respx.get(config_url("app")).respond(404)
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.has_config is None
+    assert config.called is False
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("pull", "expected"),
+    [
+        ({"url": "https://github.com/me/app/pull/9", "state": "OPEN"}, True),
+        ({"url": "https://github.com/me/app/pull/9", "state": "MERGED"}, False),
+        ({"url": "https://evil.example/pull/9", "state": "OPEN"}, False),
+        ({"state": "OPEN"}, False),
+        (None, False),
+    ],
+)
+async def test_open_pr_url_attached_only_when_open_and_safe(pull, expected):
+    mock_alerts_only_with_open()
+    node = gql_node(1)
+    node["dependabotUpdate"] = {"pullRequest": pull, "error": None}
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([node]))
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    expected_url = "https://github.com/me/app/pull/9" if expected else None
+    assert result.alerts[0].pr_url == expected_url
+    assert result.alerts[0].fix_status is FixStatus.OK
+
+
+def mock_alerts_only_with_open() -> None:
+    mock_open()
+    respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(200, json=[])
+
+
+@respx.mock
+@pytest.mark.parametrize("archived", [True, False])
+async def test_result_records_archived_flag(archived):
+    respx.get(alerts_url("app")).respond(
+        403, json={"message": "Dependabot alerts are disabled for this repository."}
+    )
+    repo = Repo(owner="me", name="app", fork=False, archived=archived)
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(repo)
+    assert result.archived is archived
+
+
+def _pull_request_forbidden(node_index: int = 0) -> dict:
+    return {
+        "type": "FORBIDDEN",
+        "path": [
+            "repository",
+            "vulnerabilityAlerts",
+            "nodes",
+            node_index,
+            "dependabotUpdate",
+            "pullRequest",
+        ],
+        "message": "Resource not accessible by personal access token",
+    }
+
+
+@respx.mock
+async def test_unreadable_pull_request_keeps_fix_status():
+    mock_alerts_only_with_open()
+    node = gql_node(1)
+    node["dependabotUpdate"] = {"pullRequest": None, "error": None}
+    body = {**graphql_page([node]), "errors": [_pull_request_forbidden()]}
+    respx.post(GRAPHQL_URL).respond(200, json=body)
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.alerts[0].fix_status is FixStatus.OK
+    assert result.alerts[0].pr_url is None
+
+
+@respx.mock
+async def test_other_graphql_error_beside_pull_request_error_still_fails():
+    mock_alerts_only_with_open()
+    body = {
+        **graphql_page([gql_node(1)]),
+        "errors": [_pull_request_forbidden(), {"message": "boom"}],
+    }
+    respx.post(GRAPHQL_URL).respond(200, json=body)
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.alerts[0].fix_status is FixStatus.UNKNOWN

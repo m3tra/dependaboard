@@ -26,7 +26,9 @@ from dependaboard.view import (
     ViewParams,
     affected_repo_count,
     age_days,
+    alerts_off_warning,
     bar_cells,
+    config_missing,
     coverage,
     filter_alerts,
     fix_unknown_repo_count,
@@ -760,3 +762,25 @@ def test_trend_uses_utc_day_for_offset_timestamps():
     data = cast("dict[str, Any]", trend_data([], early, NOW))
     assert series_at(data, "low", "2026-11-30") == 0
     assert series_at(data, "low", "2026-12-01") == 1
+
+
+def test_config_missing_lists_only_ok_repos_confirmed_without_config():
+    results = [
+        replace(_res("o/b", RepoStatus.OK), has_config=False),
+        replace(_res("o/a", RepoStatus.OK), has_config=False),
+        replace(_res("o/has", RepoStatus.OK), has_config=True),
+        _res("o/unknown", RepoStatus.OK),
+        replace(_res("o/off", RepoStatus.ALERTS_DISABLED), has_config=False),
+        replace(_res("o/old", RepoStatus.OK), has_config=False, archived=True),
+    ]
+    assert [r.repo for r in config_missing(results)] == ["o/a", "o/b"]
+
+
+def test_alerts_off_warning_skips_archived_repos():
+    results = [
+        _res("o/b", RepoStatus.ALERTS_DISABLED),
+        replace(_res("o/old", RepoStatus.ALERTS_DISABLED), archived=True),
+        _res("o/a", RepoStatus.ALERTS_DISABLED),
+        _res("o/on", RepoStatus.OK),
+    ]
+    assert [r.repo for r in alerts_off_warning(results)] == ["o/a", "o/b"]

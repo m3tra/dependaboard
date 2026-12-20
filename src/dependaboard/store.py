@@ -11,7 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 from dependaboard.models import Snapshot, safe_github_url
 
 # Raise when the saved data changes shape, so older files are ignored.
-_FORMAT = 1
+_FORMAT = 2
 log = logging.getLogger(__name__)
 
 
@@ -32,7 +32,10 @@ def store_key(token: str, include_forks: bool, include_archived: bool) -> str:
 
 def _links_are_safe(snapshot: Snapshot) -> bool:
     return all(
-        a.html_url is None or safe_github_url(a.html_url) is not None
+        all(
+            url is None or safe_github_url(url) is not None
+            for url in (a.html_url, a.pr_url)
+        )
         for result in snapshot.results
         for a in result.alerts
     )

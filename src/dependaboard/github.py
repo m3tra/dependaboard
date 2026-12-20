@@ -26,6 +26,7 @@ from dependaboard.models import (
     parse_alert,
     parse_closed_alert,
     parse_repo,
+    safe_github_url,
 )
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,7 @@ CONCURRENCY = 8
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 PER_PAGE = 100
 CLOSED_STATES = "fixed,dismissed,auto_dismissed"
+CONFIG_FILES = ("dependabot.yml", "dependabot.yaml")
 _HTTPS_PORT = 443
 _MSG_UNEXPECTED = "Unexpected response from GitHub"
 _MSG_RATE_LIMITED = "GitHub rate limit reached"
@@ -49,7 +51,10 @@ FIX_QUERY = """query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     vulnerabilityAlerts(first: 100, states: [OPEN], after: $cursor) {
       pageInfo { hasNextPage endCursor }
-      nodes { number dependabotUpdate { error { title errorType } } }
+      nodes {
+        number
+        dependabotUpdate { pullRequest { url state } error { title errorType } }
+      }
     }
   }
 }"""
@@ -185,6 +190,24 @@ class Progress:
         self.done += 1
 
 
+def _only_pull_request_errors(errors: object) -> bool:
+    """True when every error is an unreadable `pullRequest` field.
+
+    A token without pull-request access still gets the fix status back, so
+    the data is usable; only the PR link is missing.
+    """
+    return (
+        isinstance(errors, list)
+        and bool(errors)
+        and all(
+            isinstance(e, dict)
+            and isinstance(e.get("path"), list)
+            and e["path"][-1:] == ["pullRequest"]
+            for e in errors
+        )
+    )
+
+
 def _has_rate_limit_error(errors: object) -> bool:
     return isinstance(errors, list) and any(
         isinstance(e, dict) and e.get("type") == "RATE_LIMITED" for e in errors
@@ -205,10 +228,21 @@ def _fix_node(node: object) -> tuple[int, FixFailure | None] | None:
     return number, make_fix_failure(error.get("title"))
 
 
+def _open_pr_url(node: dict[str, object]) -> str | None:
+    """URL of the alert's Dependabot PR when it is still open and a safe link."""
+    update = node.get("dependabotUpdate")
+    pull = update.get("pullRequest") if isinstance(update, dict) else None
+    if not isinstance(pull, dict) or pull.get("state") != "OPEN":
+        return None
+    return safe_github_url(pull.get("url"))
+
+
 def _read_fix_page(
-    data: dict[str, object], failures: dict[int, FixFailure | None]
+    data: dict[str, object],
+    failures: dict[int, FixFailure | None],
+    pull_requests: dict[int, str],
 ) -> tuple[bool, str | None]:
-    """Add one page to `failures`; return (has_next_page, next_cursor)."""
+    """Add one page to `failures` and `pull_requests`; return (has_next, cursor)."""
     repository = data.get("repository")
     connection = (
         repository.get("vulnerabilityAlerts") if isinstance(repository, dict) else None
@@ -222,6 +256,9 @@ def _read_fix_page(
         if parsed is None:
             continue
         number, failure = parsed
+        pr_url = _open_pr_url(node)
+        if pr_url is not None:
+            pull_requests[number] = pr_url
         if failure is None and failures.get(number) is not None:
             continue  # a failure reported on any page wins for a repeated number
         failures[number] = failure
@@ -233,7 +270,9 @@ def _read_fix_page(
 
 
 def _merge_fix_status(
-    alerts: tuple[Alert, ...], failures: dict[int, FixFailure | None]
+    alerts: tuple[Alert, ...],
+    failures: dict[int, FixFailure | None],
+    pull_requests: dict[int, str],
 ) -> tuple[Alert, ...]:
     merged: list[Alert] = []
     for alert in alerts:
@@ -242,7 +281,14 @@ def _merge_fix_status(
             continue
         failure = failures[alert.number]
         status = FixStatus.OK if failure is None else FixStatus.FAILED
-        merged.append(replace(alert, fix_status=status, fix_failure=failure))
+        merged.append(
+            replace(
+                alert,
+                fix_status=status,
+                fix_failure=failure,
+                pr_url=pull_requests.get(alert.number),
+            )
+        )
     return tuple(merged)
 
 
@@ -292,6 +338,7 @@ class GitHubClient:
         params: Mapping[str, str | int] | None = None,
         json: Mapping[str, object] | None = None,
         closed: bool = False,
+        missing_ok: bool = False,
     ) -> httpx.Response:
         if self._is_limited(method, closed=closed):
             raise FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
@@ -317,6 +364,8 @@ class GitHubClient:
             response.status_code,
             response.headers.get(_RATELIMIT_HEADER),
         )
+        if missing_ok and response.status_code == HTTPStatus.NOT_FOUND:
+            return response
         if not response.is_success:
             error = classify_error(response)
             if error.status is RepoStatus.RATE_LIMITED:
@@ -331,8 +380,11 @@ class GitHubClient:
         params: Mapping[str, str | int] | None = None,
         *,
         closed: bool = False,
+        missing_ok: bool = False,
     ) -> httpx.Response:
-        return await self._request("GET", url, params=params, closed=closed)
+        return await self._request(
+            "GET", url, params=params, closed=closed, missing_ok=missing_ok
+        )
 
     async def _post_query(
         self, variables: Mapping[str, str | None]
@@ -354,8 +406,11 @@ class GitHubClient:
                 self._mark_limited("POST")
                 self._record_limit(RateLimitSource.GRAPHQL, response.headers)
                 raise FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
-            logger.warning("GraphQL response carried errors")
-            raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
+            if _only_pull_request_errors(errors):
+                logger.info("Token cannot read pull requests; PR links are missing")
+            else:
+                logger.warning("GraphQL response carried errors")
+                raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
         data = body.get("data")
         if not isinstance(data, dict):
             raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
@@ -411,15 +466,20 @@ class GitHubClient:
             repos.append(repo)
         return repos
 
-    async def fetch_fix_failures(self, repo: Repo) -> dict[int, FixFailure | None]:
-        """Map each open alert number to its failed fix attempt, or None."""
+    async def fetch_fix_failures(
+        self, repo: Repo, pull_requests: dict[int, str] | None = None
+    ) -> dict[int, FixFailure | None]:
+        """Map each open alert number to its failed fix attempt, or None.
+
+        Open Dependabot PR urls are added to `pull_requests` when given."""
+        pull_requests = {} if pull_requests is None else pull_requests
         failures: dict[int, FixFailure | None] = {}
         cursor: str | None = None
         for _ in range(MAX_PAGES):
             data = await self._post_query(
                 {"owner": repo.owner, "name": repo.name, "cursor": cursor}
             )
-            has_next, cursor = _read_fix_page(data, failures)
+            has_next, cursor = _read_fix_page(data, failures, pull_requests)
             if not has_next:
                 return failures
             if cursor is None:
@@ -439,8 +499,9 @@ class GitHubClient:
         """Add fix status. Best effort: on any failure the alerts stay UNKNOWN."""
         if not alerts or self.graphql_rate_limited:
             return alerts
+        pull_requests: dict[int, str] = {}
         try:
-            failures = await self.fetch_fix_failures(repo)
+            failures = await self.fetch_fix_failures(repo, pull_requests)
         except FetchError as err:
             logger.warning(
                 "Fix status for %s unavailable: %s", repo.full_name, err.status.value
@@ -451,7 +512,7 @@ class GitHubClient:
                 "Unexpected error fetching fix status for %s", repo.full_name
             )
             return alerts
-        return _merge_fix_status(alerts, failures)
+        return _merge_fix_status(alerts, failures, pull_requests)
 
     async def fetch_closed_alerts(
         self, repo: Repo
@@ -482,8 +543,36 @@ class GitHubClient:
             )
         return (), False
 
+    async def _fetch_config_best_effort(self, repo: Repo) -> bool | None:
+        """Whether a dependabot config file exists; None if unknown. Never raises."""
+        try:
+            for filename in CONFIG_FILES:
+                response = await self._get(
+                    f"/repos/{repo.owner}/{repo.name}/contents/.github/{filename}",
+                    missing_ok=True,
+                )
+                if response.status_code != HTTPStatus.NOT_FOUND:
+                    return True
+        except FetchError as err:
+            logger.warning(
+                "Dependabot config check for %s unavailable: %s",
+                repo.full_name,
+                err.status.value,
+            )
+            return None
+        except Exception:
+            logger.exception(
+                "Unexpected error checking dependabot config for %s", repo.full_name
+            )
+            return None
+        return False
+
     async def fetch_repo_alerts(self, repo: Repo) -> RepoResult:
         """Fetch open alerts for one repo. Never raises."""
+        result = await self._fetch_repo_alerts(repo)
+        return replace(result, archived=repo.archived)
+
+    async def _fetch_repo_alerts(self, repo: Repo) -> RepoResult:
         name = repo.full_name
         try:
             raw = await self._get_paginated(
@@ -500,7 +589,10 @@ class GitHubClient:
             return RepoResult(name, RepoStatus.ERROR, (), "Unexpected error")
         enriched = await self._enrich(repo, alerts)
         closed, closed_ok = await self._fetch_closed_best_effort(repo)
-        return RepoResult(name, RepoStatus.OK, enriched, "", closed, closed_ok)
+        has_config = await self._fetch_config_best_effort(repo)
+        return RepoResult(
+            name, RepoStatus.OK, enriched, "", closed, closed_ok, has_config
+        )
 
     async def fetch_snapshot(
         self,

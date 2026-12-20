@@ -115,6 +115,7 @@ class Alert:
     cvss: float | None = None
     fix_status: FixStatus = FixStatus.UNKNOWN
     fix_failure: FixFailure | None = None
+    pr_url: str | None = None  # open Dependabot PR for this alert
 
 
 @dataclass(frozen=True)
@@ -138,6 +139,9 @@ class RepoResult:
     message: str = ""
     closed: tuple[ClosedAlert, ...] = ()
     closed_ok: bool = True
+    # Whether .github/dependabot.yml exists; None when unchecked or the check failed.
+    has_config: bool | None = None
+    archived: bool = False
 
 
 class RateLimitSource(StrEnum):

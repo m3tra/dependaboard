@@ -27,7 +27,9 @@ NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
 URL = "https://github.com/me/app/security/dependabot/1"
 
 
-def full_snapshot(url: str = URL, at: datetime = NOW) -> Snapshot:
+def full_snapshot(
+    url: str = URL, at: datetime = NOW, pr_url: str | None = None
+) -> Snapshot:
     alert = Alert(
         repo="me/app",
         number=1,
@@ -43,6 +45,7 @@ def full_snapshot(url: str = URL, at: datetime = NOW) -> Snapshot:
         epss=0.35,
         fix_status=FixStatus.FAILED,
         fix_failure=FixFailure("No fix"),
+        pr_url=pr_url,
     )
     closed = ClosedAlert("me/app", Severity.LOW, "npm", NOW - timedelta(days=9), NOW)
     return Snapshot(
@@ -114,6 +117,11 @@ def test_damaged_file_is_ignored_with_a_warning(
 
 def test_saved_link_to_another_site_is_rejected(path: Path) -> None:
     SnapshotStore(path, "key").save(full_snapshot(url="https://evil.example/x"))
+    assert SnapshotStore(path, "key").load() is None
+
+
+def test_saved_pr_link_to_another_site_is_rejected(path: Path) -> None:
+    SnapshotStore(path, "key").save(full_snapshot(pr_url="https://evil.example/pull/1"))
     assert SnapshotStore(path, "key").load() is None
 
 

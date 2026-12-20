@@ -59,6 +59,31 @@
   {% endif %}
 </section>
 
+{% if alerts_off_warning or config_missing %}
+<section class="warnings" aria-label="Repository warnings">
+  {% if alerts_off_warning %}
+  <details class="warning">
+    <summary>&#9888; Dependabot alerts are off for {{ alerts_off_warning|length }} {{ "repo" if alerts_off_warning|length == 1 else "repos" }}</summary>
+    <ul>
+      {% for result in alerts_off_warning %}
+      <li>{{ result.repo }}{% set url = settings_url(result.repo) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Enable</a>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% if config_missing %}
+  <details class="warning">
+    <summary>&#9888; No dependabot.yml in {{ config_missing|length }} {{ "repo" if config_missing|length == 1 else "repos" }}</summary>
+    <ul>
+      {% for result in config_missing %}
+      <li>{{ result.repo }}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
 <div id="live">
 <section class="charts" aria-labelledby="charts-heading">
   <h2 id="charts-heading" class="visually-hidden">Charts</h2>
@@ -194,8 +219,12 @@
       <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
       <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
       <td>
-        {%- if a.fix_status.value == "failed" %}
+        {%- if not a.patched_version %}
+        <span class="fix-none" title="No fixed version available yet"><span aria-hidden="true">&#10006;</span><span class="visually-hidden">No fixed version available yet</span></span>
+        {%- elif a.fix_status.value == "failed" %}
         <span class="fix-failed" title="Dependabot fix failed: {{ a.fix_failure.title if a.fix_failure else "" }}"><span aria-hidden="true">⚠</span><span class="visually-hidden">Dependabot fix failed: {{ a.fix_failure.title if a.fix_failure else "" }}</span></span>
+        {%- elif a.pr_url %}
+        <a class="fix-pr" href="{{ a.pr_url }}" target="_blank" rel="noopener noreferrer" title="Open Dependabot pull request" aria-label="Open Dependabot pull request for {{ a.package }} in {{ a.repo }}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z"/></svg></a>
         {%- elif a.fix_status.value == "unknown" %}
         <span class="fix-unknown" title="Fix status unavailable"><span aria-hidden="true">?</span><span class="visually-hidden">Fix status unavailable</span></span>
         {%- endif %}
@@ -221,19 +250,9 @@
 {% endif %}
 </div>
 
-{% if coverage.on or coverage.off %}
+{% if coverage.on %}
 <section class="panel coverage" aria-labelledby="coverage-heading">
   <h2 id="coverage-heading">Coverage details</h2>
-  {% if coverage.off %}
-  <details class="coverage-list">
-    <summary>Alerts off ({{ coverage.off|length }})</summary>
-    <ul>
-      {% for result in coverage.off %}
-      <li>{{ result.repo }}{% set url = settings_url(result.repo) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Enable</a>{% endif %}</li>
-      {% endfor %}
-    </ul>
-  </details>
-  {% endif %}
   {% if coverage.on %}
   <details class="coverage-list">
     <summary>Alerts on ({{ coverage.on|length }})</summary>

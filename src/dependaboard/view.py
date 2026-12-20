@@ -166,6 +166,36 @@ def coverage(results: Iterable[RepoResult]) -> Coverage:
     return Coverage(tuple(on), tuple(off), tuple(unknown))
 
 
+def config_missing(results: Iterable[RepoResult]) -> tuple[RepoResult, ...]:
+    """Live OK repos confirmed to have no dependabot.yml; unchecked is never counted."""
+    return tuple(
+        sorted(
+            (
+                r
+                for r in results
+                if r.status is RepoStatus.OK
+                and r.has_config is False
+                and not r.archived
+            ),
+            key=lambda r: r.repo,
+        )
+    )
+
+
+def alerts_off_warning(results: Iterable[RepoResult]) -> tuple[RepoResult, ...]:
+    """Repos with alerts off that are worth a warning: archived ones are skipped."""
+    return tuple(
+        sorted(
+            (
+                r
+                for r in results
+                if r.status is RepoStatus.ALERTS_DISABLED and not r.archived
+            ),
+            key=lambda r: r.repo,
+        )
+    )
+
+
 def bar_cells(cov: Coverage, cells: int = BAR_CELLS) -> list[str]:
     """Allocate `cells` bar cells to on/off/unknown (largest remainder, min 1 each)."""
     if cells < len(_BAR_STATES):

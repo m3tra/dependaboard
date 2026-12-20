@@ -159,6 +159,8 @@ def test_hex_colours_only_in_root_blocks():
         ".field-check",
         ".notice",
         ".fix-failed",
+        ".fix-none",
+        ".fix-pr",
         ".fix-unknown",
         *[f".sev-{s}" for s in SEVERITIES],
     ],
