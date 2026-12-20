@@ -4,17 +4,23 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    # 0 disables version updates; security updates still open PRs.
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
   - package-ecosystem: "pre-commit"
     directory: "/"
     schedule:
       interval: weekly
+    # 0 disables version updates; security updates still open PRs.
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: weekly
+    # 0 disables version updates; security updates still open PRs.
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
