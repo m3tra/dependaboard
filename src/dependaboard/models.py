@@ -96,6 +96,54 @@ def make_fix_failure(title: object) -> FixFailure:
     return FixFailure(_FIX_TITLE_FALLBACK)
 
 
+class PrChecks(StrEnum):
+    """Merge readiness of an alert's open Dependabot pull request."""
+
+    READY = "ready"
+    PENDING = "pending"
+    FAILING = "failing"
+    CONFLICT = "conflict"
+    BLOCKED = "blocked"
+    DRAFT = "draft"
+    NO_ACCESS = "no_access"  # token cannot read check results
+    UNKNOWN = "unknown"
+
+
+# Not a GitHub value: `github` writes it where the token may not read the checks.
+ROLLUP_DENIED = "DENIED"
+_FAILING_ROLLUPS = frozenset({"FAILURE", "ERROR"})
+_PENDING_ROLLUPS = frozenset({"PENDING", "EXPECTED"})
+_MERGE_STATE_CHECKS = {
+    "CLEAN": PrChecks.READY,
+    "HAS_HOOKS": PrChecks.READY,
+    "BLOCKED": PrChecks.BLOCKED,
+    "BEHIND": PrChecks.BLOCKED,
+}
+
+
+def classify_pr_checks(pull: dict[str, object]) -> PrChecks:
+    """Merge readiness from a GraphQL pull request; odd values mean UNKNOWN."""
+    rollup = _str_or(_dig(pull, "statusCheckRollup", "state"))
+    if rollup == ROLLUP_DENIED:
+        return PrChecks.NO_ACCESS
+    merge_state = pull.get("mergeStateStatus")
+    if pull.get("isDraft") is True:
+        return PrChecks.DRAFT
+    if pull.get("mergeable") == "CONFLICTING":
+        return PrChecks.CONFLICT
+    if rollup in _FAILING_ROLLUPS or merge_state == "UNSTABLE":
+        return PrChecks.FAILING
+    if rollup in _PENDING_ROLLUPS:
+        return PrChecks.PENDING
+    return _MERGE_STATE_CHECKS.get(_str_or(merge_state), PrChecks.UNKNOWN)
+
+
+@dataclass(frozen=True)
+class OpenPr:
+    url: str
+    checks: PrChecks
+
+
 @dataclass(frozen=True)
 class Alert:
     repo: str
@@ -116,6 +164,7 @@ class Alert:
     fix_status: FixStatus = FixStatus.UNKNOWN
     fix_failure: FixFailure | None = None
     pr_url: str | None = None  # open Dependabot PR for this alert
+    pr_checks: PrChecks | None = None
 
 
 @dataclass(frozen=True)

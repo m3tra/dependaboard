@@ -158,6 +158,8 @@ async def test_list_returns_alert_fields_worst_first() -> None:
         "cvss": None,
         "dependabot_fix": "ok",
         "dependabot_fix_error": None,
+        "pull_request_url": None,
+        "pull_request_checks": None,
         "url": "https://github.com/me/app/security/dependabot/1",
     }
 

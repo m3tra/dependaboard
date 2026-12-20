@@ -1,6 +1,6 @@
 # dependaboard
 
-A local, read-only dashboard for Dependabot alerts. It lists every open alert across the GitHub repos you own, with filters, sorting and five charts, including open alerts over time (a stacked area chart by severity, with a range dropdown, built from fixed and dismissed alerts too). Nothing is ever written to GitHub. The table also flags alerts whose Dependabot fix attempt failed (⚠), marks alerts with an open Dependabot pull request (green PR icon linking to it), warns about repos with Dependabot alerts off or no `.github/dependabot.yml` (checked best effort), tags dev-only and transitive dependencies, and shows EPSS exploit likelihood.
+A local, read-only dashboard for Dependabot alerts. It lists every open alert across the GitHub repos you own, with filters, sorting and five charts, including open alerts over time (a stacked area chart by severity, with a range dropdown, built from fixed and dismissed alerts too). Nothing is ever written to GitHub. The table also flags alerts whose Dependabot fix attempt failed (⚠), marks alerts with an open Dependabot pull request (green PR icon linking to it, plus a Checks column: ready to merge, checks running or failing, conflicts, blocked), warns about repos with Dependabot alerts off or no `.github/dependabot.yml` (checked best effort), tags dev-only and transitive dependencies, and shows EPSS exploit likelihood.
 
 ## Install
 
@@ -22,7 +22,7 @@ Create a fine-grained personal access token at <https://github.com/settings/pers
 
 - Repository access: **All repositories**
 - Repository permissions: **Dependabot alerts: Read-only** and **Metadata: Read-only**
-- Optional, for private repos: **Pull requests: Read-only** (green PR icon on alerts with an open Dependabot PR) and **Contents: Read-only** (the "No dependabot.yml" warning). Without them those two features show nothing for private repos; everything else still works.
+- Optional, for private repos: **Pull requests: Read-only** (green PR icon on alerts with an open Dependabot PR) **Commit statuses: Read-only** (the Checks column; without it the column says "Missing permission") and **Contents: Read-only** (the "No dependabot.yml" warning). Without them those two features show nothing for private repos; everything else still works.
 
 Then provide it in one of these ways. The first match wins:
 

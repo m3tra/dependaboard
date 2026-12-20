@@ -12,16 +12,19 @@ from urllib.parse import urlparse
 import httpx
 
 from dependaboard.models import (
+    ROLLUP_DENIED,
     Alert,
     ClosedAlert,
     FixFailure,
     FixStatus,
+    OpenPr,
     RateLimit,
     RateLimitSource,
     Repo,
     RepoResult,
     RepoStatus,
     Snapshot,
+    classify_pr_checks,
     make_fix_failure,
     parse_alert,
     parse_closed_alert,
@@ -53,7 +56,12 @@ FIX_QUERY = """query($owner: String!, $name: String!, $cursor: String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number
-        dependabotUpdate { pullRequest { url state } error { title errorType } }
+        dependabotUpdate {
+          pullRequest {
+            url state isDraft mergeable mergeStateStatus
+            statusCheckRollup { state }
+          }
+          error { title errorType } }
       }
     }
   }
@@ -97,6 +105,8 @@ def is_allowed_next_url(url: str) -> bool:
     )
 
 
+# Error path ends .../nodes/<i>/dependabotUpdate/pullRequest/statusCheckRollup.
+_NODE_INDEX_FROM_END = -4
 _RESET_HEADER = "x-ratelimit-reset"
 _RETRY_AFTER_HEADER = "retry-after"
 _RESET_HORIZON = timedelta(hours=24)
@@ -191,7 +201,7 @@ class Progress:
 
 
 def _only_pull_request_errors(errors: object) -> bool:
-    """True when every error is an unreadable `pullRequest` field.
+    """True when every error is an unreadable `pullRequest` field or one inside it.
 
     A token without pull-request access still gets the fix status back, so
     the data is usable; only the PR link is missing.
@@ -202,10 +212,46 @@ def _only_pull_request_errors(errors: object) -> bool:
         and all(
             isinstance(e, dict)
             and isinstance(e.get("path"), list)
-            and e["path"][-1:] == ["pullRequest"]
+            and "pullRequest" in e["path"]
             for e in errors
         )
     )
+
+
+def _denied_pull(
+    data: dict[str, object], path: list[object]
+) -> dict[str, object] | None:
+    """The `pullRequest` dict an error path (`.../nodes/<i>/...`) points at."""
+    connection = _as_dict(_as_dict(data.get("repository")).get("vulnerabilityAlerts"))
+    nodes = connection.get("nodes")
+    index = path[_NODE_INDEX_FROM_END]
+    if not isinstance(nodes, list) or not isinstance(index, int):
+        return None
+    if not 0 <= index < len(nodes):
+        return None
+    update = _as_dict(_as_dict(nodes[index]).get("dependabotUpdate"))
+    pull = update.get("pullRequest")
+    return pull if isinstance(pull, dict) else None
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _mark_denied_rollups(data: dict[str, object], errors: list[object]) -> None:
+    """Flag each PR whose check results the token may not read.
+
+    Without this a denied field looks the same as a PR that has no checks.
+    """
+    for error in errors:
+        path = error.get("path") if isinstance(error, dict) else None
+        if not isinstance(path, list) or path[-1:] != ["statusCheckRollup"]:
+            continue
+        if len(path) < -_NODE_INDEX_FROM_END:
+            continue
+        pull = _denied_pull(data, path)
+        if pull is not None:
+            pull["statusCheckRollup"] = {"state": ROLLUP_DENIED}
 
 
 def _has_rate_limit_error(errors: object) -> bool:
@@ -228,19 +274,20 @@ def _fix_node(node: object) -> tuple[int, FixFailure | None] | None:
     return number, make_fix_failure(error.get("title"))
 
 
-def _open_pr_url(node: dict[str, object]) -> str | None:
-    """URL of the alert's Dependabot PR when it is still open and a safe link."""
+def _open_pr(node: dict[str, object]) -> OpenPr | None:
+    """The alert's Dependabot PR when it is still open and has a safe link."""
     update = node.get("dependabotUpdate")
     pull = update.get("pullRequest") if isinstance(update, dict) else None
     if not isinstance(pull, dict) or pull.get("state") != "OPEN":
         return None
-    return safe_github_url(pull.get("url"))
+    url = safe_github_url(pull.get("url"))
+    return None if url is None else OpenPr(url, classify_pr_checks(pull))
 
 
 def _read_fix_page(
     data: dict[str, object],
     failures: dict[int, FixFailure | None],
-    pull_requests: dict[int, str],
+    pull_requests: dict[int, OpenPr],
 ) -> tuple[bool, str | None]:
     """Add one page to `failures` and `pull_requests`; return (has_next, cursor)."""
     repository = data.get("repository")
@@ -256,9 +303,9 @@ def _read_fix_page(
         if parsed is None:
             continue
         number, failure = parsed
-        pr_url = _open_pr_url(node)
-        if pr_url is not None:
-            pull_requests[number] = pr_url
+        open_pr = _open_pr(node)
+        if open_pr is not None:
+            pull_requests[number] = open_pr
         if failure is None and failures.get(number) is not None:
             continue  # a failure reported on any page wins for a repeated number
         failures[number] = failure
@@ -272,7 +319,7 @@ def _read_fix_page(
 def _merge_fix_status(
     alerts: tuple[Alert, ...],
     failures: dict[int, FixFailure | None],
-    pull_requests: dict[int, str],
+    pull_requests: dict[int, OpenPr],
 ) -> tuple[Alert, ...]:
     merged: list[Alert] = []
     for alert in alerts:
@@ -281,12 +328,14 @@ def _merge_fix_status(
             continue
         failure = failures[alert.number]
         status = FixStatus.OK if failure is None else FixStatus.FAILED
+        open_pr = pull_requests.get(alert.number)
         merged.append(
             replace(
                 alert,
                 fix_status=status,
                 fix_failure=failure,
-                pr_url=pull_requests.get(alert.number),
+                pr_url=None if open_pr is None else open_pr.url,
+                pr_checks=None if open_pr is None else open_pr.checks,
             )
         )
     return tuple(merged)
@@ -414,6 +463,8 @@ class GitHubClient:
         data = body.get("data")
         if not isinstance(data, dict):
             raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
+        if errors:
+            _mark_denied_rollups(data, errors)
         return data
 
     async def _get_paginated(
@@ -467,7 +518,7 @@ class GitHubClient:
         return repos
 
     async def fetch_fix_failures(
-        self, repo: Repo, pull_requests: dict[int, str] | None = None
+        self, repo: Repo, pull_requests: dict[int, OpenPr] | None = None
     ) -> dict[int, FixFailure | None]:
         """Map each open alert number to its failed fix attempt, or None.
 
@@ -499,7 +550,7 @@ class GitHubClient:
         """Add fix status. Best effort: on any failure the alerts stay UNKNOWN."""
         if not alerts or self.graphql_rate_limited:
             return alerts
-        pull_requests: dict[int, str] = {}
+        pull_requests: dict[int, OpenPr] = {}
         try:
             failures = await self.fetch_fix_failures(repo, pull_requests)
         except FetchError as err:

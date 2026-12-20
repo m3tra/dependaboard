@@ -659,3 +659,19 @@ th[aria-sort="descending"] .sort::after {
   max-height: 12rem;
   overflow-y: auto;
 }
+
+.checks-ready {
+  color: var(--pr-open);
+}
+
+.checks-bad {
+  color: var(--sev-critical);
+}
+
+.checks-warn {
+  color: var(--sev-high);
+}
+
+.checks-wait {
+  color: var(--muted);
+}

@@ -13,6 +13,7 @@ from dependaboard.models import (
     Alert,
     ClosedAlert,
     FixStatus,
+    PrChecks,
     RateLimit,
     RateLimitSource,
     RepoResult,
@@ -164,6 +165,23 @@ def coverage(results: Iterable[RepoResult]) -> Coverage:
         (r for r in results if r.status in _UNKNOWN_STATUSES), key=lambda r: r.repo
     )
     return Coverage(tuple(on), tuple(off), tuple(unknown))
+
+
+_CHECKS_VIEW = {
+    PrChecks.READY: ("Ready to merge", "checks-ready"),
+    PrChecks.PENDING: ("Checks running", "checks-wait"),
+    PrChecks.FAILING: ("Checks failing", "checks-bad"),
+    PrChecks.CONFLICT: ("Merge conflicts", "checks-bad"),
+    PrChecks.BLOCKED: ("Blocked", "checks-warn"),
+    PrChecks.DRAFT: ("Draft", "checks-wait"),
+    PrChecks.NO_ACCESS: ("Missing permission", "checks-warn"),
+    PrChecks.UNKNOWN: ("Unknown", "checks-wait"),
+}
+
+
+def checks_view(checks: PrChecks) -> tuple[str, str]:
+    """Label and CSS class for a pull request's merge readiness."""
+    return _CHECKS_VIEW[checks]
 
 
 def config_missing(results: Iterable[RepoResult]) -> tuple[RepoResult, ...]:

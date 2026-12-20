@@ -94,6 +94,8 @@ class AlertRow(TypedDict):
     cvss: float | None
     dependabot_fix: str
     dependabot_fix_error: str | None
+    pull_request_url: str | None
+    pull_request_checks: str | None
     url: str | None
 
 
@@ -145,6 +147,7 @@ def _summary(cache: SnapshotCache, snapshot: Snapshot) -> AlertSummary:
 
 def _alert_row(alert: Alert, now: datetime, advisory_text: bool) -> AlertRow:
     patched, failure = alert.patched_version, alert.fix_failure
+    checks = alert.pr_checks
     return {
         "repo": alert.repo,
         "number": alert.number,
@@ -163,6 +166,8 @@ def _alert_row(alert: Alert, now: datetime, advisory_text: bool) -> AlertRow:
         "cvss": alert.cvss,
         "dependabot_fix": alert.fix_status.value,
         "dependabot_fix_error": None if failure is None else _text(failure.title),
+        "pull_request_url": alert.pr_url,
+        "pull_request_checks": checks and checks.value,
         "url": alert.html_url,
     }
 

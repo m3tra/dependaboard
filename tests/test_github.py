@@ -21,6 +21,7 @@ from dependaboard.github import (
 )
 from dependaboard.models import (
     FixStatus,
+    PrChecks,
     RateLimitSource,
     Repo,
     RepoStatus,
@@ -1290,3 +1291,104 @@ async def test_other_graphql_error_beside_pull_request_error_still_fails():
     async with build_client("t") as client:
         result = await GitHubClient(client).fetch_repo_alerts(make_repo())
     assert result.alerts[0].fix_status is FixStatus.UNKNOWN
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    ("rollup", "state", "expected"),
+    [
+        ({"state": "SUCCESS"}, "CLEAN", PrChecks.READY),
+        ({"state": "FAILURE"}, "UNSTABLE", PrChecks.FAILING),
+        ({"state": "PENDING"}, "BLOCKED", PrChecks.PENDING),
+    ],
+)
+async def test_open_pr_checks_attached(rollup, state, expected):
+    mock_alerts_only_with_open()
+    node = gql_node(1)
+    node["dependabotUpdate"] = {
+        "pullRequest": {
+            "url": "https://github.com/me/app/pull/9",
+            "state": "OPEN",
+            "isDraft": False,
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": state,
+            "statusCheckRollup": rollup,
+        },
+        "error": None,
+    }
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([node]))
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.alerts[0].pr_checks is expected
+
+
+@respx.mock
+async def test_no_open_pr_means_no_checks():
+    mock_alerts_only_with_open()
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.alerts[0].pr_checks is None
+
+
+@respx.mock
+async def test_unreadable_check_rollup_keeps_fix_status():
+    mock_alerts_only_with_open()
+    node = gql_node(1)
+    node["dependabotUpdate"] = {
+        "pullRequest": {
+            "url": "https://github.com/me/app/pull/9",
+            "state": "OPEN",
+            "mergeStateStatus": "BLOCKED",
+            "statusCheckRollup": None,
+        },
+        "error": None,
+    }
+    error = _pull_request_forbidden()
+    error["path"] = [*error["path"], "statusCheckRollup"]
+    respx.post(GRAPHQL_URL).respond(
+        200, json={**graphql_page([node]), "errors": [error]}
+    )
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.alerts[0].fix_status is FixStatus.OK
+    assert result.alerts[0].pr_url == "https://github.com/me/app/pull/9"
+
+
+@respx.mock
+async def test_denied_check_rollup_keeps_pr_icon_and_reports_missing_permission():
+    mock_alerts_only_with_open()
+    node = gql_node(1)
+    node["dependabotUpdate"] = {
+        "pullRequest": {
+            "url": "https://github.com/me/app/pull/9",
+            "state": "OPEN",
+            "mergeStateStatus": "CLEAN",
+            "statusCheckRollup": None,
+        },
+        "error": None,
+    }
+    error = _pull_request_forbidden()
+    error["path"] = [*error["path"], "statusCheckRollup"]
+    respx.post(GRAPHQL_URL).respond(
+        200, json={**graphql_page([node]), "errors": [error]}
+    )
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    alert = result.alerts[0]
+    assert alert.fix_status is FixStatus.OK
+    assert alert.pr_url == "https://github.com/me/app/pull/9"
+    assert alert.pr_checks is PrChecks.NO_ACCESS
+
+
+@respx.mock
+async def test_denied_pull_request_is_not_reported_as_missing_checks_permission():
+    mock_alerts_only_with_open()
+    node = gql_node(1)
+    node["dependabotUpdate"] = {"pullRequest": None, "error": None}
+    respx.post(GRAPHQL_URL).respond(
+        200, json={**graphql_page([node]), "errors": [_pull_request_forbidden()]}
+    )
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.alerts[0].pr_checks is None

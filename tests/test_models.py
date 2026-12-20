@@ -5,13 +5,16 @@ import pytest
 
 from dependaboard.models import (
     FIX_TITLE_MAX,
+    ROLLUP_DENIED,
     Alert,
     ClosedAlert,
     FixStatus,
+    PrChecks,
     RepoResult,
     RepoStatus,
     Severity,
     Snapshot,
+    classify_pr_checks,
     make_fix_failure,
     parse_alert,
     parse_closed_alert,
@@ -454,3 +457,49 @@ def test_parse_alert_skips_created_at_that_overflows_utc_conversion():
 
 def test_snapshot_rate_limits_default_empty():
     assert Snapshot((), datetime(2026, 12, 9, tzinfo=UTC)).rate_limits == ()
+
+
+def _pull(**overrides: object) -> dict:
+    pull: dict = {
+        "state": "OPEN",
+        "isDraft": False,
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "CLEAN",
+        "statusCheckRollup": {"state": "SUCCESS"},
+    }
+    pull.update(overrides)
+    return pull
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, PrChecks.READY),
+        ({"statusCheckRollup": None}, PrChecks.READY),
+        ({"mergeStateStatus": "HAS_HOOKS"}, PrChecks.READY),
+        ({"isDraft": True}, PrChecks.DRAFT),
+        ({"mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY"}, PrChecks.CONFLICT),
+        (
+            {"statusCheckRollup": {"state": "FAILURE"}, "mergeStateStatus": "UNSTABLE"},
+            PrChecks.FAILING,
+        ),
+        ({"statusCheckRollup": {"state": "ERROR"}}, PrChecks.FAILING),
+        ({"mergeStateStatus": "UNSTABLE"}, PrChecks.FAILING),
+        ({"statusCheckRollup": {"state": "PENDING"}}, PrChecks.PENDING),
+        ({"statusCheckRollup": {"state": "EXPECTED"}}, PrChecks.PENDING),
+        ({"mergeStateStatus": "BLOCKED"}, PrChecks.BLOCKED),
+        ({"mergeStateStatus": "BEHIND"}, PrChecks.BLOCKED),
+        ({"mergeStateStatus": "UNKNOWN", "mergeable": "UNKNOWN"}, PrChecks.UNKNOWN),
+        ({"mergeStateStatus": "<script>"}, PrChecks.UNKNOWN),
+        ({"mergeStateStatus": None, "statusCheckRollup": "x"}, PrChecks.UNKNOWN),
+        ({"statusCheckRollup": {"state": ["FAILURE"]}}, PrChecks.READY),
+        ({"mergeStateStatus": ["CLEAN"]}, PrChecks.UNKNOWN),
+    ],
+)
+def test_classify_pr_checks(overrides, expected):
+    assert classify_pr_checks(_pull(**overrides)) is expected
+
+
+def test_classify_pr_checks_denied_rollup_is_missing_permission():
+    pull = _pull(statusCheckRollup={"state": ROLLUP_DENIED}, mergeStateStatus="BLOCKED")
+    assert classify_pr_checks(pull) is PrChecks.NO_ACCESS

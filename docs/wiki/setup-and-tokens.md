@@ -12,7 +12,7 @@ To run `dependaboard` from any directory, install it as a uv tool from the repo 
 
 1. GitHub, Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token.
 2. Repository access: All repositories.
-3. Permissions: Dependabot alerts: Read-only; Metadata: Read-only (always on). Optional for private repos: Pull requests: Read-only (PR icon) and Contents: Read-only (dependabot.yml check).
+3. Permissions: Dependabot alerts: Read-only; Metadata: Read-only (always on). Optional for private repos: Pull requests: Read-only (PR icon), Commit statuses: Read-only (Checks column, else "Missing permission") and Contents: Read-only (dependabot.yml check).
 4. Copy the token.
 
 ## Provide the token

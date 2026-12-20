@@ -28,6 +28,7 @@ from dependaboard.models import (
     ClosedAlert,
     FixFailure,
     FixStatus,
+    PrChecks,
     RateLimit,
     RateLimitSource,
     RepoResult,
@@ -2315,3 +2316,35 @@ def test_archived_repos_left_out_of_warnings() -> None:
     assert "Dependabot alerts are off for" not in body
     assert "No dependabot.yml" not in body
     assert "1 off" in body
+
+
+@pytest.mark.parametrize(
+    ("checks", "label", "css"),
+    [
+        (PrChecks.READY, "Ready to merge", "checks-ready"),
+        (PrChecks.FAILING, "Checks failing", "checks-bad"),
+        (PrChecks.CONFLICT, "Merge conflicts", "checks-bad"),
+        (PrChecks.PENDING, "Checks running", "checks-wait"),
+        (PrChecks.BLOCKED, "Blocked", "checks-warn"),
+    ],
+)
+def test_checks_column_shows_pr_state(checks, label, css) -> None:
+    alert = make_alert(pr_url="https://github.com/me/app/pull/9", pr_checks=checks)
+    body = _page(alert)
+    assert ">Checks</th>" in body
+    assert f'<span class="{css}">{label}</span>' in body
+
+
+def test_checks_column_empty_without_open_pr() -> None:
+    body = _page(make_alert())
+    assert ">Checks</th>" in body
+    assert 'class="checks-' not in body
+
+
+def test_checks_column_says_missing_permission() -> None:
+    alert = make_alert(
+        pr_url="https://github.com/me/app/pull/9", pr_checks=PrChecks.NO_ACCESS
+    )
+    body = _page(alert)
+    assert '<span class="checks-warn">Missing permission</span>' in body
+    assert 'class="fix-pr"' in body
