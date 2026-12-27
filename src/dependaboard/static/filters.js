@@ -6,6 +6,7 @@
   // a form, and any unexpected response falls back to a normal navigation.
   const LIVE_ID = "live";
   const STATUS_ID = "refresh-status";
+  const SEARCH_ID = "q";
   const CHARTS_ID = "charts";
   const CHART_DATA_ID = "chart-data";
   if (!window.fetch || !window.DOMParser || !document.getElementById(LIVE_ID)) {
@@ -69,6 +70,15 @@
     emit("dependaboard:swapped");
   }
 
+  function restoreFocus(control, previous) {
+    control.focus();
+    if (control.type === "search") {
+      // Keep what was typed while the request was running.
+      control.value = previous.value;
+      control.setSelectionRange(control.value.length, control.value.length);
+    }
+  }
+
   function swap(html, url) {
     const parsed = new window.DOMParser().parseFromString(html, "text/html");
     const next = parsed.getElementById(LIVE_ID);
@@ -89,7 +99,7 @@
     window.history.replaceState(null, "", url);
     const again = focusId ? document.getElementById(focusId) : null;
     if (again) {
-      again.focus();
+      restoreFocus(again, active);
     }
   }
 
@@ -129,6 +139,17 @@
     return form.getAttribute("action") + (query ? "?" + query : "");
   }
 
+  // Links were made before the user typed, so add a search not yet submitted.
+  function withTypedSearch(href) {
+    const box = document.getElementById(SEARCH_ID);
+    if (!box || box.value === box.defaultValue) {
+      return href;
+    }
+    const url = new window.URL(href, window.location.href);
+    url.searchParams.set("q", box.value);
+    return url.pathname + url.search;
+  }
+
   function isPlainClick(event) {
     return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
   }
@@ -137,6 +158,15 @@
   document.addEventListener("change", function (event) {
     const form = event.target.closest ? event.target.closest("form.filters") : null;
     if (form) {
+      load(formUrl(form));
+    }
+  });
+
+  // Some browsers send this for the search box's clear button, which does not
+  // send "change". They also send it for Enter, which already submits the form.
+  document.addEventListener("search", function (event) {
+    const form = event.target.closest ? event.target.closest("form.filters") : null;
+    if (form && event.target.value === "") {
       load(formUrl(form));
     }
   });
@@ -155,7 +185,7 @@
     const link = event.target.closest("#" + LIVE_ID + " a.chip, #" + LIVE_ID + " a.sort");
     if (link && link.getAttribute("href")) {
       event.preventDefault();
-      load(link.getAttribute("href"));
+      load(withTypedSearch(link.getAttribute("href")));
     }
   });
 })();

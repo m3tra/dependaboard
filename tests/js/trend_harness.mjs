@@ -24,6 +24,10 @@ if (scenario === "malformedEmpty") {
   chartData.trend = { labels, series };
 }
 
+if (scenario === "repoOrder") {
+  chartData.repos = { labels: ["me/a"], series: { critical: [1], high: [2], low: [3], medium: [4], unknown: [5] } };
+}
+const repoCanvas = { id: "chart-repos" };
 const canvas = { id: "chart-trend" };
 const select = { value: scenario === "invalid" ? "abc" : "90",
   listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; } };
@@ -31,6 +35,9 @@ const nodes = {
   "chart-data": { textContent: JSON.stringify(chartData) },
   "chart-trend": canvas,
 };
+if (scenario === "repoOrder") {
+  nodes["chart-repos"] = repoCanvas;
+}
 if (scenario !== "noselect") {
   nodes["trend-range"] = select;
 }
@@ -68,6 +75,8 @@ vm.runInNewContext(source, context);
 
 const trend = created.find((c) => c.target === canvas);
 const out = { drawn: trend !== undefined, updates };
+const repo = created.find((c) => c.target === repoCanvas);
+out.repo = repo && repo.data.datasets.map((d) => [d.label, d.data[0]]);
 if (trend) {
   const describe = () => ({
     labels: trend.data.labels.length,

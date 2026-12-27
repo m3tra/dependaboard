@@ -167,6 +167,7 @@ class Alert:
     pr_url: str | None = None  # open Dependabot PR for this alert
     pr_checks: PrChecks | None = None
     pr_denied: bool = False  # the token may not read whether a PR exists
+    cve_id: str = ""  # empty when the advisory has no CVE
 
 
 @dataclass(frozen=True)
@@ -399,5 +400,6 @@ def parse_alert(raw: object, repo: str) -> Alert | None:
         scope=_one_of(_dig(raw, _DEPENDENCY, "scope"), _SCOPES),
         relationship=_one_of(_dig(raw, _DEPENDENCY, "relationship"), _RELATIONSHIPS),
         epss=_epss_percent(_dig(raw, _ADVISORY, "epss", "percentage")),
+        cve_id=_str_or(_dig(raw, _ADVISORY, "cve_id")),
         cvss=_bounded_float(_dig(raw, _ADVISORY, "cvss", "score"), _CVSS_MAX),
     )

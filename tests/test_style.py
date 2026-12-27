@@ -294,3 +294,8 @@ def test_narrow_header_reserves_two_lines_for_the_refresh_text():
     )
     assert rule
     assert "min-height: 2.75rem" in rule[1]
+
+
+def test_table_box_contains_its_hidden_labels() -> None:
+    # Absolutely placed labels in off-screen columns would widen the whole page.
+    assert "position: relative" in _rule(".table-wrap")

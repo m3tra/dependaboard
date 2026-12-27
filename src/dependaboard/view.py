@@ -34,6 +34,7 @@ _UNKNOWN_STATUSES = frozenset(
 )
 TOP_REPOS = 15
 TREND_DAYS = 365
+MAX_SEARCH = 100
 _SECONDS_PER_MINUTE = 60
 AGE_BUCKETS: tuple[tuple[str, int | None], ...] = (
     ("<7d", 7),
@@ -80,6 +81,7 @@ class ViewParams:
     desc: bool = True
     show_dev: bool = True
     show_transitive: bool = True
+    search: str = ""
 
 
 _SORT_KEYS: dict[SortKey, Callable[[Alert], float | str]] = {
@@ -105,6 +107,12 @@ def _allowed_member(value: object, known: Collection[str]) -> str | None:
     return value if isinstance(value, str) and value in known else None
 
 
+def _search_text(raw: str) -> str:
+    """Single spaces, no control or format characters, limited length."""
+    printable = "".join(c if c.isprintable() else " " for c in raw)
+    return " ".join(printable.split())[:MAX_SEARCH].rstrip()
+
+
 def parse_view_params(
     query: Mapping[str, str],
     known_repos: Collection[str],
@@ -124,31 +132,27 @@ def parse_view_params(
         desc=direction != _DIR_ASC,
         show_dev=query.get("dev") != _HIDDEN,
         show_transitive=query.get("transitive") != _HIDDEN,
+        search=_search_text(query.get("q", "")),
     )
 
 
 def to_query(params: ViewParams) -> str:
     """Root-relative href for params; default-valued fields are omitted."""
-    pairs: list[tuple[str, str]] = []
-    if params.severity is not None:
-        pairs.append(("severity", params.severity.value))
-    if params.repo is not None:
-        pairs.append(("repo", params.repo))
-    if params.ecosystem is not None:
-        pairs.append(("ecosystem", params.ecosystem))
-    if params.action is not None:
-        pairs.append(("action", params.action.value))
-    if params.group is not Grouping.ALERTS:
-        pairs.append(("group", params.group.value))
-    if params.sort is not SortKey.SEVERITY:
-        pairs.append(("sort", params.sort.value))
-    if not params.desc:
-        pairs.append(("dir", _DIR_ASC))
-    if not params.show_dev:
-        pairs.append(("dev", _HIDDEN))
-    if not params.show_transitive:
-        pairs.append(("transitive", _HIDDEN))
-    return "/?" + urlencode(pairs) if pairs else "/"
+    default = ViewParams()
+    pairs = [
+        ("q", params.search, default.search),
+        ("severity", params.severity, default.severity),
+        ("repo", params.repo, default.repo),
+        ("ecosystem", params.ecosystem, default.ecosystem),
+        ("action", params.action, default.action),
+        ("group", params.group, default.group),
+        ("sort", params.sort, default.sort),
+        ("dir", _DIR_DESC if params.desc else _DIR_ASC, _DIR_DESC),
+        ("dev", "" if params.show_dev else _HIDDEN, ""),
+        ("transitive", "" if params.show_transitive else _HIDDEN, ""),
+    ]
+    changed = [(name, value) for name, value, usual in pairs if value != usual]
+    return "/?" + urlencode(changed) if changed else "/"
 
 
 def severity_href(params: ViewParams, severity: Severity | None) -> str:
@@ -286,6 +290,17 @@ def action_counts(alerts: Iterable[Alert]) -> dict[NextAction, int]:
 def filter_by_action(alerts: Iterable[Alert], action: NextAction | None) -> list[Alert]:
     """Separate from `filter_alerts`, which also filters closed alerts."""
     return [a for a in alerts if action is None or next_action(a) is action]
+
+
+def filter_by_search(alerts: Iterable[Alert], search: str) -> list[Alert]:
+    """Alerts containing every word of `search`, ignoring case."""
+    words = search.casefold().split()
+    return [a for a in alerts if all(word in _searchable(a) for word in words)]
+
+
+def _searchable(alert: Alert) -> str:
+    parts = (alert.package, alert.ghsa_id, alert.cve_id, alert.summary)
+    return "\n".join(parts).casefold()
 
 
 def config_missing(results: Iterable[RepoResult]) -> tuple[RepoResult, ...]:

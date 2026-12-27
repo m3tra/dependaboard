@@ -2564,3 +2564,37 @@ def test_alerts_table_marks_an_unreadable_pull_request() -> None:
     assert f'<span class="fix-unknown" title="{text}">' in body
     readable = make_alert(fix_status=FixStatus.OK)
     assert text not in build_client(snapshot_with(readable))[0].get("/").text
+
+
+def test_search_filters_the_list_and_charts_but_not_the_trend() -> None:
+    client = _action_client()
+    plain, found = client.get("/").text, client.get("/?q=TODO-pkg").text
+    assert "todo-pkg" in found
+    assert "failed-pkg" not in found
+    assert sum(chart_json(found)["severity"]["counts"]) == 1
+    assert chart_json(found)["trend"] == chart_json(plain)["trend"]
+    assert "This chart ignores the search." in found
+    assert "This chart ignores" not in plain
+    both = client.get("/?q=pkg&action=no_pr").text
+    assert "This chart ignores the search and next action filters." in both
+
+
+def test_search_box_shows_the_search_escaped() -> None:
+    body = _action_client().get("/", params={"q": '"><script>x'}).text
+    assert 'value="&#34;&gt;&lt;script&gt;x"' in body
+    assert "<script>x" not in body
+    assert "No alerts match these filters." in body
+
+
+def test_search_applies_in_the_package_view() -> None:
+    body = _action_client().get("/?group=package&q=todo").text
+    assert body.count('<details class="group-alerts">') == 1
+
+
+def test_pages_link_a_favicon_that_is_served(client: TestClient) -> None:
+    assert '<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">' in (
+        client.get("/").text
+    )
+    response = client.get("/static/favicon.svg")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/svg+xml")

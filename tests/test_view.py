@@ -20,6 +20,7 @@ from dependaboard.models import (
 from dependaboard.view import (
     AGE_BUCKETS,
     BAR_CELLS,
+    MAX_SEARCH,
     TOP_REPOS,
     TREND_DAYS,
     Coverage,
@@ -40,6 +41,7 @@ from dependaboard.view import (
     coverage,
     filter_alerts,
     filter_by_action,
+    filter_by_search,
     fix_unknown_repo_count,
     group_href,
     next_action,
@@ -980,3 +982,61 @@ def test_action_phrases_read_well_after_a_count():
         NextAction.UNKNOWN: ("1 unknown", "2 unknown"),
         NextAction.NO_FIX: ("1 without a fix", "2 without a fix"),
     }
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("  Lodash \t  proto ", "Lodash proto"),
+        ("   ", ""),
+        ("a\x00b\u202ec", "a b c"),
+        ("x" * (MAX_SEARCH + 5), "x" * MAX_SEARCH),
+    ],
+)
+def test_search_text_is_tidied(raw: str, expected: str) -> None:
+    assert parse_view_params({"q": raw}, REPOS, ECOS).search == expected
+
+
+def test_search_survives_every_link_except_clear() -> None:
+    params = ViewParams(search="a&b ü")
+    links = (
+        severity_href(params, Severity.HIGH),
+        action_href(params, NextAction.MERGE),
+        group_href(params, Grouping.PACKAGE),
+        sort_href(params, SortKey.AGE),
+    )
+    for link in links:
+        assert ("q", "a&b ü") in parse_qsl(urlsplit(link).query), link
+    assert "q=" not in clear_href(params)
+    assert "q=" not in to_query(ViewParams())
+
+
+@pytest.mark.parametrize(
+    ("search", "found"),
+    [
+        ("", [1, 2]),
+        ("LODASH", [1]),
+        ("ghsa-aaaa", [1]),
+        ("cve-2026-2", [2]),
+        ("pollution", [1]),
+        ("lodash pollution", [1]),
+        ("lodash smuggling", []),
+        ("o/a", []),
+    ],
+)
+def test_search_needs_every_word_in_the_name_ids_or_summary(
+    search: str, found: list[int]
+) -> None:
+    alerts = [
+        replace(
+            mk("o/a", Severity.HIGH, T0, pkg="lodash", n=1),
+            summary="Prototype Pollution",
+            ghsa_id="GHSA-aaaa-bbbb-cccc",
+        ),
+        replace(
+            mk("o/a", Severity.HIGH, T0, pkg="urllib3", n=2),
+            summary="Request smuggling",
+            cve_id="CVE-2026-2222",
+        ),
+    ]
+    assert [a.number for a in filter_by_search(alerts, search)] == found

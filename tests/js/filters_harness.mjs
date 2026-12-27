@@ -31,10 +31,18 @@ const live = {
   replaceWith: (n) => { log.swaps += 1; log.swappedHtml = n.html; },
 };
 const focused = [];
+// Text typed while the request was running must survive the swap.
+const typed = { id: "q", type: "search", value: "lodash new" };
+const freshSearch = {
+  id: "q", type: "search", value: "lodash", defaultValue: "lodash",
+  focus: () => focused.push("q"),
+  setSelectionRange: (from, to) => { log.caret = [from, to]; },
+};
 const newNode = (html) => ({ html, childNodes: [part("new-top", ""), newCharts, newData, part("new-table", "")] });
 const doc = {
-  activeElement: { id: scenario === "focus" ? "repo" : "" },
+  activeElement: scenario === "search-focus" ? typed : { id: scenario === "focus" ? "repo" : "" },
   getElementById: (id) => (id === "live" ? live : id === "repo" ? { focus: () => focused.push("repo") }
+    : id === "q" ? (scenario === "search-pending" ? { value: "lodash & co", defaultValue: "" } : freshSearch)
     : id === "refresh-status" ? { hidden: scenario !== "refresh-followed" }
     : withCharts && id === "charts" ? oldCharts : withCharts && id === "chart-data" ? oldData : null),
   importNode: (n) => n,
@@ -79,7 +87,8 @@ const window = {
   },
   FormData: class { constructor(form) { return form.entries; } },
   history: { replaceState: (_s, _t, url) => log.replaced.push(url) },
-  location: { assign: (u) => log.assigned.push(u) },
+  location: { assign: (u) => log.assigned.push(u), href: "http://127.0.0.1:8000/" },
+  URL,
 };
 const context = { window, document: doc, Error, Promise };
 vm.createContext(context);
@@ -105,6 +114,8 @@ if (scenario === "no-fetch") {
   // Nothing should be wired.
 } else if (scenario === "submit") {
   listeners.submit({ target: form, preventDefault: () => { log.prevented += 1; } });
+} else if (scenario === "search-pending") {
+  listeners.click(click(link("/?severity=high")));
 } else if (scenario === "click" || scenario === "focus") {
   if (scenario === "click") listeners.click(click(link("/?severity=high")));
   else listeners.change({ target: form });
@@ -112,6 +123,9 @@ if (scenario === "no-fetch") {
   listeners.click(click(link("/?severity=high"), { ctrlKey: true }));
   listeners.click(click(link("/?severity=high"), { button: 1 }));
   listeners.click(click({ closest: () => null }));
+} else if (scenario === "search-cleared" || scenario === "search-entered") {
+  const value = scenario === "search-cleared" ? "" : "lodash";
+  listeners.search({ target: { value, closest: () => form } });
 } else if (scenario === "race") {
   listeners.change({ target: form });
   form.entries = [["repo", "me/other"]];
@@ -125,6 +139,7 @@ await settle();
 
 log.busy = attrs["aria-busy"];
 log.focused = focused;
+log.searchValue = freshSearch.value;
 log.parts = live.childNodes.map((n) => n.name);
 log.listeners = Object.keys(listeners).sort();
 console.log(JSON.stringify(log));

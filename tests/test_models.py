@@ -503,3 +503,13 @@ def test_classify_pr_checks(overrides, expected):
 def test_classify_pr_checks_denied_rollup_is_missing_permission():
     pull = _pull(statusCheckRollup={"state": ROLLUP_DENIED}, mergeStateStatus="BLOCKED")
     assert classify_pr_checks(pull) is PrChecks.NO_ACCESS
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"), [("CVE-2026-1", "CVE-2026-1"), (None, "")]
+)
+def test_parse_alert_cve_is_optional(raw: str | None, expected: str) -> None:
+    advisory = {"ghsa_id": "G", "summary": "s", "severity": "high", "cve_id": raw}
+    alert = parse_alert(alert_json(security_advisory=advisory), "me/app")
+    assert alert is not None
+    assert alert.cve_id == expected

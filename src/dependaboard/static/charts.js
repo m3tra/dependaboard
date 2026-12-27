@@ -79,14 +79,26 @@
     });
   }
 
+  function capitalize(word) {
+    return word.charAt(0).toUpperCase() + word.slice(1);
+  }
+
+  // Object key order is not reliable (the server's JSON sorts keys), so stack in
+  // the fixed severity order: critical first.
+  function severitiesIn(series) {
+    return Object.keys(SEVERITY_TOKENS).filter(function (severity) {
+      return Array.isArray(series[severity]);
+    });
+  }
+
   function repoChart(repos) {
     const target = canvas("chart-repos");
     if (target === null) {
       return;
     }
-    const datasets = Object.keys(repos.series).map(function (severity) {
+    const datasets = severitiesIn(repos.series).map(function (severity) {
       return {
-        label: severity.charAt(0).toUpperCase() + severity.slice(1),
+        label: capitalize(severity),
         data: repos.series[severity],
         backgroundColor: severityColor(severity),
       };
@@ -111,10 +123,6 @@
   // The trend range survives the in-place swap that filters.js does.
   let rememberedRange = null;
 
-  function capitalize(word) {
-    return word.charAt(0).toUpperCase() + word.slice(1);
-  }
-
   function trendRange(select) {
     const days = Number(select.value);
     return TREND_RANGES.indexOf(days) === -1 ? TREND_DEFAULT : days;
@@ -133,11 +141,7 @@
     if (!Array.isArray(trend.labels) || typeof trend.series !== "object" || trend.series === null) {
       return;
     }
-    // Object key order is not reliable (the server's JSON sorts keys), so stack in
-    // the fixed severity order: critical at the bottom.
-    const severities = Object.keys(SEVERITY_TOKENS).filter(function (severity) {
-      return Array.isArray(trend.series[severity]);
-    });
+    const severities = severitiesIn(trend.series);
     const datasets = severities.map(function (severity) {
       const color = severityColor(severity);
       return {

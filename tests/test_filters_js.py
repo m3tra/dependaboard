@@ -128,3 +128,22 @@ def test_charts_are_redrawn_when_their_numbers_or_notes_change(scenario: str) ->
     out = run(scenario)
     assert out["swaps"] == 1
     assert out["events"] == ["dependaboard:before-swap", "dependaboard:swapped"]
+
+
+@needs_node
+def test_text_typed_during_a_search_is_kept_with_the_caret_at_the_end() -> None:
+    out = run("search-focus")
+    assert out["focused"] == ["q"]
+    assert out["searchValue"] == "lodash new"
+    assert out["caret"] == [10, 10]
+
+
+@needs_node
+def test_clear_button_in_the_search_box_reloads_but_enter_is_left_to_submit() -> None:
+    assert run("search-cleared")["swaps"] == 1
+    assert run("search-entered")["fetches"] == []
+
+
+@needs_node
+def test_search_typed_but_not_submitted_is_added_to_a_clicked_link() -> None:
+    assert run("search-pending")["fetches"] == ["/?severity=high&q=lodash+%26+co"]

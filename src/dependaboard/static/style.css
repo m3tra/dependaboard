@@ -107,7 +107,8 @@ h2 {
 
 /* Controls */
 button,
-select {
+select,
+input[type="search"] {
   font: inherit;
   color: var(--text);
   background: var(--panel);
@@ -322,6 +323,7 @@ button:hover {
 
 /* Table */
 .table-wrap {
+  position: relative; /* keeps hidden labels inside the scroll box */
   overflow-x: auto;
   margin-bottom: 1rem;
   border: 1px solid var(--border);

@@ -81,3 +81,13 @@ def test_swap_destroys_old_charts_redraws_and_keeps_chosen_range():
     assert out["redrawn"] is True
     assert out["rangeKept"] == "30"
     assert out["redrawnLabels"] == 30
+
+
+def test_repo_chart_stacks_in_severity_order():
+    assert run("repoOrder")["repo"] == [
+        ["Critical", 1],
+        ["High", 2],
+        ["Medium", 4],
+        ["Low", 3],
+        ["Unknown", 5],
+    ]

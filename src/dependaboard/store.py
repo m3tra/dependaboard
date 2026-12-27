@@ -11,7 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 from dependaboard.models import Snapshot, safe_github_url
 
 # Raise when the saved data changes shape, so older files are ignored.
-_FORMAT = 4
+_FORMAT = 5
 log = logging.getLogger(__name__)
 
 

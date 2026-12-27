@@ -34,6 +34,7 @@ from dependaboard.github import Fetcher, FetchError, Progress
 from dependaboard.models import RepoStatus, Snapshot, safe_repo_settings_url
 from dependaboard.store import SnapshotStore
 from dependaboard.view import (
+    MAX_SEARCH,
     Grouping,
     SortKey,
     action_counts,
@@ -51,6 +52,7 @@ from dependaboard.view import (
     coverage,
     filter_alerts,
     filter_by_action,
+    filter_by_search,
     fix_unknown_repo_count,
     group_href,
     next_action,
@@ -140,14 +142,17 @@ def _index_context(
     repos = sorted({a.repo for a in alerts} | {r.repo for r in snapshot.results})
     ecosystems = sorted({a.ecosystem for a in alerts})
     params = parse_view_params(request.query_params, repos, ecosystems)
-    # Closed alerts have no next action, so the trend must ignore that filter.
-    any_action = filter_alerts(alerts, params)
+    # Closed alerts have no next action or text to search, so the trend must
+    # ignore those filters.
+    trend_open = filter_alerts(alerts, params)
+    found = filter_by_search(trend_open, params.search)
     shown = sort_alerts(
-        filter_by_action(any_action, params.action), params.sort, params.desc
+        filter_by_action(found, params.action), params.sort, params.desc
     )
     return {
         "alerts": shown,
         "params": params,
+        "max_search": MAX_SEARCH,
         "repos": repos,
         "ecosystems": ecosystems,
         "coverage": cov,
@@ -160,7 +165,7 @@ def _index_context(
         "fetched_at": snapshot.fetched_at.astimezone(UTC),
         "now": now,
         "charts": chart_data(
-            shown, now, filter_alerts(snapshot.closed, params), any_action
+            shown, now, filter_alerts(snapshot.closed, params), trend_open
         ),
         "action_counts": action_counts(alerts),
         "action_href": action_href,
@@ -194,6 +199,7 @@ def _index_context(
                 params.repo,
                 params.ecosystem,
                 params.action,
+                params.search,
                 not params.show_dev,
                 not params.show_transitive,
             )
