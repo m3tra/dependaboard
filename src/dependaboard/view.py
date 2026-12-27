@@ -52,6 +52,11 @@ class SortKey(StrEnum):
     EPSS = "epss"
 
 
+class Grouping(StrEnum):
+    ALERTS = "alerts"
+    PACKAGE = "package"
+
+
 class NextAction(StrEnum):
     """What to do about an alert, in display order: most actionable first."""
 
@@ -70,6 +75,7 @@ class ViewParams:
     repo: str | None = None
     ecosystem: str | None = None
     action: NextAction | None = None
+    group: Grouping = Grouping.ALERTS
     sort: SortKey = SortKey.SEVERITY
     desc: bool = True
     show_dev: bool = True
@@ -107,11 +113,13 @@ def parse_view_params(
     """Build ViewParams; anything not allow-listed silently falls back to default."""
     direction = query.get("dir")
     sort = _allowed_enum(SortKey, query.get("sort"))
+    group = _allowed_enum(Grouping, query.get("group"))
     return ViewParams(
         severity=_allowed_enum(Severity, query.get("severity")),
         repo=_allowed_member(query.get("repo"), known_repos),
         ecosystem=_allowed_member(query.get("ecosystem"), known_ecosystems),
         action=_allowed_enum(NextAction, query.get("action")),
+        group=Grouping.ALERTS if group is None else group,
         sort=SortKey.SEVERITY if sort is None else sort,
         desc=direction != _DIR_ASC,
         show_dev=query.get("dev") != _HIDDEN,
@@ -130,6 +138,8 @@ def to_query(params: ViewParams) -> str:
         pairs.append(("ecosystem", params.ecosystem))
     if params.action is not None:
         pairs.append(("action", params.action.value))
+    if params.group is not Grouping.ALERTS:
+        pairs.append(("group", params.group.value))
     if params.sort is not SortKey.SEVERITY:
         pairs.append(("sort", params.sort.value))
     if not params.desc:
@@ -147,6 +157,15 @@ def severity_href(params: ViewParams, severity: Severity | None) -> str:
 
 def action_href(params: ViewParams, action: NextAction | None) -> str:
     return to_query(replace(params, action=action))
+
+
+def group_href(params: ViewParams, group: Grouping) -> str:
+    return to_query(replace(params, group=group))
+
+
+def clear_href(params: ViewParams) -> str:
+    """Drop the filters but stay in the same view."""
+    return to_query(ViewParams(group=params.group))
 
 
 _DESC_FIRST = frozenset({SortKey.SEVERITY, SortKey.AGE, SortKey.EPSS})
@@ -218,6 +237,12 @@ _PR_NEEDS_WORK = frozenset({PrChecks.FAILING, PrChecks.CONFLICT, PrChecks.BLOCKE
 
 def action_label(action: NextAction) -> str:
     return _ACTION_LABELS[action]
+
+
+def action_phrase(action: NextAction) -> str:
+    """The label as it reads after a count, e.g. "3 fix failed"."""
+    label = _ACTION_LABELS[action]
+    return label if label.startswith("PR") else label[0].lower() + label[1:]
 
 
 def _pr_action(checks: PrChecks | None) -> NextAction:
@@ -375,6 +400,52 @@ def _sort_epss_none_last(ordered: list[Alert], desc: bool) -> list[Alert]:
     unscored = [a for a in ordered if a.epss is None]
     scored.sort(key=lambda a: a.epss or 0.0, reverse=desc)
     return scored + unscored
+
+
+@dataclass(frozen=True)
+class PackageGroup:
+    """All shown alerts of one package in one ecosystem."""
+
+    package: str
+    ecosystem: str
+    severity: Severity
+    alerts: tuple[Alert, ...]
+    repo_count: int
+    patched_versions: tuple[str, ...]
+    actions: tuple[tuple[NextAction, int], ...]
+
+
+def _package_group(alerts: Sequence[Alert]) -> PackageGroup:
+    ordered = sort_alerts(alerts, SortKey.SEVERITY, desc=True)
+    worst = ordered[0]
+    return PackageGroup(
+        package=worst.package,
+        ecosystem=worst.ecosystem,
+        severity=worst.severity,
+        alerts=tuple(ordered),
+        repo_count=affected_repo_count(ordered),
+        # Text order, only to be stable: this is not a version ranking.
+        patched_versions=tuple(
+            sorted({a.patched_version for a in ordered if a.patched_version})
+        ),
+        actions=tuple((a, n) for a, n in action_counts(ordered).items() if n),
+    )
+
+
+def package_groups(alerts: Iterable[Alert]) -> list[PackageGroup]:
+    """One group per ecosystem and package: worst first, then most alerts."""
+    by_package: dict[tuple[str, str], list[Alert]] = {}
+    for alert in alerts:
+        by_package.setdefault((alert.ecosystem, alert.package), []).append(alert)
+    return sorted(
+        (_package_group(group) for group in by_package.values()),
+        key=lambda g: (
+            -g.severity.rank,
+            -len(g.alerts),
+            g.package.casefold(),
+            g.ecosystem.casefold(),
+        ),
+    )
 
 
 def severity_counts(alerts: Iterable[Alert]) -> dict[Severity, int]:

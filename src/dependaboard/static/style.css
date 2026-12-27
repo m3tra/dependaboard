@@ -262,6 +262,7 @@ button:hover {
   gap: 0.4rem;
 }
 
+.view-chips,
 .action-chips {
   margin-bottom: 0.75rem;
 }
@@ -354,6 +355,27 @@ button:hover {
 
 .table tbody tr:hover {
   background: var(--panel);
+}
+
+/* Package view: a summary row, then a row with the expandable alerts. */
+.group-table > tbody > .group-row > td {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.group-table > tbody:not(:last-child) > tr:last-child > td {
+  border-bottom: 1px solid var(--border);
+}
+
+.group-text {
+  min-width: 10rem;
+  white-space: normal;
+}
+
+.group-alerts > summary {
+  color: var(--muted);
+  font-size: 0.8rem;
+  cursor: pointer;
 }
 
 .sort {

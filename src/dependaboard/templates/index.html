@@ -148,6 +148,12 @@
 </section>
 <script type="application/json" id="chart-data">{{ charts|tojson }}</script>
 
+<nav class="chips view-chips" aria-label="View">
+  {% for grouping in groupings %}
+  <a class="chip" href="{{ group_href(params, grouping) }}"{% if params.group == grouping %} aria-current="true"{% endif %}>{{ "Packages" if grouping.value == "package" else "Alerts" }}</a>
+  {% endfor %}
+</nav>
+
 <nav class="chips action-chips" aria-label="Filter by next action">
   <a class="chip" href="{{ action_href(params, None) }}"{% if params.action is none %} aria-current="true"{% endif %}>Any action</a>
   {% for action, count in action_counts.items() if count or params.action == action %}
@@ -165,6 +171,7 @@
   <form method="get" action="/" class="filters" aria-label="Filter alerts">
     {% if params.severity %}<input type="hidden" name="severity" value="{{ params.severity.value }}">{% endif %}
     {% if params.action %}<input type="hidden" name="action" value="{{ params.action.value }}">{% endif %}
+    {% if params.group.value != "alerts" %}<input type="hidden" name="group" value="{{ params.group.value }}">{% endif %}
     {% if params.sort.value != "severity" %}<input type="hidden" name="sort" value="{{ params.sort.value }}">{% endif %}
     {% if not params.desc %}<input type="hidden" name="dir" value="asc">{% endif %}
     <div class="field">
@@ -201,7 +208,64 @@
 <p class="notice" role="status">Fix status unavailable for {{ fix_unknown_repos }} repo{{ "" if fix_unknown_repos == 1 else "s" }}</p>
 {% endif %}
 
-{% if alerts %}
+{% if groups %}
+<div class="table-wrap">
+<table class="table group-table">
+  <caption class="visually-hidden">Open Dependabot alerts by package</caption>
+  <thead>
+    <tr>
+      <th scope="col">Severity</th>
+      <th scope="col">Package</th>
+      <th scope="col">Alerts</th>
+      <th scope="col">Repos</th>
+      <th scope="col">Patched in</th>
+      <th scope="col">Next action</th>
+    </tr>
+  </thead>
+  {% for g in groups %}
+  <tbody>
+    <tr class="group-row">
+      <td><span class="badge sev-{{ g.severity.value }}">{{ g.severity.value|capitalize }}</span></td>
+      <td class="pkg">{{ g.package }} <span class="tag">{{ g.ecosystem }}</span></td>
+      <td>{{ g.alerts|length }}</td>
+      <td>{{ g.repo_count }}</td>
+      <td class="group-text">{{ g.patched_versions|join(", ") if g.patched_versions else "no fix" }}</td>
+      <td class="group-text">{% for action, count in g.actions %}{{ count }} {{ action_phrase(action) }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+    </tr>
+    <tr>
+      <td colspan="6">
+        <details class="group-alerts">
+          <summary>Show {{ g.alerts|length }} {{ "alert" if g.alerts|length == 1 else "alerts" }}<span class="visually-hidden"> for {{ g.package }}</span></summary>
+          <table class="table">
+            <thead>
+              <tr>
+                <th scope="col">Repository</th>
+                <th scope="col">Manifest</th>
+                <th scope="col">Patched in</th>
+                <th scope="col">Next action</th>
+                <th scope="col">Alert</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for a in g.alerts %}
+              <tr>
+                <td>{{ a.repo }}</td>
+                <td>{{ a.manifest_path }}</td>
+                <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
+                <td>{{ action_label(next_action(a)) }}</td>
+                <td>{% if a.html_url %}<a href="{{ a.html_url }}" rel="noopener noreferrer" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View on GitHub</a>{% else %}—{% endif %}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </details>
+      </td>
+    </tr>
+  </tbody>
+  {% endfor %}
+</table>
+</div>
+{% elif alerts %}
 <div class="table-wrap">
 <table class="table">
   <caption class="visually-hidden">Open Dependabot alerts</caption>
@@ -260,7 +324,7 @@
 </table>
 </div>
 {% elif filtered %}
-<p class="empty">No alerts match these filters. <a href="/">Clear filters</a></p>
+<p class="empty">No alerts match these filters. <a href="{{ clear_href(params) }}">Clear filters</a></p>
 {% else %}
 <p class="empty">No open alerts.</p>
 {% endif %}

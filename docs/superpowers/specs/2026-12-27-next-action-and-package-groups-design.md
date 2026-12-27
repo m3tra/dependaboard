@@ -1,6 +1,6 @@
 # Next action and package groups: design
 
-Status: approved 2026-12-27.
+Status: implemented 2026-12-27.
 
 ## Intent
 The dashboard shows alert data well but not what to do next. Two changes answer "what do I merge or bump today?": one next action per alert, and a view that groups alerts by package.

@@ -23,6 +23,7 @@ from dependaboard.view import (
     TOP_REPOS,
     TREND_DAYS,
     Coverage,
+    Grouping,
     NextAction,
     SortKey,
     ViewParams,
@@ -33,12 +34,15 @@ from dependaboard.view import (
     age_days,
     alerts_off_warning,
     bar_cells,
+    clear_href,
     config_missing,
     coverage,
     filter_alerts,
     filter_by_action,
     fix_unknown_repo_count,
+    group_href,
     next_action,
+    package_groups,
     parse_view_params,
     rate_limit_banner,
     severity_counts,
@@ -889,3 +893,76 @@ def test_chart_data_trend_can_use_other_alerts():
     assert {k: v for k, v in wider.items() if k != "trend"} == {
         k: v for k, v in plain.items() if k != "trend"
     }
+
+
+def test_package_groups_merge_repos():
+    low = replace(mk("o/a", Severity.LOW, T0), patched_version="2")
+    crit = replace(mk("o/b", Severity.CRITICAL, T0), patched_version="1")
+    high = replace(mk("o/b", Severity.HIGH, T0, n=2), patched_version="2")
+    (group,) = package_groups([low, crit, high])
+    assert (group.package, group.ecosystem) == ("p", "pip")
+    assert group.severity is Severity.CRITICAL
+    assert group.repo_count == 2
+    assert group.patched_versions == ("1", "2")
+    assert group.alerts == (crit, high, low)
+
+
+def test_same_name_in_two_ecosystems_stays_apart():
+    groups = package_groups(
+        [mk("o/a", Severity.LOW, T0, eco=eco) for eco in ("pip", "npm")]
+    )
+    assert [(g.package, g.ecosystem) for g in groups] == [("p", "npm"), ("p", "pip")]
+
+
+def test_package_groups_order():
+    alerts = [
+        mk("o/a", Severity.HIGH, T0, pkg="b"),
+        mk("o/a", Severity.HIGH, T0, pkg="A"),
+        *[mk("o/a", Severity.HIGH, T0, pkg="z", n=n) for n in (1, 2)],
+        *[mk("o/a", Severity.LOW, T0, pkg="many", n=n) for n in (1, 2, 3)],
+        mk("o/a", Severity.CRITICAL, T0, pkg="y"),
+    ]
+    order = [g.package for g in package_groups(alerts)]
+    assert order == ["y", "z", "A", "b", "many"]
+
+
+def test_package_group_without_patch():
+    (group,) = package_groups([mk("o/a", Severity.LOW, T0)])
+    assert group.patched_versions == ()
+    assert group.actions == ((NextAction.NO_FIX, 1),)
+
+
+def test_package_group_actions_skip_zero_and_keep_display_order():
+    (group,) = package_groups(
+        [
+            actionable(patched_version=None),
+            actionable(),
+            actionable(fix_status=FixStatus.FAILED),
+            actionable(),
+        ]
+    )
+    assert group.actions == (
+        (NextAction.FIX_FAILED, 1),
+        (NextAction.NO_PR, 2),
+        (NextAction.NO_FIX, 1),
+    )
+
+
+def test_package_groups_of_nothing():
+    assert package_groups([]) == []
+
+
+def test_grouping_param():
+    grouped = ViewParams(group=Grouping.PACKAGE)
+    assert parse_view_params({"group": "package"}, REPOS, ECOS) == grouped
+    assert parse_view_params({"group": "nope"}, REPOS, ECOS) == ViewParams()
+    assert to_query(grouped) == "/?group=package"
+    assert to_query(ViewParams(group=Grouping.ALERTS)) == "/"
+
+
+def test_links_keep_the_grouping():
+    params = ViewParams(group=Grouping.PACKAGE, severity=Severity.LOW, repo="o/a")
+    assert "group=package" in severity_href(params, Severity.HIGH)
+    assert "group=package" in action_href(params, NextAction.MERGE)
+    assert clear_href(params) == "/?group=package"
+    assert group_href(params, Grouping.ALERTS) == "/?severity=low&repo=o%2Fa"

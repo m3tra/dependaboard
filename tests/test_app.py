@@ -2196,6 +2196,9 @@ def test_index_live_region_wraps_everything_filters_change(client: TestClient) -
     )
     for marker in markers:
         assert marker in live, marker
+    assert 'aria-label="View"' in live
+    grouped = client.get("/?group=package").text
+    assert 'class="group-alerts"' in grouped[grouped.index('id="live"') :]
     # Tiles and the header do not change with filters, so they stay outside.
     assert 'class="tiles"' not in live
 
@@ -2418,3 +2421,83 @@ def test_trend_ignores_the_action_filter_and_says_so() -> None:
     assert note in filtered
     assert chart_json(filtered)["trend"] == chart_json(plain)["trend"]
     assert chart_json(filtered)["severity"] != chart_json(plain)["severity"]
+
+
+def test_package_view_replaces_the_sortable_list() -> None:
+    client = _action_client()
+    grouped, flat = client.get("/?group=package").text, client.get("/").text
+    assert grouped.count('<details class="group-alerts">') == 2
+    assert 'class="sort"' not in grouped
+    assert "group-alerts" not in flat
+    assert 'class="sort"' in flat
+
+
+def test_package_view_row_sums_up_the_package() -> None:
+    alerts = [
+        make_alert(number=1, repo="me/a", fix_status=FixStatus.FAILED),
+        make_alert(number=2, repo="me/b", fix_status=FixStatus.FAILED),
+        make_alert(
+            number=3,
+            repo="me/b",
+            patched_version="3.0",
+            pr_url="https://github.com/me/b/pull/1",
+            pr_checks=PrChecks.FAILING,
+        ),
+    ]
+    body = build_client(snapshot_with(*alerts))[0].get("/?group=package").text
+    cells = [
+        " ".join(re.sub(r"<[^>]+>", " ", cell).split())
+        for cell in re.findall(r"<td[^>]*>(.*?)</td>", body, re.DOTALL)[:6]
+    ]
+    assert cells == [
+        "High",
+        "requests pip",
+        "3",
+        "2",
+        "2.32.0, 3.0",
+        "1 PR needs work, 2 fix failed",
+    ]
+    assert "Show 3 alerts" in body
+
+
+def test_package_view_applies_filters() -> None:
+    body = _action_client().get("/?group=package&severity=low").text
+    assert "todo-pkg" in body
+    assert "failed-pkg" not in body
+    assert "Show 1 alert<" in body
+
+
+def test_package_view_escapes_github_text() -> None:
+    alert = make_alert(
+        package="<img src=x>", patched_version="<b>1</b>", manifest_path="<i>m</i>"
+    )
+    body = build_client(snapshot_with(alert))[0].get("/?group=package").text
+    for raw in ("<img src=x>", "<b>1</b>", "<i>m</i>"):
+        assert raw not in body
+    assert "&lt;img src=x&gt;" in body
+
+
+def test_package_view_without_matches_clears_to_the_package_view() -> None:
+    body = _action_client().get("/?group=package&action=merge").text
+    assert "No alerts match these filters." in body
+    assert '<a href="/?group=package">Clear filters</a>' in body
+
+
+def test_grouping_alone_is_not_a_filter() -> None:
+    body = build_client(snapshot_with())[0].get("/?group=package").text
+    assert "No open alerts." in body
+
+
+def test_filter_form_carries_the_grouping() -> None:
+    client = _action_client()
+    hidden = '<input type="hidden" name="group" value="package">'
+    assert hidden in client.get("/?group=package").text
+    assert 'name="group"' not in client.get("/").text
+
+
+def test_view_switch_keeps_filters() -> None:
+    body = _action_client().get("/?severity=low").text
+    nav = re.search(r'<nav [^>]*aria-label="View">(.*?)</nav>', body, re.DOTALL)
+    assert nav
+    assert 'href="/?severity=low&amp;group=package"' in nav[1]
+    assert re.search(r'<a [^>]*aria-current="true"[^>]*>Alerts</a>', nav[1])
