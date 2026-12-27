@@ -504,8 +504,35 @@ th[aria-sort="descending"] .sort::after {
   border-radius: 8px;
 }
 
+/* Hidden, but its space stays reserved: the page below must not move. */
 .refresh-status[hidden] {
+  visibility: hidden;
+}
+
+.site-header .refresh-status {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+/* No room beside the title and the Refresh button: use a row of its own. */
+@media (max-width: 75rem) {
+  .site-header .refresh-status {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+
+/* No Cancel button means nothing is running: leave the room to the message. */
+.site-header .refresh-status:has(.refresh-cancel[hidden]) .refresh-progress {
   display: none;
+}
+
+.site-header .refresh-text {
+  white-space: normal;
 }
 
 .refresh-progress {
@@ -540,11 +567,12 @@ th[aria-sort="descending"] .sort::after {
 }
 
 .refresh-cancel {
+  display: inline-block; /* beats the browser's [hidden] rule */
   flex: none;
 }
 
 .refresh-cancel[hidden] {
-  display: none;
+  visibility: hidden;
 }
 
 .coverage-strip {

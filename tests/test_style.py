@@ -265,3 +265,16 @@ def test_chart_grid_has_no_orphan_row_at_any_width() -> None:
     assert "repeat" not in one.group(1)
     # Later queries must win: 36rem comes after 62rem in the file.
     assert CSS.index("max-width: 36rem") > CSS.index("max-width: 62rem")
+
+
+@pytest.mark.parametrize("selector", [".refresh-status", ".refresh-cancel"])
+def test_hidden_refresh_controls_keep_their_space(selector):
+    """Showing or hiding them must not move the page below the header."""
+    rules = re.findall(re.escape(f"{selector}[hidden]") + r"\s*\{([^}]*)\}", CSS)
+    assert len(rules) == 1
+    assert "visibility: hidden" in rules[0]
+    assert "display" not in rules[0]
+    # Without its own `display`, the browser's `[hidden] { display: none }` wins.
+    base = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", CSS)
+    assert base
+    assert re.search(r"display: (?!none)", base.group(1))

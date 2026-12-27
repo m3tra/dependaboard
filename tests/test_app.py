@@ -1006,6 +1006,14 @@ def test_page_has_refresh_status_region_and_script(client: TestClient) -> None:
     assert "style=" not in body
 
 
+def test_refresh_status_sits_in_the_header(client: TestClient) -> None:
+    body = client.get("/").text
+    header = body[body.index("<header") : body.index("</header>")]
+    assert body.count('id="refresh-status"') == 1
+    for element_id in ("refresh-status", "refresh-progress", "refresh-cancel"):
+        assert f'id="{element_id}"' in header
+
+
 def test_static_refresh_js_served_with_security_headers(client: TestClient) -> None:
     response = client.get("/static/refresh.js")
     assert response.status_code == 200
