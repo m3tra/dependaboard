@@ -11,16 +11,32 @@ const scenario = process.argv[2];
 const log = { fetches: [], events: [], assigned: [], replaced: [], swaps: 0, aborted: 0, prevented: 0 };
 const listeners = {};
 const attrs = {};
+// Chart scenarios: "charts-same", "charts-data" (new numbers), "charts-note" (new note).
+const withCharts = scenario.startsWith("charts-");
+const part = (name, textContent) => ({
+  name, textContent, remove() { live.childNodes = live.childNodes.filter((n) => n !== this); },
+});
+const oldCharts = part("old-charts", "By severity");
+const oldData = part("old-data", "{1}");
+const newCharts = part("new-charts", scenario === "charts-note" ? "By severity, note" : "By severity");
+const newData = part("new-data", scenario === "charts-data" ? "{2}" : "{1}");
 const live = {
+  childNodes: [oldCharts, oldData, part("old-table", "")],
+  insertBefore: (node, before) => {
+    const at = before === null ? live.childNodes.length : live.childNodes.indexOf(before);
+    live.childNodes.splice(at, 0, node);
+  },
+  removeAttribute: (k) => { delete attrs[k]; },
   setAttribute: (k, v) => { attrs[k] = v; },
   replaceWith: (n) => { log.swaps += 1; log.swappedHtml = n.html; },
 };
 const focused = [];
-const newNode = (html) => ({ html });
+const newNode = (html) => ({ html, childNodes: [part("new-top", ""), newCharts, newData, part("new-table", "")] });
 const doc = {
   activeElement: { id: scenario === "focus" ? "repo" : "" },
   getElementById: (id) => (id === "live" ? live : id === "repo" ? { focus: () => focused.push("repo") }
-    : id === "refresh-status" ? { hidden: scenario !== "refresh-followed" } : null),
+    : id === "refresh-status" ? { hidden: scenario !== "refresh-followed" }
+    : withCharts && id === "charts" ? oldCharts : withCharts && id === "chart-data" ? oldData : null),
   importNode: (n) => n,
   addEventListener: (name, fn) => { listeners[name] = fn; },
   dispatchEvent: (e) => { log.events.push(e.type); },
@@ -51,7 +67,8 @@ const window = {
   DOMParser: class {
     parseFromString(html) {
       const status = { dataset: scenario.startsWith("refresh-") ? { resume: "true" } : {} };
-      return { getElementById: (id) => (id === "refresh-status" ? status : id === "live" && !html.includes("loading") ? newNode(html) : null) };
+      return { getElementById: (id) => (id === "refresh-status" ? status : id === "live" && !html.includes("loading") ? newNode(html)
+        : withCharts && id === "charts" ? newCharts : withCharts && id === "chart-data" ? newData : null) };
     }
   },
   AbortController: Controller,
@@ -108,5 +125,6 @@ await settle();
 
 log.busy = attrs["aria-busy"];
 log.focused = focused;
+log.parts = live.childNodes.map((n) => n.name);
 log.listeners = Object.keys(listeners).sort();
 console.log(JSON.stringify(log));

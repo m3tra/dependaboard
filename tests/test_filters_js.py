@@ -109,3 +109,22 @@ def test_filtering_during_a_followed_refresh_still_swaps_in_place() -> None:
     out = run("refresh-followed")
     assert out["swaps"] == 1
     assert out["assigned"] == []
+
+
+@needs_node
+def test_same_charts_stay_in_the_page_while_the_rest_is_replaced() -> None:
+    out = run("charts-same")
+    assert out["parts"] == ["new-top", "old-charts", "new-data", "new-table"]
+    assert out["events"] == []  # charts.js redraws on these
+    assert out["swaps"] == 0
+    assert "busy" not in out
+    assert out["replaced"] == ["/?repo=me/app&dev=0"]
+    assert out["assigned"] == []
+
+
+@needs_node
+@pytest.mark.parametrize("scenario", ["charts-data", "charts-note"])
+def test_charts_are_redrawn_when_their_numbers_or_notes_change(scenario: str) -> None:
+    out = run(scenario)
+    assert out["swaps"] == 1
+    assert out["events"] == ["dependaboard:before-swap", "dependaboard:swapped"]

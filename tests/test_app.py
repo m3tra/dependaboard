@@ -2203,6 +2203,17 @@ def test_index_live_region_wraps_everything_filters_change(client: TestClient) -
     assert 'class="tiles"' not in live
 
 
+def test_view_switch_keeps_the_chart_section_identical(client: TestClient) -> None:
+    # filters.js leaves the drawn charts alone only when this part does not change.
+    def charts(url: str) -> str:
+        body = client.get(url).text
+        start = body.index('<section id="charts"')
+        return body[start : body.index("</script>", start)]
+
+    assert 'id="chart-data"' in charts("/")
+    assert charts("/") == charts("/?group=package")
+
+
 def test_static_filters_js_served(client: TestClient) -> None:
     response = client.get("/static/filters.js")
     assert response.status_code == 200

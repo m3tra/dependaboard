@@ -6,6 +6,8 @@
   // a form, and any unexpected response falls back to a normal navigation.
   const LIVE_ID = "live";
   const STATUS_ID = "refresh-status";
+  const CHARTS_ID = "charts";
+  const CHART_DATA_ID = "chart-data";
   if (!window.fetch || !window.DOMParser || !document.getElementById(LIVE_ID)) {
     return;
   }
@@ -30,6 +32,43 @@
     );
   }
 
+  function sameText(parsed, id) {
+    const next = parsed.getElementById(id);
+    const current = document.getElementById(id);
+    return Boolean(next && current && next.textContent === current.textContent);
+  }
+
+  // Same numbers and same notes: the drawn charts can stay as they are.
+  function sameCharts(parsed) {
+    return sameText(parsed, CHARTS_ID) && sameText(parsed, CHART_DATA_ID);
+  }
+
+  // The charts must not leave the page, not even briefly, or they redraw.
+  function replaceAroundCharts(current, next, parsed) {
+    const kept = document.getElementById(CHARTS_ID);
+    const fresh = parsed.getElementById(CHARTS_ID);
+    Array.from(current.childNodes).forEach(function (node) {
+      if (node !== kept) {
+        node.remove();
+      }
+    });
+    let before = kept;
+    Array.from(next.childNodes).forEach(function (node) {
+      if (node === fresh) {
+        before = null;
+        return;
+      }
+      current.insertBefore(document.importNode(node, true), before);
+    });
+    current.removeAttribute("aria-busy");
+  }
+
+  function replaceAll(current, next) {
+    emit("dependaboard:before-swap");
+    current.replaceWith(document.importNode(next, true));
+    emit("dependaboard:swapped");
+  }
+
   function swap(html, url) {
     const parsed = new window.DOMParser().parseFromString(html, "text/html");
     const next = parsed.getElementById(LIVE_ID);
@@ -42,10 +81,12 @@
     }
     const active = document.activeElement;
     const focusId = active && active.id ? active.id : "";
-    emit("dependaboard:before-swap");
-    current.replaceWith(document.importNode(next, true));
+    if (sameCharts(parsed)) {
+      replaceAroundCharts(current, next, parsed);
+    } else {
+      replaceAll(current, next);
+    }
     window.history.replaceState(null, "", url);
-    emit("dependaboard:swapped");
     const again = focusId ? document.getElementById(focusId) : null;
     if (again) {
       again.focus();
