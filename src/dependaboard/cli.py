@@ -17,8 +17,15 @@ from dependaboard.cache import SnapshotCache
 from dependaboard.github import Fetcher, Progress, make_fetcher
 from dependaboard.logging_setup import configure_logging
 from dependaboard.mcp_server import create_mcp_server
+from dependaboard.sbom_cache import SbomCache
+from dependaboard.sbom_fetch import make_sbom_fetcher
 from dependaboard.server import GracefulServer
-from dependaboard.store import SnapshotStore, make_seen_store, make_store
+from dependaboard.store import (
+    SnapshotStore,
+    make_sbom_store,
+    make_seen_store,
+    make_store,
+)
 
 HOST = LOCAL_IP
 DEFAULT_PORT = 8000
@@ -110,6 +117,7 @@ def _run_web(
     fetcher: Fetcher,
     progress: Progress,
     store: SnapshotStore | None,
+    sboms: SbomCache,
 ) -> None:
     log.info(
         "Starting on port %d (forks=%s, archived=%s, env file=%s)",
@@ -124,6 +132,7 @@ def _run_web(
         progress=progress,
         store=store,
         seen=make_seen_store(),
+        sboms=sboms,
     )
 
     # access_log off: uvicorn logs the full request line (query string included);
@@ -165,7 +174,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == COMMAND_MCP:
             _run_mcp(fetcher, progress, store)
         else:
-            _run_web(args, fetcher, progress, store)
+            sbom_store = make_sbom_store(
+                token, args.include_forks, args.include_archived
+            )
+            sboms = SbomCache(make_sbom_fetcher(token), sbom_store)
+            _run_web(args, fetcher, progress, store, sboms)
     except KeyboardInterrupt:
         # After a clean shutdown uvicorn re-raises the Ctrl+C that triggered it.
         log.info("Stopped")

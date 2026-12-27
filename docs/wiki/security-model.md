@@ -4,7 +4,7 @@ Full control-to-OWASP mapping: [ADR 0002](../adr/0002-security-posture.md).
 
 ## Assets
 - The GitHub token (read access to alert data).
-- The saved snapshot (`~/.cache/dependaboard/snapshot.json`): private repo names and their open vulnerabilities in plain text, owner-only on POSIX. It holds a hash of the token, never the token. `seen.json` beside it holds private repo names and alert numbers, with the same permissions.
+- The saved snapshot (`~/.cache/dependaboard/snapshot.json`): private repo names and their open vulnerabilities in plain text, owner-only on POSIX. It holds a hash of the token, never the token. `seen.json` beside it holds private repo names and alert numbers, with the same permissions. So does `sbom.json`: private repo names and the packages they use.
 - The user's local session: other sites must not drive the app.
 
 ## Trust boundaries

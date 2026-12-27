@@ -1,14 +1,16 @@
-"""Files kept between runs: the last snapshot and the alerts marked as seen."""
+"""Files kept between runs: last snapshot, alerts marked as seen, and SBOMs."""
 
 import hashlib
 import logging
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
 
 from dependaboard.models import Snapshot, safe_github_url
+from dependaboard.sbom import RepoSbom
 from dependaboard.seen import Seen, mark_seen
 
 # Raise when the saved data changes shape, so older files are ignored.
@@ -24,6 +26,15 @@ class _Saved:
 
 _ADAPTER = TypeAdapter(_Saved)
 _SEEN_ADAPTER = TypeAdapter(Seen)
+
+
+@dataclass(frozen=True)
+class _SavedSboms:
+    key: str
+    sboms: tuple[RepoSbom, ...]
+
+
+_SBOM_ADAPTER = TypeAdapter(_SavedSboms)
 
 
 def store_key(token: str, include_forks: bool, include_archived: bool) -> str:
@@ -125,6 +136,40 @@ def _load_seen(path: Path) -> Seen | None:
     except (OSError, ValidationError):
         log.warning("Could not read seen alerts %s; starting over", path)
         return None
+
+
+class SbomStore:
+    """All SBOMs in one file. Disk problems are logged, never raised."""
+
+    def __init__(self, path: Path, key: str) -> None:
+        self._path = path
+        self._key = key
+
+    def load(self) -> tuple[RepoSbom, ...]:
+        """The saved SBOMs; empty if missing, damaged or for another setup."""
+        try:
+            saved = _SBOM_ADAPTER.validate_json(self._path.read_bytes())
+        except FileNotFoundError:
+            return ()
+        except (OSError, ValidationError):
+            log.warning("Could not read saved SBOMs %s; ignoring them", self._path)
+            return ()
+        return saved.sboms if saved.key == self._key else ()
+
+    def save(self, sboms: Iterable[RepoSbom]) -> None:
+        saved = _SavedSboms(self._key, tuple(sboms))
+        _write(self._path, _SBOM_ADAPTER.dump_json(saved))
+
+
+def make_sbom_store(
+    token: str, include_forks: bool, include_archived: bool
+) -> SbomStore | None:
+    """Store in the per-user cache folder; None if there is no home directory."""
+    folder = _cache_folder()
+    if folder is None:
+        return None
+    key = store_key(token, include_forks, include_archived)
+    return SbomStore(folder / "sbom.json", key)
 
 
 def _cache_folder() -> Path | None:

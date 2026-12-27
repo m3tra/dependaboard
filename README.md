@@ -1,6 +1,6 @@
 # dependaboard
 
-A local, read-only dashboard for Dependabot alerts. It lists every open alert across the GitHub repos you own, with filters, sorting and five charts, including open alerts over time (a stacked area chart by severity, with a range dropdown, built from fixed and dismissed alerts too). Nothing is ever written to GitHub. The table also flags alerts whose Dependabot fix attempt failed (⚠), marks alerts with an open Dependabot pull request (green PR icon linking to it, plus a Checks column: ready to merge, checks running or failing, conflicts, blocked), warns about repos with Dependabot alerts off or no `.github/dependabot.yml` (checked best effort), tags dev-only and transitive dependencies, and shows EPSS exploit likelihood. Each alert also gets one next action (ready to merge, PR needs work, fix failed, no PR and so on), with a chip row to filter by it. Search by package, CVE, GHSA ID or summary text. Switch from **Alerts** to **Packages** to see one row per package across all repos.
+A local, read-only dashboard for Dependabot alerts. It lists every open alert across the GitHub repos you own, with filters, sorting and five charts, including open alerts over time (a stacked area chart by severity, with a range dropdown, built from fixed and dismissed alerts too). Nothing is ever written to GitHub. The table also flags alerts whose Dependabot fix attempt failed (⚠), marks alerts with an open Dependabot pull request (green PR icon linking to it, plus a Checks column: ready to merge, checks running or failing, conflicts, blocked), warns about repos with Dependabot alerts off or no `.github/dependabot.yml` (checked best effort), tags dev-only and transitive dependencies, and shows EPSS exploit likelihood. Each alert also gets one next action (ready to merge, PR needs work, fix failed, no PR and so on), with a chip row to filter by it. Search by package, CVE, GHSA ID or summary text; a search also lists every repo that uses a matching package, from GitHub's SBOMs, even without an alert. Switch from **Alerts** to **Packages** to see one row per package across all repos.
 
 ## Install
 
@@ -22,7 +22,7 @@ Create a fine-grained personal access token at <https://github.com/settings/pers
 
 - Repository access: **All repositories**
 - Repository permissions: **Dependabot alerts: Read-only** and **Metadata: Read-only**
-- Optional, for private repos: **Pull requests: Read-only** (green PR icon on alerts with an open Dependabot PR) **Commit statuses: Read-only** (the Checks column; without it the column says "Missing permission") and **Contents: Read-only** (the "No dependabot.yml" warning). Without them those two features show nothing for private repos; everything else still works.
+- Optional, for private repos: **Pull requests: Read-only** (green PR icon on alerts with an open Dependabot PR) **Commit statuses: Read-only** (the Checks column; without it the column says "Missing permission") and **Contents: Read-only** (the "No dependabot.yml" warning and searching packages in SBOMs). Without them those features show nothing for private repos; everything else still works.
 
 Then provide it in one of these ways. The first match wins:
 
@@ -52,6 +52,8 @@ uv run dependaboard --port 8765 --no-browser
 The first page load fetches all alerts, unless a recent run saved them; the **Refresh** button fetches again. Repos where alerts are off, or where fetching failed, are listed separately. See [troubleshooting](docs/wiki/troubleshooting.md).
 
 The line above the list counts alerts that are new or gone since you last pressed **Mark as seen**. New ones carry a `new` tag, and the **New** chip shows only those. This is kept in `~/.cache/dependaboard/seen.json` on your computer; delete it to start over.
+
+Package lists (SBOMs) load in the background and are kept for 24 hours in `~/.cache/dependaboard/sbom.json`; delete it before starting to load them again. Repos with the dependency graph off have none.
 
 Alerts are cached for 5 minutes, also across restarts: the last result is saved in `~/.cache/dependaboard/snapshot.json` (plain text, readable only by you on macOS and Linux; delete it any time). Opening or filtering the page after that shows the cached data and fetches new data behind it. **Refresh** fetches sooner, at most once a minute.
 

@@ -1,9 +1,10 @@
-"""Read-only GitHub client. `_get` and `_post_query` are the only senders."""
+"""Read-only GitHub client. `_get` and `_post_query` are the only API senders."""
 
 import asyncio
 import logging
+import re
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
@@ -50,6 +51,11 @@ _MSG_RATE_LIMITED = "GitHub rate limit reached"
 _RATELIMIT_HEADER = "x-ratelimit-remaining"
 _MS_PER_SECOND = 1000
 GRAPHQL_PATH = "/graphql"
+SBOM_POLLS = 30
+_SBOM_WAIT_MAX = 5
+_SBOM_REPORT_PATH = re.compile(
+    r"/repos/[^/]+/[^/]+/dependency-graph/sbom/fetch-report/[A-Za-z0-9-]+"
+)
 # The only GraphQL document this app sends. Read-only; variables carry all input.
 FIX_QUERY = """query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
@@ -390,6 +396,21 @@ def _limit_source(method: str, closed: bool) -> RateLimitSource:
     return RateLimitSource.GRAPHQL if method == "POST" else RateLimitSource.REST
 
 
+def _sbom_report_url(response: httpx.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    url = body.get("sbom_url") if isinstance(body, dict) else None
+    if (
+        not isinstance(url, str)
+        or not is_allowed_next_url(url)
+        or not _SBOM_REPORT_PATH.fullmatch(urlparse(url).path)
+    ):
+        raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
+    return url
+
+
 class GitHubClient:
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
@@ -430,7 +451,7 @@ class GitHubClient:
         params: Mapping[str, str | int] | None = None,
         json: Mapping[str, object] | None = None,
         closed: bool = False,
-        missing_ok: bool = False,
+        accept: Collection[int] = (),
     ) -> httpx.Response:
         if self._is_limited(method, closed=closed):
             raise FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
@@ -456,7 +477,7 @@ class GitHubClient:
             response.status_code,
             response.headers.get(_RATELIMIT_HEADER),
         )
-        if missing_ok and response.status_code == HTTPStatus.NOT_FOUND:
+        if response.status_code in accept:
             return response
         if not response.is_success:
             error = classify_error(response)
@@ -472,10 +493,10 @@ class GitHubClient:
         params: Mapping[str, str | int] | None = None,
         *,
         closed: bool = False,
-        missing_ok: bool = False,
+        accept: Collection[int] = (),
     ) -> httpx.Response:
         return await self._request(
-            "GET", url, params=params, closed=closed, missing_ok=missing_ok
+            "GET", url, params=params, closed=closed, accept=accept
         )
 
     async def _post_query(
@@ -644,7 +665,7 @@ class GitHubClient:
             for filename in CONFIG_FILES:
                 response = await self._get(
                     f"/repos/{repo.owner}/{repo.name}/contents/.github/{filename}",
-                    missing_ok=True,
+                    accept=(HTTPStatus.NOT_FOUND,),
                 )
                 if response.status_code != HTTPStatus.NOT_FOUND:
                     return True
@@ -661,6 +682,27 @@ class GitHubClient:
             )
             return None
         return False
+
+    async def sbom_download_url(self, repo: Repo) -> str:
+        """Have GitHub build an SBOM report and return its signed download URL.
+
+        The URL is untrusted and carries a signature: check it, never log it.
+        """
+        base = f"/repos/{repo.owner}/{repo.name}/dependency-graph/sbom"
+        started = await self._get(
+            f"{base}/generate-report", accept=(HTTPStatus.NOT_FOUND,)
+        )
+        if started.status_code == HTTPStatus.NOT_FOUND:
+            raise FetchError(RepoStatus.FORBIDDEN, "SBOM not found")
+        report = _sbom_report_url(started)
+        for _ in range(SBOM_POLLS):
+            await asyncio.sleep(1)
+            response = await self._get(report, accept=(HTTPStatus.FOUND,))
+            if response.status_code == HTTPStatus.FOUND:
+                return response.headers.get("location", "")
+            extra = _digits(response.headers.get(_RETRY_AFTER_HEADER)) or 1
+            await asyncio.sleep(min(extra, _SBOM_WAIT_MAX) - 1)
+        raise FetchError(RepoStatus.ERROR, "SBOM report was not ready in time")
 
     async def fetch_repo_alerts(self, repo: Repo) -> RepoResult:
         """Fetch open alerts for one repo. Never raises."""

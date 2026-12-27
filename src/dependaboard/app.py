@@ -32,12 +32,15 @@ from dependaboard.cache import (
 )
 from dependaboard.github import Fetcher, FetchError, Progress
 from dependaboard.models import RepoStatus, Snapshot, safe_repo_settings_url
+from dependaboard.sbom import search_sboms
+from dependaboard.sbom_cache import SbomCache
 from dependaboard.seen import Seen, gone_count, new_alerts
 from dependaboard.store import SeenStore, SnapshotStore
 from dependaboard.view import (
     MAX_SEARCH,
     Grouping,
     SortKey,
+    ViewParams,
     action_counts,
     action_href,
     action_label,
@@ -145,6 +148,18 @@ def _known_values(snapshot: Snapshot) -> tuple[list[str], list[str]]:
     alerts = snapshot.alerts
     repos = {a.repo for a in alerts} | {r.repo for r in snapshot.results}
     return sorted(repos), sorted({a.ecosystem for a in alerts})
+
+
+def _sbom_context(
+    sboms: SbomCache | None, snapshot: Snapshot, context: dict[str, object]
+) -> dict[str, object]:
+    """SBOM matches for the search, if there is one."""
+    params = context["params"]
+    if sboms is None or not isinstance(params, ViewParams) or not params.search:
+        return {"sbom": None}
+    repos = [r.repo for r in snapshot.results]
+    found = search_sboms(sboms.sboms, repos, snapshot.alerts, params)
+    return {"sbom": found}
 
 
 def _index_context(
@@ -358,10 +373,13 @@ def _add_page_routes(
             return _failure_page(templates, request, failure)
         if snapshot is None:
             return templates.TemplateResponse(request, "loading.html", {})
-        cache = app.state.cache
+        cache, sboms = app.state.cache, app.state.sboms
+        if sboms is not None and cache.state != "running":
+            sboms.ensure([r.repo for r in snapshot.results])
         context = _index_context(
             snapshot, request, clock(), app.state.seen.since(snapshot)
-        ) | {
+        )
+        context |= _sbom_context(sboms, snapshot, context) | {
             "refreshing": cache.state == "running",
             "refresh_error": cache.message if cache.state == "error" else "",
         }
@@ -418,23 +436,27 @@ class _App(FastAPI):
                 raise
 
 
-def create_app(
+def create_app(  # noqa: PLR0913, PLR0917  # optional collaborators
     fetcher: Fetcher,
     settings: Settings,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     progress: Progress | None = None,
     store: SnapshotStore | None = None,
     seen: SeenStore | None = None,
+    sboms: SbomCache | None = None,
 ) -> FastAPI:
     cache = SnapshotCache(fetcher, progress, clock, store=store)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         yield
+        if sboms is not None:
+            await sboms.aclose()
         await cache.aclose()
 
     app = _App(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.cache = cache
+    app.state.sboms = sboms
     app.state.seen = seen or SeenStore(None)
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

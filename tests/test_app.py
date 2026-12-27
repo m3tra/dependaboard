@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, cast
@@ -37,6 +38,8 @@ from dependaboard.models import (
     Severity,
     Snapshot,
 )
+from dependaboard.sbom import Package, RepoSbom
+from dependaboard.sbom_cache import SbomCache
 from dependaboard.store import SeenStore
 
 BASE_URL = "http://127.0.0.1:8000"
@@ -2690,3 +2693,44 @@ def test_mark_as_seen_before_any_data_goes_to_the_page(client: TestClient) -> No
     response = client.post("/seen", headers=SAME_ORIGIN, follow_redirects=False)
     assert response.status_code == 303
     assert response.headers["location"] == "/"
+
+
+def _sbom_client() -> tuple[TestClient, list[str]]:
+    """me/app uses lodash without an alert; the SBOM of me/off did not load."""
+    asked: list[str] = []
+
+    async def fetch(repos: Sequence[str], on_result: Any) -> None:
+        asked.extend(repos)
+        now = datetime.now(UTC)
+        on_result(RepoSbom("me/app", now, (Package("lodash", "4.17.20", "npm"),)))
+        on_result(RepoSbom("me/off", now, None, "<no access>"))
+
+    snapshot = make_snapshot(
+        RepoResult("me/app", RepoStatus.OK, (make_alert(),)),
+        RepoResult("me/late", RepoStatus.OK),
+        RepoResult("me/off", RepoStatus.ALERTS_DISABLED),
+    )
+    app = create_app(Stub(snapshot), Settings(port=8000), sboms=SbomCache(fetch))
+    return TestClient(app, base_url=BASE_URL), asked
+
+
+def test_search_also_lists_packages_from_sboms() -> None:
+    client, asked = _sbom_client()
+    with client:
+        assert "Packages in SBOMs" not in client.get("/").text
+        body = client.get("/?q=lodash").text
+        missing = client.get("/?q=left-pad").text
+    assert asked == ["me/app", "me/late", "me/off"]  # also repos with alerts off
+    assert "No alerts match these filters." in body
+    assert '<a href="#used-in">Used in 1 repo</a>' in body
+    section = body[body.index('id="used-in"') :]
+    assert "4.17.20" in section
+    assert "<td>none</td>" in section
+    assert "The SBOM for 1 repo is still loading" in section
+    assert "SBOM unavailable for 1 repo: the package may be used there" in section
+    assert "me/off: &lt;no access&gt;" in section
+    assert "Not found in the 1 SBOM loaded." in missing
+
+
+def test_page_works_without_sboms(client: TestClient) -> None:
+    assert "SBOM" not in client.get("/?q=lodash").text

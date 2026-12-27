@@ -43,3 +43,4 @@ Trade-offs, follow-ups.
 | [0017](0017-snapshot-saved-on-disk.md) | Last snapshot saved on disk | Accepted |
 | [0018](0018-next-action-and-package-groups.md) | Next action and package groups | Accepted |
 | [0019](0019-seen-alerts.md) | New alerts since the last "Mark as seen" | Accepted |
+| [0020](0020-sbom-search.md) | Search packages in SBOMs | Accepted |

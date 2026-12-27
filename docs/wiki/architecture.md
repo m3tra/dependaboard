@@ -13,7 +13,10 @@
 | `view.py` | Pure logic: allow-listed query params, filter, sort, counts, `chart_data`, `trend_data`; link helpers `to_query`, `severity_href`, `sort_href`; `affected_repo_count` |
 | `server.py` | `GracefulServer`: cancels the running fetch when shutdown starts |
 | `cache.py` | `SnapshotCache`: one shared fetch, 5-minute expiry, one-minute refresh limit |
-| `store.py` | `SnapshotStore`, `make_store`: last snapshot on disk; `SeenStore`, `make_seen_store`: alerts marked as seen |
+| `store.py` | `SnapshotStore`, `make_store`: last snapshot on disk; `SeenStore`, `make_seen_store`: alerts marked as seen; `SbomStore`, `make_sbom_store`: SBOM packages |
+| `sbom.py` | Pure: parse SBOMs and search their packages |
+| `sbom_fetch.py` | Fetch SBOM reports; downloads use a client without the token |
+| `sbom_cache.py` | `SbomCache`: background loading, 24 h expiry, hourly retry |
 | `seen.py` | Pure logic for new and gone alerts since the last mark |
 | `mcp_server.py` | `create_mcp_server`: read-only MCP tools ([MCP server](mcp-server.md)) |
 | `app.py` | `create_app`, CSRF check, middleware, routes |
@@ -73,6 +76,8 @@ A `FetchError` becomes `error.html` with status 502. Any other exception becomes
 `view.next_action` gives each alert one action (ready to merge, PR needs work, fix failed, no PR, PR waiting, unknown, no fix yet). A chip row above the filters counts them over all open alerts and links to `?action=...`; actions with no alerts are left out. The trend chart ignores this filter, because closed alerts have no action, and a note under it says so ([ADR 0018](../adr/0018-next-action-and-package-groups.md)).
 
 The search box sends `?q=...`. `view.filter_by_search` keeps alerts whose package name, GHSA ID, CVE ID or summary contain every word, ignoring case. `parse_view_params` collapses spaces, drops control characters and cuts the text at `MAX_SEARCH` (100). The search runs on Enter or when the box loses focus, not on each key. Like the next action filter it does not apply to the trend chart, because closed alerts are stored without that text.
+
+A search also lists matching packages from the repos' SBOMs below the alerts, with or without an alert, and says which SBOMs are missing ([ADR 0020](../adr/0020-sbom-search.md)).
 
 A line above the view chips counts new and gone alerts since the user last pressed **Mark as seen** (`POST /seen`), new alerts carry a `new` tag, and the **New** chip (`?new=1`) shows only those. The first page view marks everything as seen. The counts cover all open alerts, not just the filtered ones ([ADR 0019](../adr/0019-seen-alerts.md)).
 
