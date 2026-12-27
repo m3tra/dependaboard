@@ -239,7 +239,9 @@
           <table class="table">
             <thead>
               <tr>
+                <th scope="col">Severity</th>
                 <th scope="col">Repository</th>
+                <th scope="col">Summary</th>
                 <th scope="col">Manifest</th>
                 <th scope="col">Patched in</th>
                 <th scope="col">Next action</th>
@@ -249,10 +251,12 @@
             <tbody>
               {% for a in g.alerts %}
               <tr>
+                <td><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
                 <td>{{ a.repo }}</td>
+                <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
                 <td>{{ a.manifest_path }}</td>
                 <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
-                <td>{{ action_label(next_action(a)) }}</td>
+                <td>{% set label = action_label(next_action(a)) %}{% if a.pr_url %}<a href="{{ a.pr_url }}" target="_blank" rel="noopener noreferrer" aria-label="{{ label }}: Dependabot pull request for {{ a.package }} in {{ a.repo }}">{{ label }}</a>{% else %}{{ label }}{% endif %}</td>
                 <td>{% if a.html_url %}<a href="{{ a.html_url }}" rel="noopener noreferrer" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View on GitHub</a>{% else %}—{% endif %}</td>
               </tr>
               {% endfor %}

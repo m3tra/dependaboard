@@ -43,7 +43,7 @@ First match wins:
 - A group is one ecosystem plus package name. Columns: worst severity, package, alert count, repo count, patched versions, next-action counts.
 - Order: worst severity, then most alerts, then name. Column sorting stays in the Alerts view.
 - Every distinct patched version is listed. No single "bump to" version is computed: the right one can depend on the major version a repo uses, and version ordering differs by ecosystem.
-- Each group expands with a native `<details>` to its alerts: repo, manifest, patched version, next action, GitHub link.
+- Each group expands with a native `<details>` to its alerts: severity, repo, summary, manifest, patched version, next action (linked to the pull request when there is one), GitHub link.
 
 ## Constraints
 - Everything that depends on filters stays inside `#live` (ADR 0013).

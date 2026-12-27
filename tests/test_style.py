@@ -284,3 +284,13 @@ def test_hidden_refresh_controls_keep_their_space(selector):
     base = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", CSS)
     assert base
     assert re.search(r"display: (?!none)", base.group(1))
+
+
+def test_narrow_header_reserves_two_lines_for_the_refresh_text():
+    """On a phone the text wraps; one line of reserved space is not enough."""
+    rule = re.search(
+        r"@media \(max-width: 36rem\) \{\s*\.site-header \.refresh-status \{([^}]*)\}",
+        CSS,
+    )
+    assert rule
+    assert "min-height: 2.75rem" in rule[1]

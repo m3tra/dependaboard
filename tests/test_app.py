@@ -2501,3 +2501,35 @@ def test_view_switch_keeps_filters() -> None:
     assert nav
     assert 'href="/?severity=low&amp;group=package"' in nav[1]
     assert re.search(r'<a [^>]*aria-current="true"[^>]*>Alerts</a>', nav[1])
+
+
+def _expanded_rows(body: str) -> list[str]:
+    details = re.search(r'<details class="group-alerts">(.*?)</details>', body, re.S)
+    assert details
+    return re.findall(r"<tr>(.*?)</tr>", details[1].split("<tbody>")[1], re.DOTALL)
+
+
+def test_expanded_alerts_of_one_repo_can_be_told_apart() -> None:
+    alerts = (
+        make_alert(number=1, severity=Severity.LOW, summary="Slow <b>regex</b>"),
+        make_alert(number=2, severity=Severity.CRITICAL, summary="Code execution"),
+    )
+    body = build_client(snapshot_with(*alerts))[0].get("/?group=package").text
+    first, second = _expanded_rows(body)
+    assert "sev-critical" in first
+    assert "Code execution" in first
+    assert "sev-low" in second
+    assert "Slow &lt;b&gt;regex&lt;/b&gt;" in second
+
+
+def test_expanded_alert_links_to_its_pull_request() -> None:
+    url = "https://github.com/me/app/pull/7"
+    alerts = (
+        make_alert(number=1, pr_url=url, pr_checks=PrChecks.READY),
+        make_alert(number=2, severity=Severity.LOW, fix_status=FixStatus.OK),
+    )
+    body = build_client(snapshot_with(*alerts))[0].get("/?group=package").text
+    first, second = _expanded_rows(body)
+    assert re.search(rf'<a href="{url}"[^>]*>Ready to merge</a>', first)
+    assert "/pull/" not in second
+    assert "No PR" in second
