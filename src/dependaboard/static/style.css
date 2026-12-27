@@ -262,6 +262,10 @@ button:hover {
   gap: 0.4rem;
 }
 
+.action-chips {
+  margin-bottom: 0.75rem;
+}
+
 .chip {
   padding: 0.2rem 0.75rem;
   color: var(--text);

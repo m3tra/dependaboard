@@ -126,6 +126,7 @@ def test_hex_colours_only_in_root_blocks():
         ".chart-box",
         ".filter-bar",
         ".chips",
+        ".action-chips",
         ".chip",
         '.chip[aria-current="true"]',
         ".filters",

@@ -41,3 +41,4 @@ Trade-offs, follow-ups.
 | [0015](0015-mcp-server.md) | MCP server over stdio | Accepted |
 | [0016](0016-cache-expiry-and-refresh-limit.md) | Cache expiry and refresh limit | Accepted |
 | [0017](0017-snapshot-saved-on-disk.md) | Last snapshot saved on disk | Accepted |
+| [0018](0018-next-action-and-package-groups.md) | Next action and package groups | Accepted |

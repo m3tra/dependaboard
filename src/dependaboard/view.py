@@ -52,11 +52,24 @@ class SortKey(StrEnum):
     EPSS = "epss"
 
 
+class NextAction(StrEnum):
+    """What to do about an alert, in display order: most actionable first."""
+
+    MERGE = "merge"
+    FIX_PR = "fix_pr"
+    FIX_FAILED = "fix_failed"
+    NO_PR = "no_pr"
+    WAIT_PR = "wait_pr"
+    UNKNOWN = "unknown"
+    NO_FIX = "no_fix"
+
+
 @dataclass(frozen=True)
 class ViewParams:
     severity: Severity | None = None
     repo: str | None = None
     ecosystem: str | None = None
+    action: NextAction | None = None
     sort: SortKey = SortKey.SEVERITY
     desc: bool = True
     show_dev: bool = True
@@ -98,6 +111,7 @@ def parse_view_params(
         severity=_allowed_enum(Severity, query.get("severity")),
         repo=_allowed_member(query.get("repo"), known_repos),
         ecosystem=_allowed_member(query.get("ecosystem"), known_ecosystems),
+        action=_allowed_enum(NextAction, query.get("action")),
         sort=SortKey.SEVERITY if sort is None else sort,
         desc=direction != _DIR_ASC,
         show_dev=query.get("dev") != _HIDDEN,
@@ -114,6 +128,8 @@ def to_query(params: ViewParams) -> str:
         pairs.append(("repo", params.repo))
     if params.ecosystem is not None:
         pairs.append(("ecosystem", params.ecosystem))
+    if params.action is not None:
+        pairs.append(("action", params.action.value))
     if params.sort is not SortKey.SEVERITY:
         pairs.append(("sort", params.sort.value))
     if not params.desc:
@@ -127,6 +143,10 @@ def to_query(params: ViewParams) -> str:
 
 def severity_href(params: ViewParams, severity: Severity | None) -> str:
     return to_query(replace(params, severity=severity))
+
+
+def action_href(params: ViewParams, action: NextAction | None) -> str:
+    return to_query(replace(params, action=action))
 
 
 _DESC_FIRST = frozenset({SortKey.SEVERITY, SortKey.AGE, SortKey.EPSS})
@@ -182,6 +202,53 @@ _CHECKS_VIEW = {
 def checks_view(checks: PrChecks) -> tuple[str, str]:
     """Label and CSS class for a pull request's merge readiness."""
     return _CHECKS_VIEW[checks]
+
+
+_ACTION_LABELS = {
+    NextAction.MERGE: "Ready to merge",
+    NextAction.FIX_PR: "PR needs work",
+    NextAction.FIX_FAILED: "Fix failed",
+    NextAction.NO_PR: "No PR",
+    NextAction.WAIT_PR: "PR waiting",
+    NextAction.UNKNOWN: "Unknown",
+    NextAction.NO_FIX: "No fix yet",
+}
+_PR_NEEDS_WORK = frozenset({PrChecks.FAILING, PrChecks.CONFLICT, PrChecks.BLOCKED})
+
+
+def action_label(action: NextAction) -> str:
+    return _ACTION_LABELS[action]
+
+
+def _pr_action(checks: PrChecks | None) -> NextAction:
+    if checks is PrChecks.READY:
+        return NextAction.MERGE
+    return NextAction.FIX_PR if checks in _PR_NEEDS_WORK else NextAction.WAIT_PR
+
+
+def next_action(alert: Alert) -> NextAction:
+    """The one thing to do next; missing data is UNKNOWN, never NO_PR."""
+    if not alert.patched_version:
+        return NextAction.NO_FIX
+    if alert.pr_url:
+        return _pr_action(alert.pr_checks)
+    if alert.fix_status is FixStatus.FAILED:
+        return NextAction.FIX_FAILED
+    if alert.fix_status is FixStatus.UNKNOWN or alert.pr_denied:
+        return NextAction.UNKNOWN
+    return NextAction.NO_PR
+
+
+def action_counts(alerts: Iterable[Alert]) -> dict[NextAction, int]:
+    counts = dict.fromkeys(NextAction, 0)
+    for alert in alerts:
+        counts[next_action(alert)] += 1
+    return counts
+
+
+def filter_by_action(alerts: Iterable[Alert], action: NextAction | None) -> list[Alert]:
+    """Separate from `filter_alerts`, which also filters closed alerts."""
+    return [a for a in alerts if action is None or next_action(a) is action]
 
 
 def config_missing(results: Iterable[RepoResult]) -> tuple[RepoResult, ...]:
@@ -403,8 +470,12 @@ def chart_data(
     alerts: Sequence[Alert],
     now: datetime,
     closed: Sequence[ClosedAlert] = (),
+    trend_open: Sequence[Alert] | None = None,
 ) -> dict[str, object]:
-    """JSON-serializable aggregates (plain str/int only) for the charts."""
+    """JSON-serializable aggregates (plain str/int only) for the charts.
+
+    `trend_open` replaces `alerts` in the trend when a filter does not apply to it.
+    """
     by_severity = Counter(a.severity.value for a in alerts)
     severities = _severity_values()
     ages = [0] * len(AGE_BUCKETS)
@@ -418,5 +489,5 @@ def chart_data(
         "repos": _repo_chart(alerts),
         "ecosystems": _ecosystem_chart(alerts),
         "age": {"labels": [label for label, _ in AGE_BUCKETS], "counts": ages},
-        "trend": trend_data(alerts, closed, now),
+        "trend": trend_data(alerts if trend_open is None else trend_open, closed, now),
     }

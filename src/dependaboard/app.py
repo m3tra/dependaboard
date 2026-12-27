@@ -35,6 +35,9 @@ from dependaboard.models import RepoStatus, Snapshot, safe_repo_settings_url
 from dependaboard.store import SnapshotStore
 from dependaboard.view import (
     SortKey,
+    action_counts,
+    action_href,
+    action_label,
     affected_repo_count,
     age_days,
     alerts_off_warning,
@@ -44,6 +47,7 @@ from dependaboard.view import (
     config_missing,
     coverage,
     filter_alerts,
+    filter_by_action,
     fix_unknown_repo_count,
     parse_view_params,
     rate_limit_banner,
@@ -130,7 +134,11 @@ def _index_context(
     repos = sorted({a.repo for a in alerts} | {r.repo for r in snapshot.results})
     ecosystems = sorted({a.ecosystem for a in alerts})
     params = parse_view_params(request.query_params, repos, ecosystems)
-    shown = sort_alerts(filter_alerts(alerts, params), params.sort, params.desc)
+    # Closed alerts have no next action, so the trend must ignore that filter.
+    any_action = filter_alerts(alerts, params)
+    shown = sort_alerts(
+        filter_by_action(any_action, params.action), params.sort, params.desc
+    )
     return {
         "alerts": shown,
         "params": params,
@@ -145,7 +153,12 @@ def _index_context(
         "problems": [r for r in snapshot.results if r.status in _PROBLEM_STATUSES],
         "fetched_at": snapshot.fetched_at.astimezone(UTC),
         "now": now,
-        "charts": chart_data(shown, now, filter_alerts(snapshot.closed, params)),
+        "charts": chart_data(
+            shown, now, filter_alerts(snapshot.closed, params), any_action
+        ),
+        "action_counts": action_counts(alerts),
+        "action_href": action_href,
+        "action_label": action_label,
         "rate_limit_banner": rate_limit_banner(snapshot.rate_limits, now),
         "closed_unavailable": sum(
             1
@@ -168,6 +181,7 @@ def _index_context(
                 params.severity,
                 params.repo,
                 params.ecosystem,
+                params.action,
                 not params.show_dev,
                 not params.show_transitive,
             )

@@ -30,6 +30,10 @@ If the page loads before data is ready, wait: the first load fetches every repo 
 
 You reached the server by a name other than `127.0.0.1` or `localhost`. Use one of those.
 
+## Next action says Unknown
+
+The fix status could not be fetched (see any rate-limit banner), or the token may not read pull requests in that repo. For the second, add "Pull requests: Read-only" to the token ([setup](setup-and-tokens.md)), then Refresh.
+
 ## Refresh returns 403
 
 The request was not same-origin (browser extension, proxy stripping `Origin`, or a different port than `--port`). Reload from `http://127.0.0.1:PORT/` and retry.

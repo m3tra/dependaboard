@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 import httpx
 
 from dependaboard.models import (
+    PULL_DENIED,
     ROLLUP_DENIED,
     Alert,
     ClosedAlert,
@@ -107,6 +108,8 @@ def is_allowed_next_url(url: str) -> bool:
 
 # Error path ends .../nodes/<i>/dependabotUpdate/pullRequest/statusCheckRollup.
 _NODE_INDEX_FROM_END = -4
+_PULL_FIELD = "pullRequest"
+_NODE_INDEX_BEFORE_PULL = 2
 _RESET_HEADER = "x-ratelimit-reset"
 _RETRY_AFTER_HEADER = "retry-after"
 _RESET_HORIZON = timedelta(hours=24)
@@ -254,6 +257,36 @@ def _mark_denied_rollups(data: dict[str, object], errors: list[object]) -> None:
             pull["statusCheckRollup"] = {"state": ROLLUP_DENIED}
 
 
+def _denied_update(data: dict[str, object], error: object) -> dict[str, object] | None:
+    """The `dependabotUpdate` dict whose `pullRequest` this error is about."""
+    path = error.get("path") if isinstance(error, dict) else None
+    if not isinstance(path, list) or _PULL_FIELD not in path:
+        return None
+    position = path.index(_PULL_FIELD) - _NODE_INDEX_BEFORE_PULL
+    index = path[position] if position >= 0 else None
+    connection = _as_dict(_as_dict(data.get("repository")).get("vulnerabilityAlerts"))
+    nodes = connection.get("nodes")
+    if not isinstance(nodes, list):
+        return None
+    if not isinstance(index, int) or isinstance(index, bool):
+        return None
+    if not 0 <= index < len(nodes):
+        return None
+    update = _as_dict(nodes[index]).get("dependabotUpdate")
+    return update if isinstance(update, dict) else None
+
+
+def _mark_denied_pulls(data: dict[str, object], errors: list[object]) -> None:
+    """Flag each alert whose pull request the token may not read.
+
+    Without this an unreadable PR looks the same as no PR.
+    """
+    for error in errors:
+        update = _denied_update(data, error)
+        if update is not None and not isinstance(update.get(_PULL_FIELD), dict):
+            update[_PULL_FIELD] = {"state": PULL_DENIED}
+
+
 def _has_rate_limit_error(errors: object) -> bool:
     return isinstance(errors, list) and any(
         isinstance(e, dict) and e.get("type") == "RATE_LIMITED" for e in errors
@@ -284,12 +317,19 @@ def _open_pr(node: dict[str, object]) -> OpenPr | None:
     return None if url is None else OpenPr(url, classify_pr_checks(pull))
 
 
+def _pull_denied(node: dict[str, object]) -> bool:
+    pull = _as_dict(_as_dict(node.get("dependabotUpdate")).get(_PULL_FIELD))
+    return pull.get("state") == PULL_DENIED
+
+
 def _read_fix_page(
     data: dict[str, object],
     failures: dict[int, FixFailure | None],
-    pull_requests: dict[int, OpenPr],
+    pull_requests: dict[int, OpenPr | None],
 ) -> tuple[bool, str | None]:
-    """Add one page to `failures` and `pull_requests`; return (has_next, cursor)."""
+    """Add one page to `failures` and `pull_requests`; return (has_next, cursor).
+
+    In `pull_requests`, None means the token may not read the pull request."""
     repository = data.get("repository")
     connection = (
         repository.get("vulnerabilityAlerts") if isinstance(repository, dict) else None
@@ -306,6 +346,8 @@ def _read_fix_page(
         open_pr = _open_pr(node)
         if open_pr is not None:
             pull_requests[number] = open_pr
+        elif _pull_denied(node):
+            pull_requests.setdefault(number, None)
         if failure is None and failures.get(number) is not None:
             continue  # a failure reported on any page wins for a repeated number
         failures[number] = failure
@@ -319,7 +361,7 @@ def _read_fix_page(
 def _merge_fix_status(
     alerts: tuple[Alert, ...],
     failures: dict[int, FixFailure | None],
-    pull_requests: dict[int, OpenPr],
+    pull_requests: dict[int, OpenPr | None],
 ) -> tuple[Alert, ...]:
     merged: list[Alert] = []
     for alert in alerts:
@@ -336,6 +378,7 @@ def _merge_fix_status(
                 fix_failure=failure,
                 pr_url=None if open_pr is None else open_pr.url,
                 pr_checks=None if open_pr is None else open_pr.checks,
+                pr_denied=open_pr is None and alert.number in pull_requests,
             )
         )
     return tuple(merged)
@@ -465,6 +508,7 @@ class GitHubClient:
             raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
         if errors:
             _mark_denied_rollups(data, errors)
+            _mark_denied_pulls(data, errors)
         return data
 
     async def _get_paginated(
@@ -518,7 +562,7 @@ class GitHubClient:
         return repos
 
     async def fetch_fix_failures(
-        self, repo: Repo, pull_requests: dict[int, OpenPr] | None = None
+        self, repo: Repo, pull_requests: dict[int, OpenPr | None] | None = None
     ) -> dict[int, FixFailure | None]:
         """Map each open alert number to its failed fix attempt, or None.
 
@@ -550,7 +594,7 @@ class GitHubClient:
         """Add fix status. Best effort: on any failure the alerts stay UNKNOWN."""
         if not alerts or self.graphql_rate_limited:
             return alerts
-        pull_requests: dict[int, OpenPr] = {}
+        pull_requests: dict[int, OpenPr | None] = {}
         try:
             failures = await self.fetch_fix_failures(repo, pull_requests)
         except FetchError as err:

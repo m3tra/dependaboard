@@ -1379,6 +1379,7 @@ async def test_denied_check_rollup_keeps_pr_icon_and_reports_missing_permission(
     assert alert.fix_status is FixStatus.OK
     assert alert.pr_url == "https://github.com/me/app/pull/9"
     assert alert.pr_checks is PrChecks.NO_ACCESS
+    assert alert.pr_denied is False
 
 
 @respx.mock
@@ -1392,3 +1393,34 @@ async def test_denied_pull_request_is_not_reported_as_missing_checks_permission(
     async with build_client("t") as client:
         result = await GitHubClient(client).fetch_repo_alerts(make_repo())
     assert result.alerts[0].pr_checks is None
+    assert result.alerts[0].pr_denied is True
+
+
+@respx.mock
+@pytest.mark.parametrize("index", [99, -1, "0", None, False])
+async def test_bad_index_in_denied_path_is_ignored(index):
+    mock_alerts_only_with_open()
+    node = gql_node(1)
+    node["dependabotUpdate"] = {"pullRequest": None, "error": None}
+    error = _pull_request_forbidden(index)
+    respx.post(GRAPHQL_URL).respond(
+        200, json={**graphql_page([node]), "errors": [error]}
+    )
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.alerts[0].fix_status is FixStatus.OK
+    assert result.alerts[0].pr_denied is False
+
+
+@respx.mock
+@pytest.mark.parametrize("path", [["pullRequest"], ["x", "pullRequest"]])
+async def test_short_denied_path_is_ignored(path):
+    mock_alerts_only_with_open()
+    respx.post(GRAPHQL_URL).respond(
+        200,
+        json={**graphql_page([gql_node(1)]), "errors": [{"path": path}]},
+    )
+    async with build_client("t") as client:
+        result = await GitHubClient(client).fetch_repo_alerts(make_repo())
+    assert result.alerts[0].fix_status is FixStatus.OK
+    assert result.alerts[0].pr_denied is False

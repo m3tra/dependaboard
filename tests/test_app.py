@@ -2356,3 +2356,65 @@ def test_checks_column_says_missing_permission() -> None:
     body = _page(alert)
     assert '<span class="checks-warn">Missing permission</span>' in body
     assert 'class="fix-pr"' in body
+
+
+def _action_client() -> TestClient:
+    """One failed fix (high), one alert without a PR (low)."""
+    alerts = (
+        make_alert(package="failed-pkg", fix_status=FixStatus.FAILED),
+        make_alert(
+            number=2,
+            package="todo-pkg",
+            severity=Severity.LOW,
+            fix_status=FixStatus.OK,
+        ),
+    )
+    return build_client(snapshot_with(*alerts))[0]
+
+
+def _action_chips(body: str) -> dict[str, str]:
+    """Chip text to its opening tag, for the next action row only."""
+    nav = re.search(
+        r'<nav [^>]*aria-label="Filter by next action">(.*?)</nav>', body, re.S
+    )
+    assert nav
+    return {text: tag for tag, text in re.findall(r"(<a [^>]*>)([^<]*)</a>", nav[1])}
+
+
+def test_action_filter_shows_only_matching_alerts() -> None:
+    body = _action_client().get("/?action=fix_failed").text
+    assert "failed-pkg" in body
+    assert "todo-pkg" not in body
+    chips = _action_chips(body)
+    assert [t for t, tag in chips.items() if "aria-current" in tag] == ["Fix failed 1"]
+
+
+def test_action_chips_count_all_open_alerts_and_skip_empty_actions() -> None:
+    body = _action_client().get("/?severity=low").text
+    chips = _action_chips(body)
+    assert list(chips) == ["Any action", "Fix failed 1", "No PR 1"]
+    assert 'href="/?severity=low&amp;action=no_pr"' in chips["No PR 1"]
+    assert "aria-current" in chips["Any action"]
+
+
+def test_selected_action_keeps_its_chip_at_zero() -> None:
+    body = _action_client().get("/?action=merge").text
+    assert "aria-current" in _action_chips(body)["Ready to merge 0"]
+    assert "No alerts match these filters." in body
+
+
+def test_filter_form_carries_the_action() -> None:
+    client = _action_client()
+    hidden = '<input type="hidden" name="action" value="fix_failed">'
+    assert hidden in client.get("/?action=fix_failed").text
+    assert 'name="action"' not in client.get("/").text
+
+
+def test_trend_ignores_the_action_filter_and_says_so() -> None:
+    client = _action_client()
+    note = "This chart ignores the next action filter."
+    plain, filtered = client.get("/").text, client.get("/?action=fix_failed").text
+    assert note not in plain
+    assert note in filtered
+    assert chart_json(filtered)["trend"] == chart_json(plain)["trend"]
+    assert chart_json(filtered)["severity"] != chart_json(plain)["severity"]

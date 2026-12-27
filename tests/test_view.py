@@ -10,6 +10,7 @@ from dependaboard.models import (
     Alert,
     ClosedAlert,
     FixStatus,
+    PrChecks,
     RateLimit,
     RateLimitSource,
     RepoResult,
@@ -22,8 +23,12 @@ from dependaboard.view import (
     TOP_REPOS,
     TREND_DAYS,
     Coverage,
+    NextAction,
     SortKey,
     ViewParams,
+    action_counts,
+    action_href,
+    action_label,
     affected_repo_count,
     age_days,
     alerts_off_warning,
@@ -31,7 +36,9 @@ from dependaboard.view import (
     config_missing,
     coverage,
     filter_alerts,
+    filter_by_action,
     fix_unknown_repo_count,
+    next_action,
     parse_view_params,
     rate_limit_banner,
     severity_counts,
@@ -784,3 +791,101 @@ def test_alerts_off_warning_skips_archived_repos():
         _res("o/on", RepoStatus.OK),
     ]
     assert [r.repo for r in alerts_off_warning(results)] == ["o/a", "o/b"]
+
+
+PR = "https://github.com/o/a/pull/1"
+
+
+def actionable(**changes):
+    """An alert with a patch and a known fix status: "No PR" unless changed."""
+    base = replace(
+        mk("o/a", Severity.HIGH, T0), patched_version="2", fix_status=FixStatus.OK
+    )
+    return replace(base, **changes)
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        (
+            {"patched_version": None, "pr_url": PR, "pr_checks": PrChecks.READY},
+            "no_fix",
+        ),
+        ({"pr_url": PR, "pr_checks": PrChecks.READY}, "merge"),
+        ({"pr_url": PR, "pr_checks": PrChecks.FAILING}, "fix_pr"),
+        ({"pr_url": PR, "pr_checks": PrChecks.CONFLICT}, "fix_pr"),
+        ({"pr_url": PR, "pr_checks": PrChecks.BLOCKED}, "fix_pr"),
+        ({"pr_url": PR, "pr_checks": PrChecks.PENDING}, "wait_pr"),
+        ({"pr_url": PR, "pr_checks": PrChecks.DRAFT}, "wait_pr"),
+        ({"pr_url": PR, "pr_checks": PrChecks.NO_ACCESS}, "wait_pr"),
+        ({"pr_url": PR, "pr_checks": PrChecks.UNKNOWN}, "wait_pr"),
+        ({"pr_url": PR, "pr_checks": None}, "wait_pr"),
+        ({"fix_status": FixStatus.FAILED}, "fix_failed"),
+        ({"fix_status": FixStatus.FAILED, "pr_denied": True}, "fix_failed"),
+        ({"fix_status": FixStatus.UNKNOWN}, "unknown"),
+        ({"pr_denied": True}, "unknown"),
+        ({}, "no_pr"),
+    ],
+)
+def test_next_action(changes, expected):
+    assert next_action(actionable(**changes)).value == expected
+
+
+def test_action_labels_in_display_order():
+    assert [action_label(a) for a in NextAction] == [
+        "Ready to merge",
+        "PR needs work",
+        "Fix failed",
+        "No PR",
+        "PR waiting",
+        "Unknown",
+        "No fix yet",
+    ]
+
+
+def test_action_counts_cover_every_action_in_order():
+    counts = action_counts([actionable(), actionable(), actionable(pr_denied=True)])
+    assert list(counts) == list(NextAction)
+    assert {a: n for a, n in counts.items() if n} == {
+        NextAction.NO_PR: 2,
+        NextAction.UNKNOWN: 1,
+    }
+
+
+def test_filter_by_action():
+    todo, unknown = actionable(), actionable(pr_denied=True)
+    assert filter_by_action([todo, unknown], NextAction.UNKNOWN) == [unknown]
+    assert filter_by_action([todo, unknown], NextAction.MERGE) == []
+    assert filter_by_action([todo, unknown], None) == [todo, unknown]
+
+
+@pytest.mark.parametrize("action", list(NextAction))
+def test_action_round_trips_through_the_link(action):
+    params = ViewParams(action=action, severity=Severity.LOW)
+    query = dict(parse_qsl(urlsplit(to_query(params)).query))
+    assert query["action"] == action.value
+    assert parse_view_params(query, REPOS, ECOS) == params
+
+
+@pytest.mark.parametrize("value", ["nope", "MERGE", ""])
+def test_unknown_action_is_ignored(value):
+    assert parse_view_params({"action": value}, REPOS, ECOS) == ViewParams()
+
+
+def test_links_keep_the_action_and_action_links_keep_the_rest():
+    params = ViewParams(action=NextAction.MERGE, repo="o/a")
+    assert "action=merge" in severity_href(params, Severity.LOW)
+    assert "action=merge" in sort_href(params, SortKey.AGE)
+    assert action_href(params, NextAction.NO_PR) == "/?repo=o%2Fa&action=no_pr"
+    assert action_href(params, None) == "/?repo=o%2Fa"
+
+
+def test_chart_data_trend_can_use_other_alerts():
+    one, two = actionable(), actionable(number=2)
+    plain = _chart_data([one], T0)
+    wider = _chart_data([one], T0, trend_open=[one, two])
+    assert wider["trend"] == _chart_data([one, two], T0)["trend"]
+    assert wider["trend"] != plain["trend"]
+    assert {k: v for k, v in wider.items() if k != "trend"} == {
+        k: v for k, v in plain.items() if k != "trend"
+    }

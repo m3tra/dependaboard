@@ -1,5 +1,6 @@
 """Snapshot saved on disk, so a restart does not fetch again."""
 
+import hashlib
 import logging
 import os
 from datetime import UTC, datetime, timedelta
@@ -95,6 +96,13 @@ def test_key_depends_on_token_and_flags_and_hides_the_token() -> None:
     }
     assert len(keys) == 4
     assert not any("tok" in key for key in keys)
+
+
+def test_snapshot_from_the_previous_format_is_ignored(path: Path) -> None:
+    """Format 3 did not record unreadable pull requests."""
+    old_key = hashlib.sha256(b"3:False:False:tok").hexdigest()
+    SnapshotStore(path, old_key).save(full_snapshot())
+    assert SnapshotStore(path, store_key("tok", False, False)).load() is None
 
 
 def test_missing_file_is_silent(path: Path, caplog) -> None:

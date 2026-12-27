@@ -111,6 +111,7 @@ class PrChecks(StrEnum):
 
 # Not a GitHub value: `github` writes it where the token may not read the checks.
 ROLLUP_DENIED = "DENIED"
+PULL_DENIED = "DENIED"  # likewise, for the state of an unreadable pull request
 _FAILING_ROLLUPS = frozenset({"FAILURE", "ERROR"})
 _PENDING_ROLLUPS = frozenset({"PENDING", "EXPECTED"})
 _MERGE_STATE_CHECKS = {
@@ -165,6 +166,7 @@ class Alert:
     fix_failure: FixFailure | None = None
     pr_url: str | None = None  # open Dependabot PR for this alert
     pr_checks: PrChecks | None = None
+    pr_denied: bool = False  # the token may not read whether a PR exists
 
 
 @dataclass(frozen=True)
