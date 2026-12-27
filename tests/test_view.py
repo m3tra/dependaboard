@@ -30,6 +30,7 @@ from dependaboard.view import (
     action_counts,
     action_href,
     action_label,
+    action_phrase,
     affected_repo_count,
     age_days,
     alerts_off_warning,
@@ -966,3 +967,16 @@ def test_links_keep_the_grouping():
     assert "group=package" in action_href(params, NextAction.MERGE)
     assert clear_href(params) == "/?group=package"
     assert group_href(params, Grouping.ALERTS) == "/?severity=low&repo=o%2Fa"
+
+
+def test_action_phrases_read_well_after_a_count():
+    phrases = {a: (action_phrase(a, 1), action_phrase(a, 2)) for a in NextAction}
+    assert phrases == {
+        NextAction.MERGE: ("1 ready to merge", "2 ready to merge"),
+        NextAction.FIX_PR: ("1 PR needs work", "2 PRs need work"),
+        NextAction.FIX_FAILED: ("1 fix failed", "2 fixes failed"),
+        NextAction.NO_PR: ("1 without a PR", "2 without a PR"),
+        NextAction.WAIT_PR: ("1 PR waiting", "2 PRs waiting"),
+        NextAction.UNKNOWN: ("1 unknown", "2 unknown"),
+        NextAction.NO_FIX: ("1 without a fix", "2 without a fix"),
+    }

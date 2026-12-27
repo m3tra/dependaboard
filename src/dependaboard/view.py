@@ -239,10 +239,22 @@ def action_label(action: NextAction) -> str:
     return _ACTION_LABELS[action]
 
 
-def action_phrase(action: NextAction) -> str:
-    """The label as it reads after a count, e.g. "3 fix failed"."""
-    label = _ACTION_LABELS[action]
-    return label if label.startswith("PR") else label[0].lower() + label[1:]
+# How each action reads after a count: one alert, several alerts.
+_ACTION_PHRASES = {
+    NextAction.MERGE: ("ready to merge", "ready to merge"),
+    NextAction.FIX_PR: ("PR needs work", "PRs need work"),
+    NextAction.FIX_FAILED: ("fix failed", "fixes failed"),
+    NextAction.NO_PR: ("without a PR", "without a PR"),
+    NextAction.WAIT_PR: ("PR waiting", "PRs waiting"),
+    NextAction.UNKNOWN: ("unknown", "unknown"),
+    NextAction.NO_FIX: ("without a fix", "without a fix"),
+}
+
+
+def action_phrase(action: NextAction, count: int) -> str:
+    """Count and action as text, e.g. "3 fixes failed"."""
+    one, many = _ACTION_PHRASES[action]
+    return f"{count} {one if count == 1 else many}"
 
 
 def _pr_action(checks: PrChecks | None) -> NextAction:

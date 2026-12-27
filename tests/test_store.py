@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -225,3 +226,15 @@ async def test_failed_fetch_does_not_touch_the_saved_data(path: Path) -> None:
     assert await _cache(path, failing, NOW + SNAPSHOT_TTL).get() == full_snapshot()
     assert failing.calls == 1
     assert store.load() == before
+
+
+def test_unreadable_pull_request_survives_a_restart(path: Path) -> None:
+    """Losing the flag would turn "Unknown" into "No PR"."""
+    snapshot = full_snapshot()
+    result = snapshot.results[0]
+    denied = replace(result.alerts[0], pr_denied=True)
+    saved = replace(snapshot, results=(replace(result, alerts=(denied,)),))
+    SnapshotStore(path, "key").save(saved)
+    loaded = SnapshotStore(path, "key").load()
+    assert loaded is not None
+    assert loaded.alerts[0].pr_denied is True

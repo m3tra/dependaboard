@@ -160,6 +160,7 @@ async def test_list_returns_alert_fields_worst_first() -> None:
         "dependabot_fix_error": None,
         "pull_request_url": None,
         "pull_request_checks": None,
+        "pull_request_unknown": False,
         "url": "https://github.com/me/app/security/dependabot/1",
     }
 
@@ -282,3 +283,15 @@ async def test_real_process_speaks_mcp_over_stdio(tmp_path) -> None:
     async with Client(params) as client:
         tools = (await client.list_tools()).tools
     assert len(tools) == 3
+
+
+@pytest.mark.parametrize(
+    "changes", [{"pr_denied": True}, {"fix_status": FixStatus.UNKNOWN}]
+)
+async def test_unreadable_pull_request_is_not_reported_as_none(changes: dict) -> None:
+    snapshot = Snapshot(
+        (RepoResult("me/app", RepoStatus.OK, (alert(**changes),)),), NOW
+    )
+    (row,) = (await Harness(snapshot).ok("list_alerts"))["alerts"]
+    assert row["pull_request_url"] is None
+    assert row["pull_request_unknown"] is True

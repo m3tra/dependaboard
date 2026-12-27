@@ -15,5 +15,5 @@ The dashboard listed alerts with fix and check status, but the reader had to com
 
 ## Consequences
 - No new API calls and no writes to GitHub.
-- MCP tools do not expose the action or the groups.
+- MCP tools do not expose the action or the groups. They do report `pull_request_unknown`, so an agent cannot mistake an unreadable pull request for none.
 - The first start after the upgrade fetches again, because the saved snapshot is ignored.

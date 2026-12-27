@@ -13,6 +13,7 @@ All tools are read-only and take no token or URL.
 | `refresh_alerts` | none | `refreshed`, `retry_after_seconds`, `summary` |
 
 - `summary` (the advisory text) is null unless `include_advisory_text` is true. It is written by the advisory's author, so it is the likeliest carrier of prompt injection.
+- `pull_request_url` is null when there is no open Dependabot pull request. If `pull_request_unknown` is true, it is null because the fix status could not be fetched or the token may not read pull requests, so one may exist.
 - An unknown `repo` or `ecosystem` is an error that lists the known values. The web page ignores unknown values, but an agent would take the unfiltered or empty result as fact. Matching ignores case.
 - `refresh_alerts` within a minute of the last fetch is not an error: it returns `refreshed: false`, the wait in seconds and the cached summary.
 

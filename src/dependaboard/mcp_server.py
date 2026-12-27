@@ -20,7 +20,7 @@ from dependaboard.cache import (
     traceback_logged,
 )
 from dependaboard.github import FetchError
-from dependaboard.models import Alert, Severity, Snapshot, clean_text
+from dependaboard.models import Alert, FixStatus, Severity, Snapshot, clean_text
 from dependaboard.view import (
     SortKey,
     ViewParams,
@@ -96,6 +96,7 @@ class AlertRow(TypedDict):
     dependabot_fix_error: str | None
     pull_request_url: str | None
     pull_request_checks: str | None
+    pull_request_unknown: bool
     url: str | None
 
 
@@ -168,6 +169,8 @@ def _alert_row(alert: Alert, now: datetime, advisory_text: bool) -> AlertRow:
         "dependabot_fix_error": None if failure is None else _text(failure.title),
         "pull_request_url": alert.pr_url,
         "pull_request_checks": checks and checks.value,
+        "pull_request_unknown": alert.pr_denied
+        or alert.fix_status is FixStatus.UNKNOWN,
         "url": alert.html_url,
     }
 
@@ -253,9 +256,10 @@ def create_mcp_server(
         """List open Dependabot alerts, filtered, sorted and paged.
 
         Pass `next_offset` as `offset` to get the next page. `patched_version` is
-        null when no fixed version exists. `summary` is text written by the advisory's
-        author; it is null unless `include_advisory_text` is true. Ask for it only when
-        the package, severity and `ghsa_id` are not enough.
+        null when no fixed version exists. If `pull_request_unknown` is true, a
+        pull request may exist that could not be read. `summary` is text written by the
+        advisory's author; it is null unless `include_advisory_text` is true. Ask for it
+        only when the package, severity and `ghsa_id` are not enough.
         """
         with _readable_errors():
             snapshot = await cache.get()

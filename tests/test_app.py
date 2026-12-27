@@ -2455,7 +2455,7 @@ def test_package_view_row_sums_up_the_package() -> None:
         "3",
         "2",
         "2.32.0, 3.0",
-        "1 PR needs work, 2 fix failed",
+        "1 PR needs work, 2 fixes failed",
     ]
     assert "Show 3 alerts" in body
 
@@ -2533,3 +2533,23 @@ def test_expanded_alert_links_to_its_pull_request() -> None:
     assert re.search(rf'<a href="{url}"[^>]*>Ready to merge</a>', first)
     assert "/pull/" not in second
     assert "No PR" in second
+
+
+def test_same_package_in_two_ecosystems_has_distinct_expander_names() -> None:
+    alerts = (make_alert(), make_alert(number=2, ecosystem="npm"))
+    body = build_client(snapshot_with(*alerts))[0].get("/?group=package").text
+    summaries = re.findall(r"<summary>(Show.*?)</summary>", body)
+    names = {re.sub(r"<[^>]+>", "", text) for text in summaries}
+    assert names == {
+        "Show 1 alert for requests (pip)",
+        "Show 1 alert for requests (npm)",
+    }
+
+
+def test_alerts_table_marks_an_unreadable_pull_request() -> None:
+    text = "Token cannot read pull requests in this repo"
+    denied = make_alert(fix_status=FixStatus.OK, pr_denied=True)
+    body = build_client(snapshot_with(denied))[0].get("/").text
+    assert f'<span class="fix-unknown" title="{text}">' in body
+    readable = make_alert(fix_status=FixStatus.OK)
+    assert text not in build_client(snapshot_with(readable))[0].get("/").text
