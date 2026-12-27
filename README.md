@@ -51,6 +51,8 @@ uv run dependaboard --port 8765 --no-browser
 
 The first page load fetches all alerts, unless a recent run saved them; the **Refresh** button fetches again. Repos where alerts are off, or where fetching failed, are listed separately. See [troubleshooting](docs/wiki/troubleshooting.md).
 
+The line above the list counts alerts that are new or gone since you last pressed **Mark as seen**. New ones carry a `new` tag, and the **New** chip shows only those. This is kept in `~/.cache/dependaboard/seen.json` on your computer; delete it to start over.
+
 Alerts are cached for 5 minutes, also across restarts: the last result is saved in `~/.cache/dependaboard/snapshot.json` (plain text, readable only by you on macOS and Linux; delete it any time). Opening or filtering the page after that shows the cached data and fetches new data behind it. **Refresh** fetches sooner, at most once a minute.
 
 ## Use from an agent (MCP)

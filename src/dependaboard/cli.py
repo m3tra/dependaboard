@@ -18,7 +18,7 @@ from dependaboard.github import Fetcher, Progress, make_fetcher
 from dependaboard.logging_setup import configure_logging
 from dependaboard.mcp_server import create_mcp_server
 from dependaboard.server import GracefulServer
-from dependaboard.store import SnapshotStore, make_store
+from dependaboard.store import SnapshotStore, make_seen_store, make_store
 
 HOST = LOCAL_IP
 DEFAULT_PORT = 8000
@@ -118,7 +118,13 @@ def _run_web(
         args.include_archived,
         args.env_file,
     )
-    app = create_app(fetcher, Settings(port=args.port), progress=progress, store=store)
+    app = create_app(
+        fetcher,
+        Settings(port=args.port),
+        progress=progress,
+        store=store,
+        seen=make_seen_store(),
+    )
 
     # access_log off: uvicorn logs the full request line (query string included);
     # the dependaboard.http middleware logs the path only.

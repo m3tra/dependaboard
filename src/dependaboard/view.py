@@ -24,6 +24,7 @@ from dependaboard.models import (
 _DIR_ASC = "asc"
 _DIR_DESC = "desc"
 _HIDDEN = "0"
+_ONLY = "1"
 _DEV_SCOPE = "development"
 _TRANSITIVE = "transitive"
 OTHER_LABEL = "Other"
@@ -82,6 +83,7 @@ class ViewParams:
     show_dev: bool = True
     show_transitive: bool = True
     search: str = ""
+    new_only: bool = False
 
 
 _SORT_KEYS: dict[SortKey, Callable[[Alert], float | str]] = {
@@ -133,6 +135,7 @@ def parse_view_params(
         show_dev=query.get("dev") != _HIDDEN,
         show_transitive=query.get("transitive") != _HIDDEN,
         search=_search_text(query.get("q", "")),
+        new_only=query.get("new") == _ONLY,
     )
 
 
@@ -145,6 +148,7 @@ def to_query(params: ViewParams) -> str:
         ("repo", params.repo, default.repo),
         ("ecosystem", params.ecosystem, default.ecosystem),
         ("action", params.action, default.action),
+        ("new", _ONLY if params.new_only else "", ""),
         ("group", params.group, default.group),
         ("sort", params.sort, default.sort),
         ("dir", _DIR_DESC if params.desc else _DIR_ASC, _DIR_DESC),
@@ -165,6 +169,27 @@ def action_href(params: ViewParams, action: NextAction | None) -> str:
 
 def group_href(params: ViewParams, group: Grouping) -> str:
     return to_query(replace(params, group=group))
+
+
+def new_href(params: ViewParams) -> str:
+    """Turn the "new only" filter on, or off again."""
+    return to_query(replace(params, new_only=not params.new_only))
+
+
+def seen_href(params: ViewParams, at: datetime) -> str:
+    """Mark the alerts fetched at `at` as seen, then come back to this view."""
+    view = to_query(params).removeprefix("/").removeprefix("?")
+    return "/seen?" + "&".join(filter(None, (urlencode({"at": at.isoformat()}), view)))
+
+
+def trend_ignores(params: ViewParams) -> list[str]:
+    """Active filters the trend cannot use: closed alerts lack that data."""
+    active = {
+        "search": params.search,
+        "next action": params.action,
+        "new": params.new_only,
+    }
+    return [name for name, value in active.items() if value]
 
 
 def clear_href(params: ViewParams) -> str:

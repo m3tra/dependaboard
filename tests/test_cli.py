@@ -7,7 +7,7 @@ import pytest
 
 import dependaboard
 from dependaboard import cli
-from dependaboard.app import SnapshotCache
+from dependaboard.app import SnapshotCache, create_app
 from dependaboard.auth import AuthError
 
 
@@ -321,3 +321,16 @@ def test_both_commands_use_the_saved_snapshot(fakes, monkeypatch, command):
     assert cli.main([command, "--no-browser", "--include-forks"]) == 0
     assert made == [("tok_abc", True, False)]
     assert used == ["the store"]
+
+
+def test_web_command_uses_the_saved_seen_list(fakes, monkeypatch):
+    seen, used = object(), []
+    monkeypatch.setattr("dependaboard.cli.make_seen_store", lambda: seen)
+
+    def spy_create_app(*args, **kwargs):
+        used.append(kwargs)
+        return create_app(*args, **kwargs)
+
+    monkeypatch.setattr("dependaboard.cli.create_app", spy_create_app)
+    assert cli.main(["--no-browser"]) == 0
+    assert used[0]["seen"] is seen

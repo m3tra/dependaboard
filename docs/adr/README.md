@@ -42,3 +42,4 @@ Trade-offs, follow-ups.
 | [0016](0016-cache-expiry-and-refresh-limit.md) | Cache expiry and refresh limit | Accepted |
 | [0017](0017-snapshot-saved-on-disk.md) | Last snapshot saved on disk | Accepted |
 | [0018](0018-next-action-and-package-groups.md) | Next action and package groups | Accepted |
+| [0019](0019-seen-alerts.md) | New alerts since the last "Mark as seen" | Accepted |

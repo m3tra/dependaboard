@@ -3,8 +3,9 @@ import json
 import logging
 import re
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -36,6 +37,7 @@ from dependaboard.models import (
     Severity,
     Snapshot,
 )
+from dependaboard.store import SeenStore
 
 BASE_URL = "http://127.0.0.1:8000"
 FETCHED_AT = datetime(2026, 12, 1, tzinfo=UTC)
@@ -1558,7 +1560,7 @@ async def test_unexpected_crash_is_stored_as_generic_failure() -> None:
 
 def _slow_app(outcome: Snapshot | Exception) -> tuple:
     gate = Gate(outcome)
-    app = create_app(gate, Settings(port=8000), first_load_wait=0.01)
+    app = create_app(gate, Settings(port=8000, first_load_wait=0.01))
     return gate, app
 
 
@@ -2426,7 +2428,7 @@ def test_filter_form_carries_the_action() -> None:
 
 def test_trend_ignores_the_action_filter_and_says_so() -> None:
     client = _action_client()
-    note = "This chart ignores the next action filter."
+    note = "This chart ignores these filters: next action."
     plain, filtered = client.get("/").text, client.get("/?action=fix_failed").text
     assert note not in plain
     assert note in filtered
@@ -2573,10 +2575,10 @@ def test_search_filters_the_list_and_charts_but_not_the_trend() -> None:
     assert "failed-pkg" not in found
     assert sum(chart_json(found)["severity"]["counts"]) == 1
     assert chart_json(found)["trend"] == chart_json(plain)["trend"]
-    assert "This chart ignores the search." in found
+    assert "This chart ignores these filters: search." in found
     assert "This chart ignores" not in plain
     both = client.get("/?q=pkg&action=no_pr").text
-    assert "This chart ignores the search and next action filters." in both
+    assert "This chart ignores these filters: search, next action." in both
 
 
 def test_search_box_shows_the_search_escaped() -> None:
@@ -2598,3 +2600,93 @@ def test_pages_link_a_favicon_that_is_served(client: TestClient) -> None:
     response = client.get("/static/favicon.svg")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("image/svg+xml")
+
+
+def _changed_client() -> tuple[TestClient, Snapshot]:
+    """Two alerts seen; now one is gone and two are new."""
+    stub = Stub(
+        snapshot_with(make_alert(number=1), make_alert(number=2, package="kept-pkg"))
+    )
+    seen = SeenStore(None)
+    first = TestClient(
+        create_app(stub, Settings(port=8000), seen=seen), base_url=BASE_URL
+    )
+    assert "No changes since 2026-12-01 00:00 UTC" in first.get("/").text
+    now = replace(
+        snapshot_with(
+            make_alert(number=2, package="kept-pkg"),
+            make_alert(number=3, package="new-pkg"),
+            make_alert(number=4, package="new-pkg", severity=Severity.LOW),
+        ),
+        fetched_at=FETCHED_AT + timedelta(days=1),
+    )
+    app = create_app(Stub(now), Settings(port=8000), seen=seen)
+    return TestClient(app, base_url=BASE_URL), now
+
+
+def _seen_action(body: str) -> str:
+    match = re.search(r'<form method="post" action="(/seen[^"]*)"', body)
+    assert match
+    return match[1].replace("&amp;", "&")
+
+
+SAME_ORIGIN = {"Origin": BASE_URL}
+
+
+def test_page_counts_and_tags_what_changed() -> None:
+    client, _ = _changed_client()
+    body = client.get("/").text
+    assert "2 new, 1 gone since 2026-12-01 00:00 UTC" in body
+    assert body.count('<span class="tag tag-new">new</span>') == 2
+    grouped = client.get("/?group=package").text
+    assert grouped.count('<span class="tag tag-new">2 new</span>') == 1
+    assert grouped.count('<span class="tag tag-new">new</span>') == 2
+
+
+def test_new_filter_shows_only_new_alerts_and_keeps_other_filters() -> None:
+    client, _ = _changed_client()
+    body = client.get("/?new=1&severity=low").text
+    assert sum(chart_json(body)["severity"]["counts"]) == 1
+    assert "kept-pkg" not in client.get("/?new=1").text
+    assert '<input type="hidden" name="new" value="1">' in body
+    assert "This chart ignores these filters: new." in body
+    chip = re.search(r'<a class="chip" href="([^"]*)"([^>]*)>New 2</a>', body)
+    assert chip
+    assert chip[1] == "/?severity=low"  # a second click turns it off
+    assert "aria-current" in chip[2]
+
+
+def test_mark_as_seen_clears_the_changes_and_returns_to_the_same_view() -> None:
+    client, _ = _changed_client()
+    action = _seen_action(client.get("/?severity=high&new=1&group=package").text)
+    response = client.post(action, headers=SAME_ORIGIN, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/?severity=high&group=package#changes"
+    body = client.get("/").text
+    assert "No changes since 2026-12-02 00:00 UTC" in body
+    assert "tag-new" not in body
+    assert "Mark as seen" not in body
+
+
+def test_mark_as_seen_ignores_data_the_user_has_not_looked_at() -> None:
+    client, now = _changed_client()
+    action = _seen_action(client.get("/").text)
+    newer = replace(now, fetched_at=now.fetched_at + timedelta(minutes=9))
+    cache = cast("FastAPI", client.app).state.cache
+    cache._snapshot = newer
+    client.post(action, headers=SAME_ORIGIN, follow_redirects=False)
+    assert "2 new, 1 gone" in client.get("/").text
+
+
+def test_mark_as_seen_needs_the_same_origin() -> None:
+    client, _ = _changed_client()
+    action = _seen_action(client.get("/").text)
+    for headers in ({}, {"Origin": "http://evil.example"}):
+        assert client.post(action, headers=headers).status_code == 403
+    assert "2 new, 1 gone" in client.get("/").text
+
+
+def test_mark_as_seen_before_any_data_goes_to_the_page(client: TestClient) -> None:
+    response = client.post("/seen", headers=SAME_ORIGIN, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"

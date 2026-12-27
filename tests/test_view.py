@@ -44,6 +44,7 @@ from dependaboard.view import (
     filter_by_search,
     fix_unknown_repo_count,
     group_href,
+    new_href,
     next_action,
     package_groups,
     parse_view_params,
@@ -1040,3 +1041,13 @@ def test_search_needs_every_word_in_the_name_ids_or_summary(
         ),
     ]
     assert [a.number for a in filter_by_search(alerts, search)] == found
+
+
+def test_new_only_needs_an_exact_1_and_survives_links() -> None:
+    assert parse_view_params({"new": "1"}, REPOS, ECOS).new_only
+    assert not parse_view_params({"new": "yes"}, REPOS, ECOS).new_only
+    params = ViewParams(new_only=True)
+    assert severity_href(params, Severity.LOW) == "/?severity=low&new=1"
+    assert new_href(params) == "/"
+    assert new_href(ViewParams()) == "/?new=1"
+    assert clear_href(params) == "/"

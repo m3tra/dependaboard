@@ -4,7 +4,7 @@ import contextlib
 import logging
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
@@ -32,7 +32,8 @@ from dependaboard.cache import (
 )
 from dependaboard.github import Fetcher, FetchError, Progress
 from dependaboard.models import RepoStatus, Snapshot, safe_repo_settings_url
-from dependaboard.store import SnapshotStore
+from dependaboard.seen import Seen, gone_count, new_alerts
+from dependaboard.store import SeenStore, SnapshotStore
 from dependaboard.view import (
     MAX_SEARCH,
     Grouping,
@@ -55,14 +56,18 @@ from dependaboard.view import (
     filter_by_search,
     fix_unknown_repo_count,
     group_href,
+    new_href,
     next_action,
     package_groups,
     parse_view_params,
     rate_limit_banner,
+    seen_href,
     severity_counts,
     severity_href,
     sort_alerts,
     sort_href,
+    to_query,
+    trend_ignores,
 )
 
 LOCAL_IP = "127.0.0.1"
@@ -96,6 +101,7 @@ _PROBLEM_STATUSES = (
 @dataclass(frozen=True)
 class Settings:
     port: int
+    first_load_wait: float = FIRST_LOAD_WAIT_SECONDS
 
     @property
     def allowed_origins(self) -> frozenset[str]:
@@ -134,25 +140,38 @@ def is_same_origin(request: Request, settings: Settings) -> bool:
     return _origin_of(referer) in settings.allowed_origins
 
 
+def _known_values(snapshot: Snapshot) -> tuple[list[str], list[str]]:
+    """Repos and ecosystems a request may filter by."""
+    alerts = snapshot.alerts
+    repos = {a.repo for a in alerts} | {r.repo for r in snapshot.results}
+    return sorted(repos), sorted({a.ecosystem for a in alerts})
+
+
 def _index_context(
-    snapshot: Snapshot, request: Request, now: datetime
+    snapshot: Snapshot, request: Request, now: datetime, seen: Seen
 ) -> dict[str, object]:
     alerts = snapshot.alerts
     cov = coverage(snapshot.results)
-    repos = sorted({a.repo for a in alerts} | {r.repo for r in snapshot.results})
-    ecosystems = sorted({a.ecosystem for a in alerts})
+    repos, ecosystems = _known_values(snapshot)
     params = parse_view_params(request.query_params, repos, ecosystems)
-    # Closed alerts have no next action or text to search, so the trend must
-    # ignore those filters.
+    # Closed alerts lack the data for the other filters, see `trend_ignores`.
     trend_open = filter_alerts(alerts, params)
     found = filter_by_search(trend_open, params.search)
-    shown = sort_alerts(
-        filter_by_action(found, params.action), params.sort, params.desc
-    )
+    matching = filter_by_action(found, params.action)
+    if params.new_only:
+        matching = new_alerts(matching, seen)
+    shown = sort_alerts(matching, params.sort, params.desc)
     return {
         "alerts": shown,
         "params": params,
         "max_search": MAX_SEARCH,
+        "seen_at": seen.at.astimezone(UTC),
+        "new_count": lambda some: len(new_alerts(some, seen)),
+        "new_total": len(new_alerts(alerts, seen)),
+        "gone_total": gone_count(snapshot.results, seen),
+        "new_href": new_href,
+        "seen_href": seen_href(params, snapshot.fetched_at),
+        "trend_ignores": trend_ignores(params),
         "repos": repos,
         "ecosystems": ecosystems,
         "coverage": cov,
@@ -200,6 +219,7 @@ def _index_context(
                 params.ecosystem,
                 params.action,
                 params.search,
+                params.new_only,
                 not params.show_dev,
                 not params.show_transitive,
             )
@@ -329,18 +349,19 @@ def _add_page_routes(
     settings: Settings,
     templates: Jinja2Templates,
     clock: Callable[[], datetime],
-    first_load_wait: float,
 ) -> None:
     @app.get("/")
     async def index(request: Request) -> Response:
         try:
-            snapshot = await _first_snapshot(app.state.cache, first_load_wait)
+            snapshot = await _first_snapshot(app.state.cache, settings.first_load_wait)
         except (FetchError, RefreshCancelled) as failure:
             return _failure_page(templates, request, failure)
         if snapshot is None:
             return templates.TemplateResponse(request, "loading.html", {})
         cache = app.state.cache
-        context = _index_context(snapshot, request, clock()) | {
+        context = _index_context(
+            snapshot, request, clock(), app.state.seen.since(snapshot)
+        ) | {
             "refreshing": cache.state == "running",
             "refresh_error": cache.message if cache.state == "error" else "",
         }
@@ -360,6 +381,23 @@ def _add_page_routes(
         except RefreshCancelled:
             pass  # cancelled by the user: just go back to the page
         return RedirectResponse("/", status_code=HTTPStatus.SEE_OTHER)
+
+
+def _add_seen_route(app: FastAPI, settings: Settings) -> None:
+    @app.post("/seen")
+    async def seen(request: Request) -> Response:
+        if not is_same_origin(request, settings):
+            log.warning("Rejected cross-origin POST %r", request.url.path)
+            return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
+        snapshot = app.state.cache.snapshot
+        if snapshot is None:
+            return RedirectResponse("/", status_code=HTTPStatus.SEE_OTHER)
+        # Newer data may have arrived that the user has not looked at yet.
+        if request.query_params.get("at") == snapshot.fetched_at.isoformat():
+            app.state.seen.mark(snapshot)
+        params = parse_view_params(request.query_params, *_known_values(snapshot))
+        view = to_query(replace(params, new_only=False))
+        return RedirectResponse(f"{view}#changes", status_code=HTTPStatus.SEE_OTHER)
 
 
 _LOGGED_KEY = "dependaboard.logged"
@@ -385,8 +423,8 @@ def create_app(
     settings: Settings,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     progress: Progress | None = None,
-    first_load_wait: float = FIRST_LOAD_WAIT_SECONDS,
     store: SnapshotStore | None = None,
+    seen: SeenStore | None = None,
 ) -> FastAPI:
     cache = SnapshotCache(fetcher, progress, clock, store=store)
 
@@ -397,6 +435,7 @@ def create_app(
 
     app = _App(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.cache = cache
+    app.state.seen = seen or SeenStore(None)
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     env = Environment(
@@ -404,7 +443,8 @@ def create_app(
     )
     templates = Jinja2Templates(env=env)
 
-    _add_page_routes(app, settings, templates, clock, first_load_wait)
+    _add_page_routes(app, settings, templates, clock)
+    _add_seen_route(app, settings)
     _add_progress_routes(app, settings)
 
     @app.exception_handler(Exception)
