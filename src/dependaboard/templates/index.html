@@ -283,7 +283,7 @@
                 <td>{{ a.manifest_path }}</td>
                 <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
                 <td>{% set label = action_label(next_action(a)) %}{% if a.pr_url %}<a href="{{ a.pr_url }}" target="_blank" rel="noopener noreferrer" aria-label="{{ label }}: Dependabot pull request for {{ a.package }} in {{ a.repo }}">{{ label }}</a>{% else %}{{ label }}{% endif %}</td>
-                <td>{% if a.html_url %}<a href="{{ a.html_url }}" rel="noopener noreferrer" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View on GitHub</a>{% else %}—{% endif %}</td>
+                <td>{% if a.html_url %}<a href="{{ a.html_url }}" rel="noopener noreferrer" title="View on GitHub" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View</a>{% else %}—{% endif %}</td>
               </tr>
               {% endfor %}
             </tbody>
@@ -310,7 +310,6 @@
       <th scope="col">Summary</th>
       <th scope="col">Patched in</th>
       <th scope="col">Fix</th>
-      <th scope="col">Checks</th>
       {{ sort_th("age", "Age (days)") }}
       {{ sort_th("epss", "EPSS") }}
       <th scope="col">Alert</th>
@@ -318,13 +317,13 @@
   </thead>
   {% for dev, section in dev_sections(alerts) %}
   <tbody>
-    {% if dev %}{{ dev_splitter(section|length, 12) }}{% endif %}
+    {% if dev %}{{ dev_splitter(section|length, 11) }}{% endif %}
     {% for a in section %}
     <tr>
       <td><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
       <td>{{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</td>
       <td>{{ a.repo }}</td>
-      <td class="pkg">{{ a.package }}{% if new_count([a]) %} <span class="tag tag-new">new</span>{% endif %}{% if a.scope == "development" %} <span class="tag">dev</span>{% endif %}{% if a.relationship == "transitive" %} <span class="tag">transitive</span>{% endif %}</td>
+      <td class="pkg">{{ a.package }}{% if new_count([a]) %} <span class="tag tag-new">new</span>{% endif %}{% if a.relationship == "transitive" %} <span class="tag">transitive</span>{% endif %}</td>
       <td>{{ a.ecosystem }}</td>
       <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
       <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
@@ -340,8 +339,6 @@
         {%- elif a.fix_status.value == "unknown" %}
         <span class="fix-unknown" title="Fix status unavailable"><span aria-hidden="true">?</span><span class="visually-hidden">Fix status unavailable</span></span>
         {%- endif %}
-      </td>
-      <td>
         {%- if a.pr_checks %}{% set checks = checks_view(a.pr_checks) %}
         <span class="{{ checks[1] }}">{{ checks[0] }}</span>
         {%- endif %}
@@ -350,7 +347,7 @@
       <td>{{ ("%.2f"|format(a.epss) ~ "%") if a.epss is not none else "—" }}</td>
       <td>
         {% if a.html_url %}
-        <a href="{{ a.html_url }}" rel="noopener noreferrer" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View on GitHub</a>
+        <a href="{{ a.html_url }}" rel="noopener noreferrer" title="View on GitHub" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View</a>
         {% else %}
         —
         {% endif %}

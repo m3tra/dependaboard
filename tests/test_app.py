@@ -1681,9 +1681,10 @@ def test_hostile_fix_title_is_escaped() -> None:
     assert "&#34;&gt;&lt;script&gt;" in body
 
 
-def test_risk_tags_shown_only_for_dev_and_transitive() -> None:
+def test_tag_shown_only_for_transitive() -> None:
+    """The splitter already marks dev dependencies."""
     both = _page(make_alert(scope="development", relationship="transitive"))
-    assert '<span class="tag">dev</span>' in both
+    assert ">dev</span>" not in both
     assert '<span class="tag">transitive</span>' in both
     plain = _page(make_alert(scope="runtime", relationship="direct"))
     assert 'class="tag"' not in plain
@@ -2429,20 +2430,24 @@ def test_archived_repos_left_out_of_warnings() -> None:
         (PrChecks.BLOCKED, "Blocked", "checks-warn"),
     ],
 )
-def test_checks_column_shows_pr_state(checks, label, css) -> None:
+def test_fix_column_shows_pr_state(checks, label, css) -> None:
     alert = make_alert(pr_url="https://github.com/me/app/pull/9", pr_checks=checks)
     body = _page(alert)
-    assert ">Checks</th>" in body
-    assert f'<span class="{css}">{label}</span>' in body
+    assert ">Checks</th>" not in body
+    # Icon and state share one cell.
+    assert re.search(
+        rf'<td>\s*<a class="fix-pr"(?:(?!</td>).)*<span class="{css}">{label}</span>',
+        body,
+        flags=re.S,
+    )
 
 
-def test_checks_column_empty_without_open_pr() -> None:
+def test_fix_column_has_no_pr_state_without_open_pr() -> None:
     body = _page(make_alert())
-    assert ">Checks</th>" in body
     assert 'class="checks-' not in body
 
 
-def test_checks_column_says_missing_permission() -> None:
+def test_fix_column_says_missing_permission() -> None:
     alert = make_alert(
         pr_url="https://github.com/me/app/pull/9", pr_checks=PrChecks.NO_ACCESS
     )

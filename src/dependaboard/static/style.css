@@ -349,7 +349,7 @@ button:hover {
 
 .table th,
 .table td {
-  padding: 0.45rem 0.75rem;
+  padding: 0.45rem 0.5rem;
   text-align: left;
   white-space: nowrap;
   border-bottom: 1px solid var(--border);
@@ -426,8 +426,11 @@ th[aria-sort="descending"] .sort::after {
   font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
 }
 
-.summary {
-  max-width: 24rem;
+/* Takes the width the other columns leave, and is cut short first. */
+.table .summary {
+  width: 100%;
+  min-width: 12rem;
+  max-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -454,7 +457,9 @@ th[aria-sort="descending"] .sort::after {
 }
 
 .fix-pr {
-  display: flex;
+  display: inline-block;
+  margin-right: 0.25rem;
+  vertical-align: middle;
   color: var(--pr-open);
 }
 
@@ -713,10 +718,6 @@ th[aria-sort="descending"] .sort::after {
 @media (max-width: 480px) {
   body {
     padding: 0 0.75rem 1.5rem;
-  }
-
-  .summary {
-    max-width: 14rem;
   }
 }
 
