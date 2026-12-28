@@ -439,6 +439,16 @@ th[aria-sort="descending"] .sort::after {
   font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
 }
 
+/* As wide as its text up to a limit, then wraps; a long name would otherwise
+   make the table scroll sideways. */
+.pkg-text {
+  display: inline-block;
+  width: max-content;
+  max-width: 12.75rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Takes the width the other columns leave, and is cut short first. */
 .table .summary {
   width: 100%;

@@ -265,7 +265,7 @@
   <tbody>
     <tr class="group-row">
       <td class="severity"><span class="badge sev-{{ g.severity.value }}">{{ g.severity.value|capitalize }}</span></td>
-      <td class="pkg">{{ g.package }} <span class="tag">{{ eco(g.ecosystem) }}</span>{% set fresh = new_count(g.alerts) %}{% if fresh %} <span class="tag tag-new">{{ fresh }} new</span>{% endif %}</td>
+      <td class="pkg"><span class="pkg-text">{{ g.package }} <span class="tag">{{ eco(g.ecosystem) }}</span>{% set fresh = new_count(g.alerts) %}{% if fresh %} <span class="tag tag-new">{{ fresh }} new</span>{% endif %}</span></td>
       <td>{{ g.alerts|length }}</td>
       <td>{{ g.repo_count }}</td>
       <td class="group-text">{{ g.patched_versions|join(", ") if g.patched_versions else "no fix" }}</td>
@@ -338,7 +338,7 @@
       <td class="severity"><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
       <td>{{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</td>
       <td>{{ repo_link(a.repo) }}</td>
-      <td class="pkg">{{ a.package }}{% if new_count([a]) %} <span class="tag tag-new">new</span>{% endif %}{% if a.relationship == "transitive" %} <span class="tag">transitive</span>{% endif %}</td>
+      <td class="pkg"><span class="pkg-text">{{ a.package }}{% if new_count([a]) %} <span class="tag tag-new">new</span>{% endif %}{% if a.relationship == "transitive" %} <span class="tag">transitive</span>{% endif %}</span></td>
       <td>{{ eco(a.ecosystem) }}</td>
       <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
       <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
@@ -400,7 +400,7 @@
     <tbody>
       {% for use in sbom.rows %}
       <tr>
-        <td class="pkg">{{ use.name }} <span class="tag">{{ eco(use.ecosystem) }}</span></td>
+        <td class="pkg"><span class="pkg-text">{{ use.name }} <span class="tag">{{ eco(use.ecosystem) }}</span></span></td>
         <td>{{ repo_link(use.repo) }}</td>
         <td class="group-text">{{ use.versions|join(", ") if use.versions else "unknown" }}</td>
         <td>{{ use.alert_count if use.alert_count else "none" }}</td>

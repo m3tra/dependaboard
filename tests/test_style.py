@@ -6,6 +6,9 @@ import pytest
 import dependaboard
 
 CSS = (Path(dependaboard.__file__).parent / "static" / "style.css").read_text("utf-8")
+TEMPLATE = (Path(dependaboard.__file__).parent / "templates" / "index.html").read_text(
+    "utf-8"
+)
 TOKENS = [
     "--bg",
     "--panel",
@@ -307,3 +310,15 @@ def test_severity_column_is_centered() -> None:
     rule = re.search(r"\.table \.severity \{([^}]*)\}", CSS)
     assert rule
     assert "text-align: center" in rule.group(1)
+
+
+def test_long_package_names_wrap_instead_of_widening_the_table() -> None:
+    rule = _rule(".pkg-text")
+    assert "width: max-content" in rule
+    assert "max-width:" in rule
+    assert "white-space: normal" in rule
+    assert "overflow-wrap: anywhere" in rule
+    cells = re.findall(r'<td class="pkg">(.*)</td>', TEMPLATE)
+    assert len(cells) == 3
+    for cell in cells:
+        assert cell.startswith('<span class="pkg-text">')
