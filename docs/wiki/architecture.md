@@ -18,6 +18,7 @@
 | `sbom_fetch.py` | Fetch SBOM reports; downloads use a client without the token |
 | `sbom_cache.py` | `SbomCache`: background loading, 24 h expiry, hourly retry |
 | `seen.py` | Pure logic for new and gone alerts since the last mark |
+| `fix_command.py` | Pure logic for the command behind the "Copy fix" button |
 | `mcp_server.py` | `create_mcp_server`: read-only MCP tools ([MCP server](mcp-server.md)) |
 | `app.py` | `create_app`, CSRF check, middleware, routes |
 | `templates/`, `static/` | `index.html`, `error.html`, `base.html`; `style.css`, `charts.js`, `filters.js`, `refresh.js`, vendored Chart.js |
@@ -80,6 +81,8 @@ The search box sends `?q=...`. `view.filter_by_search` keeps alerts whose packag
 A search also lists matching packages from the repos' SBOMs below the alerts, with or without an alert, and says which SBOMs are missing ([ADR 0020](../adr/0020-sbom-search.md)).
 
 A line above the view chips counts new and gone alerts since the user last pressed **Mark as seen** (`POST /seen`), new alerts carry a `new` tag, and the **New** chip (`?new=1`) shows only those. The first page view marks everything as seen. The counts cover all open alerts, not just the filtered ones ([ADR 0019](../adr/0019-seen-alerts.md)).
+
+An alert with a patched version, no open pull request and an npm or uv lock file has a "Copy fix" button in both views. `static/copy.js` copies the command, or shows it in a prompt when the clipboard is not available ([ADR 0022](../adr/0022-fix-command.md)).
 
 The Summary column takes whatever width the other columns leave and is cut short first, so the table fits without sideways scrolling on desktop widths unless other cells are very long.
 

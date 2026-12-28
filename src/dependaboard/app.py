@@ -30,6 +30,7 @@ from dependaboard.cache import (
     SnapshotCache,
     traceback_logged,
 )
+from dependaboard.fix_command import fix_command
 from dependaboard.github import Fetcher, FetchError, Progress
 from dependaboard.models import RepoStatus, Snapshot, safe_repo_settings_url
 from dependaboard.sbom import search_sboms
@@ -205,6 +206,7 @@ def _index_context(
         "action_counts": action_counts(alerts),
         "action_href": action_href,
         "dev_sections": dev_sections,
+        "fix_command": fix_command,
         "action_label": action_label,
         "action_phrase": action_phrase,
         "next_action": next_action,

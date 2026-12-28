@@ -17,6 +17,9 @@
 {% set key = sort_keys|selectattr("value", "equalto", name)|first %}
 <th scope="col"{% if params.sort == key %} aria-sort="{{ 'descending' if params.desc else 'ascending' }}"{% endif %}><a class="sort" href="{{ sort_href(params, key) }}">{{ label }}</a></th>
 {% endmacro %}
+{% macro copy_fix(a) %}
+{% set command = fix_command(a) %}{% if command %} <button type="button" class="copy-fix" data-command="{{ command }}" title="Run in the repository folder: {{ command }}"><span class="copy-label" aria-live="polite">Copy fix</span><span class="visually-hidden"> command for {{ a.package }} in {{ a.repo }}</span></button>{% endif %}
+{% endmacro %}
 {% macro dev_splitter(count, columns) %}
 <tr class="split-row"><th scope="rowgroup" colspan="{{ columns }}">Development dependencies ({{ count }})</th></tr>
 {% endmacro %}
@@ -282,7 +285,7 @@
                 <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
                 <td>{{ a.manifest_path }}</td>
                 <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
-                <td>{% set label = action_label(next_action(a)) %}{% if a.pr_url %}<a href="{{ a.pr_url }}" target="_blank" rel="noopener noreferrer" aria-label="{{ label }}: Dependabot pull request for {{ a.package }} in {{ a.repo }}">{{ label }}</a>{% else %}{{ label }}{% endif %}</td>
+                <td>{% set label = action_label(next_action(a)) %}{% if a.pr_url %}<a href="{{ a.pr_url }}" target="_blank" rel="noopener noreferrer" aria-label="{{ label }}: Dependabot pull request for {{ a.package }} in {{ a.repo }}">{{ label }}</a>{% else %}{{ label }}{% endif %}{{ copy_fix(a) }}</td>
                 <td>{% if a.html_url %}<a href="{{ a.html_url }}" rel="noopener noreferrer" title="View on GitHub" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View</a>{% else %}—{% endif %}</td>
               </tr>
               {% endfor %}
@@ -342,6 +345,7 @@
         {%- if a.pr_checks %}{% set checks = checks_view(a.pr_checks) %}
         <span class="{{ checks[1] }}">{{ checks[0] }}</span>
         {%- endif %}
+        {{ copy_fix(a) }}
       </td>
       <td>{{ age_days(a, now) }}</td>
       <td>{{ ("%.2f"|format(a.epss) ~ "%") if a.epss is not none else "—" }}</td>
@@ -448,5 +452,6 @@
 <script src="/static/vendor/chart.umd.min.js" defer></script>
 <script src="/static/charts.js" defer></script>
 <script src="/static/filters.js" defer></script>
+<script src="/static/copy.js" defer></script>
 <script src="/static/refresh.js" defer></script>
 {% endblock %}

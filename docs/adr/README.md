@@ -45,3 +45,4 @@ Trade-offs, follow-ups.
 | [0019](0019-seen-alerts.md) | New alerts since the last "Mark as seen" | Accepted |
 | [0020](0020-sbom-search.md) | Search packages in SBOMs | Accepted |
 | [0021](0021-filter-history.md) | Filter changes in the browser history | Accepted |
+| [0022](0022-fix-command.md) | Copyable fix command | Accepted |

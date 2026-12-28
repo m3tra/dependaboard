@@ -472,6 +472,11 @@ th[aria-sort="descending"] .sort::after {
   font-weight: 700;
 }
 
+.copy-fix {
+  padding: 0 0.4rem;
+  font-size: 0.8rem;
+}
+
 .fix-unknown {
   color: var(--muted);
 }

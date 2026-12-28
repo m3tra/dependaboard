@@ -2456,6 +2456,24 @@ def test_fix_column_says_missing_permission() -> None:
     assert 'class="fix-pr"' in body
 
 
+@pytest.mark.parametrize("group", ["alerts", "package"])
+def test_alert_without_pr_offers_its_fix_command(group: str) -> None:
+    alert = make_alert(
+        package="lodash", manifest_path="package-lock.json", patched_version="4.17.21"
+    )
+    body = build_client(snapshot_with(alert))[0].get(f"/?group={group}").text
+    assert body.count('class="copy-fix"') == 1
+    assert 'data-command="npm update &#34;lodash&#34;"' in body
+    assert '<script src="/static/copy.js" defer></script>' in body
+
+
+@pytest.mark.parametrize("group", ["alerts", "package"])
+def test_no_copy_button_without_a_known_command(group: str) -> None:
+    alert = make_alert(manifest_path="requirements.txt", patched_version="1.2.3")
+    body = build_client(snapshot_with(alert))[0].get(f"/?group={group}").text
+    assert "copy-fix" not in body
+
+
 def _action_client() -> TestClient:
     """One failed fix (high), one alert without a PR (low)."""
     alerts = (
