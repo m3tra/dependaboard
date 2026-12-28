@@ -1,19 +1,81 @@
-"""The shell command that updates an alert's package, for the user to copy.
+"""What the user can copy to fix an alert: a shell command, or the fixed version.
 
 Names, versions and paths come from GitHub and end up in a terminal, so each must
-match a strict pattern; otherwise there is no command.
+match a strict pattern; otherwise there is nothing to copy.
 """
 
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from dependaboard.models import Alert
 
-_NPM_LOCK = "package-lock.json"
-_UV_LOCK = "uv.lock"
-_PACKAGE = re.compile(r"(?:@[A-Za-z0-9][\w.-]*/)?[A-Za-z0-9][\w.-]*", re.ASCII)
+# Every name starts with a letter or digit, so none is an option, "." or "..".
+_NAME = r"[A-Za-z0-9][\w.-]*"
+_PLAIN = re.compile(_NAME, re.ASCII)
+_NPM = re.compile(rf"(?:@{_NAME}/)?{_NAME}", re.ASCII)
+_SLASHED = re.compile(rf"{_NAME}(?:/{_NAME})+", re.ASCII)
+# Starts with a host, unlike Go's own "stdlib", which `go get` cannot update.
+_HOSTED = re.compile(
+    r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:/[A-Za-z0-9][\w.~-]*)+", re.ASCII
+)
+_MAVEN = re.compile(rf"{_NAME}:{_NAME}", re.ASCII)
 _VERSION = re.compile(r"[0-9][\w.+-]*", re.ASCII)
 # No segment starts with "-" (an option) or is "." or "..".
-_FOLDER = re.compile(r"(?!-|\.{1,2}(?:/|$))[\w.@+-]+", re.ASCII)
+_PATH_PART = re.compile(r"(?!-|\.{1,2}(?:/|$))[\w.@+-]+", re.ASCII)
+_REQUIREMENTS = re.compile(
+    r"(?:.*/)?(?:[^/]*requirements[^/]*|requirements/[^/]+)\.txt", re.ASCII
+)
+
+# Ecosystem: its package names, and the text between a name and a version.
+_ECOSYSTEMS = {
+    "actions": (_SLASHED, "@v"),
+    "composer": (_SLASHED, ":"),
+    "erlang": (_PLAIN, "@"),
+    "go": (_HOSTED, "@v"),
+    "maven": (_MAVEN, ":"),
+    "npm": (_NPM, "@"),
+    "nuget": (_PLAIN, "@"),
+    "pip": (_PLAIN, "=="),
+    "pub": (_PLAIN, ":"),
+    "rubygems": (_PLAIN, ":"),
+    "rust": (_PLAIN, "@"),
+    "swift": (_HOSTED, "@"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _Fix:
+    """An alert's checked, safe text."""
+
+    package: str
+    version: str
+    path: str
+    relationship: str | None
+    scope: str | None
+
+    @property
+    def folder(self) -> str:
+        return self.path.rpartition("/")[0]
+
+    @property
+    def direct(self) -> bool:
+        return self.relationship == "direct"
+
+    @property
+    def pinned(self) -> str:
+        """The package with its version when direct.
+
+        Naming a version of a transitive package would add it to the manifest.
+        """
+        return f"{self.package}@{self.version}" if self.direct else self.package
+
+    def option(self, name: str) -> str:
+        return f' {name} "{self.folder}"' if self.folder else ""
+
+    def in_folder(self, command: str) -> str:
+        """For tools without a folder option. `;` works in bash and PowerShell."""
+        return f'cd "{self.folder}"; {command}' if self.folder else command
 
 
 def fix_command(alert: Alert) -> str | None:
@@ -21,32 +83,182 @@ def fix_command(alert: Alert) -> str | None:
 
     An alert with an open pull request has no command: merging is the fix.
     """
-    version = alert.patched_version
-    if alert.pr_url or version is None or not _VERSION.fullmatch(version):
+    if _checked_package(alert) is None or not _is_safe_path(alert.manifest_path):
         return None
-    if not _PACKAGE.fullmatch(alert.package):
+    build = _builder(alert.manifest_path)
+    if build is None:
         return None
-    folder, _, manifest = alert.manifest_path.rpartition("/")
-    if "/" in alert.manifest_path and not _is_safe_folder(folder):
-        return None
-    if manifest == _NPM_LOCK:
-        return _npm(alert, version) + _option("--prefix", folder)
-    if manifest == _UV_LOCK:
-        command = f'uv lock --upgrade-package "{alert.package}"'
-        return command + _option("--directory", folder)
-    return None
+    return build(
+        _Fix(
+            package=alert.package,
+            version=_version(alert),
+            path=alert.manifest_path,
+            relationship=alert.relationship,
+            scope=alert.scope,
+        )
+    )
 
 
-def _npm(alert: Alert, version: str) -> str:
+def fix_version(alert: Alert) -> str | None:
+    """The package and its fixed version, to edit a file by hand.
+
+    Only where there is no command, or where the command may not be wanted.
+    """
+    separator = _checked_package(alert)
+    if separator is None:
+        return None
+    if fix_command(alert) and not _is_requirements(alert.manifest_path):
+        return None
+    return f"{alert.package}{separator}{_version(alert)}"
+
+
+def fix_note(alert: Alert) -> str:
+    """What to know before running the command, or an empty string."""
+    if _is_requirements(alert.manifest_path):
+        return (
+            "Moves to the latest version, which can be a new major one, and does"
+            " not update hashes. Needs uv."
+        )
+    is_yarn = alert.manifest_path.rpartition("/")[2] == "yarn.lock"
+    if is_yarn and alert.relationship != "direct":
+        return "Needs Yarn 2 or later; Yarn 1 cannot update a transitive package."
+    return ""
+
+
+def _checked_package(alert: Alert) -> str | None:
+    """The version separator, or None when there is no fix or it has unsafe text."""
+    if alert.pr_url or alert.ecosystem not in _ECOSYSTEMS:
+        return None
+    name, separator = _ECOSYSTEMS[alert.ecosystem]
+    if not name.fullmatch(alert.package) or not _VERSION.fullmatch(_version(alert)):
+        return None
+    return separator
+
+
+def _version(alert: Alert) -> str:
+    return (alert.patched_version or "").removeprefix("v")
+
+
+def _is_safe_path(path: str) -> bool:
+    return all(_PATH_PART.fullmatch(part) for part in path.split("/"))
+
+
+def _is_requirements(path: str) -> bool:
+    return _REQUIREMENTS.fullmatch(path) is not None
+
+
+def _builder(path: str) -> Callable[[_Fix], str | None] | None:
+    if _is_requirements(path):
+        return _pur
+    manifest = path.rpartition("/")[2]
+    if manifest.endswith((".csproj", ".fsproj", ".vbproj")):
+        return _dotnet
+    return _BUILDERS.get(manifest)
+
+
+def _npm(fix: _Fix) -> str:
     # `npm install` would add a transitive package to package.json.
-    if alert.relationship == "direct":
-        return f'npm install "{alert.package}@{version}"'
-    return f'npm update "{alert.package}"'
+    verb = "install" if fix.direct else "update"
+    return f'npm {verb} "{fix.pinned}"' + fix.option("--prefix")
 
 
-def _is_safe_folder(folder: str) -> bool:
-    return all(_FOLDER.fullmatch(part) for part in folder.split("/"))
+def _yarn(fix: _Fix) -> str:
+    # `add` works in every Yarn version and keeps a dev dependency one.
+    verb = "add" if fix.direct else "up -R"
+    return f'yarn{fix.option("--cwd")} {verb} "{fix.pinned}"'
 
 
-def _option(name: str, folder: str) -> str:
-    return f' {name} "{folder}"' if folder else ""
+def _pnpm(fix: _Fix) -> str:
+    return f'pnpm update "{fix.pinned}"' + fix.option("--dir")
+
+
+def _deno(fix: _Fix) -> str | None:
+    # Deno does nothing for a transitive package.
+    return fix.in_folder(f'deno update "{fix.pinned}"') if fix.direct else None
+
+
+def _uv(fix: _Fix) -> str:
+    return f'uv lock --upgrade-package "{fix.package}"' + fix.option("--directory")
+
+
+def _poetry(fix: _Fix) -> str:
+    return f'poetry update "{fix.package}"' + fix.option("--directory")
+
+
+def _pipenv(fix: _Fix) -> str:
+    # Without --lock-only, a transitive package is added to the Pipfile.
+    dev = "--dev " if fix.scope == "development" else ""
+    return fix.in_folder(f'pipenv upgrade {dev}--lock-only "{fix.package}"')
+
+
+def _pur(fix: _Fix) -> str:
+    return f'uvx pur -r "{fix.path}" --only "{fix.package}"'
+
+
+def _cargo(fix: _Fix) -> str:
+    command = f'cargo update "{fix.package}" --precise "{fix.version}"'
+    if not fix.folder:
+        return command
+    return f'{command} --manifest-path "{fix.folder}/Cargo.toml"'
+
+
+def _go(fix: _Fix) -> str:
+    return f'go{fix.option("-C")} get "{fix.package}@v{fix.version}"'
+
+
+def _composer(fix: _Fix) -> str:
+    return f'composer update "{fix.package}"' + fix.option("--working-dir")
+
+
+def _bundler(fix: _Fix) -> str:
+    return fix.in_folder(f'bundle update "{fix.package}" --conservative')
+
+
+def _dotnet(fix: _Fix) -> str | None:
+    if fix.relationship == "transitive":
+        return None
+    return f'dotnet add "{fix.path}" package "{fix.package}" --version "{fix.version}"'
+
+
+def _maven(fix: _Fix) -> str | None:
+    # Does nothing for a transitive package.
+    if fix.relationship == "transitive":
+        return None
+    return (
+        f'mvn versions:use-dep-version -f "{fix.path}" "-Dincludes={fix.package}"'
+        f' "-DdepVersion={fix.version}" "-DprocessProperties=true"'
+        ' "-DgenerateBackupPoms=false"'
+    )
+
+
+def _dart(fix: _Fix) -> str:
+    return f'dart pub upgrade "{fix.package}"' + fix.option("--directory")
+
+
+def _swift(fix: _Fix) -> str:
+    # SwiftPM ignores the full URL; its name for a package is the last part.
+    name = fix.package.rpartition("/")[2].removesuffix(".git").lower()
+    return f'swift package{fix.option("--package-path")} update "{name}"'
+
+
+def _mix(fix: _Fix) -> str:
+    return fix.in_folder(f'mix deps.update "{fix.package}"')
+
+
+_BUILDERS: dict[str, Callable[[_Fix], str | None]] = {
+    "Cargo.lock": _cargo,
+    "Gemfile.lock": _bundler,
+    "Package.resolved": _swift,
+    "Pipfile.lock": _pipenv,
+    "composer.lock": _composer,
+    "deno.lock": _deno,
+    "go.mod": _go,
+    "mix.lock": _mix,
+    "package-lock.json": _npm,
+    "pnpm-lock.yaml": _pnpm,
+    "poetry.lock": _poetry,
+    "pom.xml": _maven,
+    "pubspec.lock": _dart,
+    "uv.lock": _uv,
+    "yarn.lock": _yarn,
+}

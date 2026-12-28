@@ -46,3 +46,4 @@ Trade-offs, follow-ups.
 | [0020](0020-sbom-search.md) | Search packages in SBOMs | Accepted |
 | [0021](0021-filter-history.md) | Filter changes in the browser history | Accepted |
 | [0022](0022-fix-command.md) | Copyable fix command | Accepted |
+| [0023](0023-fix-commands-for-every-ecosystem.md) | Fix commands for every Dependabot ecosystem | Accepted |

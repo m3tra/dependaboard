@@ -537,6 +537,13 @@ th[aria-sort="descending"] .sort::after {
   font-weight: 700;
 }
 
+/* Stacked, so that two buttons do not widen the table. */
+.copy-group {
+  display: inline-grid;
+  gap: 0.25rem;
+  vertical-align: middle;
+}
+
 .copy-fix {
   padding: 0 0.4rem;
   font-size: 0.8rem;

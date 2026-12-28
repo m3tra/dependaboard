@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from dependaboard.fix_command import fix_command
+from dependaboard.fix_command import fix_command, fix_note, fix_version
 from dependaboard.models import Alert, Severity
 
 
@@ -60,8 +60,8 @@ def test_command_runs_from_the_repository_root(changes, command) -> None:
     [
         {"patched_version": None},
         {"pr_url": "https://github.com/me/app/pull/9"},
-        {"manifest_path": "requirements.txt"},
-        {"manifest_path": "yarn.lock"},
+        {"manifest_path": "package.json"},
+        {"manifest_path": "build.gradle"},
         {"manifest_path": ""},
     ],
 )
@@ -79,3 +79,349 @@ def test_text_that_could_change_the_command_is_refused(field: str, bad: str) -> 
 @pytest.mark.parametrize("path", ["../x", "a/../b", "/etc", "a//b", "."])
 def test_folder_outside_the_repository_is_refused(path: str) -> None:
     assert fix_command(_alert(manifest_path=f"{path}/package-lock.json")) is None
+
+
+# Columns: see _case_fields; the last one is the expected command.
+OTHER_TOOLS = [
+    ("npm", "yarn.lock", "ms", "2.1.3", "direct", None, 'yarn add "ms@2.1.3"'),
+    ("npm", "yarn.lock", "@a/b", "2.1.3", None, None, 'yarn up -R "@a/b"'),
+    (
+        "npm",
+        "web/yarn.lock",
+        "ms",
+        "2.1.3",
+        "direct",
+        None,
+        'yarn --cwd "web" add "ms@2.1.3"',
+    ),
+    (
+        "npm",
+        "web/yarn.lock",
+        "ms",
+        "2.1.3",
+        "transitive",
+        None,
+        'yarn --cwd "web" up -R "ms"',
+    ),
+    ("npm", "pnpm-lock.yaml", "ms", "2.1.3", None, None, 'pnpm update "ms"'),
+    (
+        "npm",
+        "web/pnpm-lock.yaml",
+        "ms",
+        "2.1.3",
+        "direct",
+        None,
+        'pnpm update "ms@2.1.3" --dir "web"',
+    ),
+    (
+        "npm",
+        "web/deno.lock",
+        "ms",
+        "2.1.3",
+        "direct",
+        None,
+        'cd "web"; deno update "ms@2.1.3"',
+    ),
+    ("npm", "deno.lock", "ms", "2.1.3", "direct", None, 'deno update "ms@2.1.3"'),
+    ("npm", "deno.lock", "ms", "2.1.3", "transitive", None, None),
+    ("npm", "deno.lock", "ms", "2.1.3", None, None, None),
+    (
+        "pip",
+        "api/poetry.lock",
+        "jinja2",
+        "3.1.6",
+        None,
+        None,
+        'poetry update "jinja2" --directory "api"',
+    ),
+    (
+        "pip",
+        "Pipfile.lock",
+        "jinja2",
+        "3.1.6",
+        None,
+        "runtime",
+        'pipenv upgrade --lock-only "jinja2"',
+    ),
+    (
+        "pip",
+        "api/Pipfile.lock",
+        "jinja2",
+        "3.1.6",
+        None,
+        "development",
+        'cd "api"; pipenv upgrade --dev --lock-only "jinja2"',
+    ),
+    (
+        "pip",
+        "requirements.txt",
+        "jinja2",
+        "3.1.6",
+        None,
+        None,
+        'uvx pur -r "requirements.txt" --only "jinja2"',
+    ),
+    (
+        "pip",
+        "api/requirements-dev.txt",
+        "jinja2",
+        "3.1.6",
+        None,
+        None,
+        'uvx pur -r "api/requirements-dev.txt" --only "jinja2"',
+    ),
+    (
+        "pip",
+        "api/requirements/dev.txt",
+        "jinja2",
+        "3.1.6",
+        None,
+        None,
+        'uvx pur -r "api/requirements/dev.txt" --only "jinja2"',
+    ),
+    (
+        "rust",
+        "Cargo.lock",
+        "regex",
+        "1.10.4",
+        None,
+        None,
+        'cargo update "regex" --precise "1.10.4"',
+    ),
+    (
+        "rust",
+        "api/Cargo.lock",
+        "regex",
+        "1.10.4",
+        None,
+        None,
+        'cargo update "regex" --precise "1.10.4" --manifest-path "api/Cargo.toml"',
+    ),
+    (
+        "go",
+        "go.mod",
+        "golang.org/x/net",
+        "0.17.0",
+        None,
+        None,
+        'go get "golang.org/x/net@v0.17.0"',
+    ),
+    (
+        "go",
+        "api/go.mod",
+        "golang.org/x/net",
+        "v0.17.0",
+        None,
+        None,
+        'go -C "api" get "golang.org/x/net@v0.17.0"',
+    ),
+    ("go", "go.mod", "stdlib", "1.22.1", None, None, None),
+    (
+        "composer",
+        "api/composer.lock",
+        "psr/log",
+        "3.0.2",
+        None,
+        None,
+        'composer update "psr/log" --working-dir "api"',
+    ),
+    (
+        "rubygems",
+        "Gemfile.lock",
+        "rack",
+        "3.0.1",
+        None,
+        None,
+        'bundle update "rack" --conservative',
+    ),
+    (
+        "rubygems",
+        "api/Gemfile.lock",
+        "rack",
+        "3.0.1",
+        None,
+        None,
+        'cd "api"; bundle update "rack" --conservative',
+    ),
+    *(
+        (
+            "nuget",
+            f"api/Api.{kind}",
+            "Newtonsoft.Json",
+            "13.0.1",
+            None,
+            None,
+            f'dotnet add "api/Api.{kind}" package "Newtonsoft.Json" --version "13.0.1"',
+        )
+        for kind in ("csproj", "fsproj", "vbproj")
+    ),
+    ("nuget", "A.csproj", "Newtonsoft.Json", "13.0.1", "transitive", None, None),
+    ("nuget", "My App.csproj", "Newtonsoft.Json", "13.0.1", None, None, None),
+    (
+        "maven",
+        "api/pom.xml",
+        "commons-io:commons-io",
+        "2.7",
+        "direct",
+        None,
+        'mvn versions:use-dep-version -f "api/pom.xml"'
+        ' "-Dincludes=commons-io:commons-io" "-DdepVersion=2.7"'
+        ' "-DprocessProperties=true" "-DgenerateBackupPoms=false"',
+    ),
+    ("maven", "pom.xml", "commons-io:commons-io", "2.7", "transitive", None, None),
+    (
+        "pub",
+        "app/pubspec.lock",
+        "http",
+        "1.2.0",
+        None,
+        None,
+        'dart pub upgrade "http" --directory "app"',
+    ),
+    (
+        "swift",
+        "Package.resolved",
+        "github.com/apple/swift-log",
+        "1.5.4",
+        None,
+        None,
+        'swift package update "swift-log"',
+    ),
+    (
+        "swift",
+        "ios/Package.resolved",
+        "github.com/Alamofire/Alamofire.git",
+        "5.9.0",
+        None,
+        None,
+        'swift package --package-path "ios" update "alamofire"',
+    ),
+    ("erlang", "mix.lock", "plug", "1.14.1", None, None, 'mix deps.update "plug"'),
+    (
+        "erlang",
+        "api/mix.lock",
+        "plug",
+        "1.14.1",
+        None,
+        None,
+        'cd "api"; mix deps.update "plug"',
+    ),
+]
+
+
+def _case_fields(case: tuple) -> dict[str, Any]:
+    names = (
+        "ecosystem",
+        "manifest_path",
+        "package",
+        "patched_version",
+        "relationship",
+        "scope",
+    )
+    return dict(zip(names, case[:-1], strict=True))
+
+
+@pytest.mark.parametrize("case", OTHER_TOOLS, ids=lambda c: f"{c[1]}-{c[4]}")
+def test_each_tool_gets_its_own_command(case: tuple) -> None:
+    assert fix_command(_alert(**_case_fields(case))) == case[-1]
+
+
+@pytest.mark.parametrize(
+    ("ecosystem", "package", "version", "text"),
+    [
+        ("actions", "actions/checkout", "4.2.2", "actions/checkout@v4.2.2"),
+        ("composer", "psr/log", "3.0.2", "psr/log:3.0.2"),
+        ("erlang", "plug", "1.14.1", "plug@1.14.1"),
+        ("go", "golang.org/x/net", "0.17.0", "golang.org/x/net@v0.17.0"),
+        ("maven", "a.b:c-d", "1.2.3", "a.b:c-d:1.2.3"),
+        ("npm", "@babel/core", "7.1.0", "@babel/core@7.1.0"),
+        ("nuget", "Newtonsoft.Json", "13.0.1", "Newtonsoft.Json@13.0.1"),
+        ("pip", "jinja2", "3.1.6", "jinja2==3.1.6"),
+        ("pub", "http", "1.2.0", "http:1.2.0"),
+        ("rubygems", "rack", "3.0.1", "rack:3.0.1"),
+        ("rust", "regex", "1.10.4", "regex@1.10.4"),
+        (
+            "swift",
+            "github.com/apple/swift-log",
+            "1.5.4",
+            "github.com/apple/swift-log@1.5.4",
+        ),
+    ],
+)
+def test_version_is_offered_where_there_is_no_command(
+    ecosystem: str, package: str, version: str, text: str
+) -> None:
+    alert = _alert(
+        ecosystem=ecosystem,
+        package=package,
+        patched_version=version,
+        manifest_path="my folder/other.file",
+    )
+    assert fix_command(alert) is None
+    assert fix_version(alert) == text
+
+
+def test_version_is_left_out_when_the_command_is_enough() -> None:
+    assert fix_version(_alert()) is None
+
+
+def test_requirements_file_gets_both_command_and_version() -> None:
+    alert = _alert(
+        ecosystem="pip",
+        manifest_path="requirements.txt",
+        package="jinja2",
+        patched_version="3.1.6",
+    )
+    assert fix_command(alert) is not None
+    assert fix_version(alert) == "jinja2==3.1.6"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"patched_version": None},
+        {"pr_url": "https://github.com/me/app/pull/9"},
+        {"ecosystem": "unknown"},
+        {"package": 'a"; rm -rf ~'},
+        {"package": "a\n"},
+        {"patched_version": "1; ls"},
+    ],
+)
+def test_no_version_without_a_fix_or_with_unsafe_text(changes) -> None:
+    alert = _alert(**({"manifest_path": "package.json"} | changes))
+    assert fix_version(alert) is None
+
+
+@pytest.mark.parametrize(
+    "case", [c for c in OTHER_TOOLS if c[-1]], ids=lambda c: f"{c[1]}-{c[4]}"
+)
+@pytest.mark.parametrize(
+    "bad", ['"; ls; "', "$(id)", "`id`", " x", "\n", "/../x", "%x%"]
+)
+def test_every_tool_refuses_unsafe_text(case: tuple, bad: str) -> None:
+    good = _case_fields(case)
+    for changes in (
+        {"package": good["package"] + bad},
+        {"patched_version": good["patched_version"] + bad},
+        {"manifest_path": f"a{bad}/{good['manifest_path']}"},
+    ):
+        assert fix_command(_alert(**(good | changes))) is None, changes
+
+
+@pytest.mark.parametrize(
+    ("changes", "words"),
+    [
+        ({"manifest_path": "yarn.lock"}, "Yarn 2"),
+        ({"manifest_path": "requirements.txt", "ecosystem": "pip"}, "latest version"),
+        ({"manifest_path": "requirements.txt", "ecosystem": "pip"}, "hashes"),
+    ],
+)
+def test_limits_of_a_command_are_noted(changes: dict, words: str) -> None:
+    assert words in fix_note(_alert(**changes))
+
+
+@pytest.mark.parametrize(
+    "changes", [{}, {"manifest_path": "yarn.lock", "relationship": "direct"}]
+)
+def test_other_commands_have_no_note(changes: dict) -> None:
+    assert fix_note(_alert(**changes)) == ""

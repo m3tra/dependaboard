@@ -31,6 +31,15 @@ def test_click_copies_the_command_and_says_so_for_a_moment() -> None:
     assert out["prompts"] == []
 
 
+@pytest.mark.parametrize(
+    ("scenario", "label"), [("version", "Copy version"), ("twice", "Copy fix")]
+)
+def test_button_gets_its_own_label_back(scenario: str, label: str) -> None:
+    labels = run(scenario)["labels"]
+    assert labels[0] == "Copied"
+    assert labels[-1] == label
+
+
 @pytest.mark.parametrize("scenario", ["denied", "no-clipboard"])
 def test_command_is_shown_when_it_cannot_be_copied(scenario: str) -> None:
     out = run(scenario)

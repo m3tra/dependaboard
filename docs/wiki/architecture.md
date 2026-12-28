@@ -18,7 +18,7 @@
 | `sbom_fetch.py` | Fetch SBOM reports; downloads use a client without the token |
 | `sbom_cache.py` | `SbomCache`: background loading, 24 h expiry, hourly retry |
 | `seen.py` | Pure logic for new and gone alerts since the last mark |
-| `fix_command.py` | Pure logic for the command behind the "Copy fix" button |
+| `fix_command.py` | Pure logic for the text behind the "Copy fix" and "Copy version" buttons |
 | `mcp_server.py` | `create_mcp_server`: read-only MCP tools ([MCP server](mcp-server.md)) |
 | `app.py` | `create_app`, CSRF check, middleware, routes |
 | `templates/`, `static/` | `index.html`, `error.html`, `base.html`; `style.css`, `charts.js`, `filters.js`, `refresh.js`, vendored Chart.js |
@@ -82,7 +82,7 @@ A search also lists matching packages from the repos' SBOMs below the alerts, wi
 
 A line above the view chips counts new and gone alerts since the user last pressed **Mark as seen** (`POST /seen`), new alerts carry a `new` tag, and the **New** chip (`?new=1`) shows only those. The first page view marks everything as seen. The counts cover all open alerts, not just the filtered ones ([ADR 0019](../adr/0019-seen-alerts.md)).
 
-An alert with a patched version, no open pull request and an npm or uv lock file has a "Copy fix" button in both views. `static/copy.js` copies the command, or shows it in a prompt when the clipboard is not available ([ADR 0022](../adr/0022-fix-command.md)).
+An alert with a patched version and no open pull request has a "Copy fix" button in both views when its manifest has a known update command, otherwise a "Copy version" button; requirements files have both. The tooltip shows the text and any limits. `static/copy.js` copies it, or shows it in a prompt when the clipboard is not available ([ADR 0022](../adr/0022-fix-command.md), commands per manifest in [ADR 0023](../adr/0023-fix-commands-for-every-ecosystem.md)).
 
 The Summary column takes whatever width the other columns leave and is cut short first, so the table fits without sideways scrolling on desktop widths unless other cells are very long.
 

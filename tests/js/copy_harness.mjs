@@ -1,4 +1,4 @@
-// Drives static/copy.js against a fake DOM. Usage: node copy_harness.mjs <ok|denied|no-clipboard|other>
+// Drives static/copy.js against a fake DOM. Usage: node copy_harness.mjs <ok|denied|no-clipboard|other|version|twice>
 import fs from "node:fs";
 import vm from "node:vm";
 import path from "node:path";
@@ -11,12 +11,12 @@ const log = { copied: [], prompts: [], labels: [] };
 const listeners = {};
 const timers = [];
 const label = {
-  text: "Copy fix",
+  text: scenario === "version" ? "Copy version" : "Copy fix",
   get textContent() { return this.text; },
   set textContent(value) { this.text = value; log.labels.push(value); },
 };
 const button = {
-  dataset: { command: 'npm update "lodash"' },
+  dataset: { copy: 'npm update "lodash"' },
   querySelector: () => label,
 };
 const clipboard = {
@@ -36,5 +36,9 @@ vm.runInNewContext(source, {
 });
 listeners.click({ target: { closest: () => (scenario === "other" ? null : button) } });
 await new Promise((resolve) => setImmediate(resolve));
+if (scenario === "twice") {
+  listeners.click({ target: { closest: () => button } });
+  await new Promise((resolve) => setImmediate(resolve));
+}
 timers.forEach((fn) => fn());
 console.log(JSON.stringify(log));

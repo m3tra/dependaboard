@@ -2537,7 +2537,7 @@ def test_alert_without_pr_offers_its_fix_command(group: str) -> None:
     )
     body = build_client(snapshot_with(alert))[0].get(f"/?group={group}").text
     assert body.count('class="copy-fix"') == 1
-    assert 'data-command="npm update &#34;lodash&#34;"' in body
+    assert 'data-copy="npm update &#34;lodash&#34;"' in body
     button = body.split('class="copy-fix"')[1].split("</button>")[0]
     # Outside the label, so it stays when copy.js changes the text.
     assert button.index("<svg") < button.index('class="copy-label"')
@@ -2556,8 +2556,36 @@ def test_copy_button_lines_up_with_and_without_an_icon() -> None:
 
 
 @pytest.mark.parametrize("group", ["alerts", "package"])
-def test_no_copy_button_without_a_known_command(group: str) -> None:
-    alert = make_alert(manifest_path="requirements.txt", patched_version="1.2.3")
+def test_alert_without_a_known_command_offers_its_version(group: str) -> None:
+    alert = make_alert(
+        ecosystem="npm",
+        package="lodash",
+        manifest_path="package.json",
+        patched_version="4.17.21",
+    )
+    body = build_client(snapshot_with(alert))[0].get(f"/?group={group}").text
+    assert body.count('class="copy-fix"') == 1
+    assert 'data-copy="lodash@4.17.21"' in body
+    assert '<span class="copy-label" aria-live="polite">Copy version</span>' in body
+
+
+def test_requirements_file_offers_both_and_says_what_to_check() -> None:
+    body = _page(
+        make_alert(
+            ecosystem="pip",
+            package="jinja2",
+            manifest_path="requirements.txt",
+            patched_version="3.1.6",
+        )
+    )
+    assert body.count('class="copy-fix"') == 2
+    title = body.split('data-copy="uvx pur')[1].split('title="')[1].split('"')[0]
+    assert "latest version" in title
+
+
+@pytest.mark.parametrize("group", ["alerts", "package"])
+def test_no_copy_button_without_a_fixed_version(group: str) -> None:
+    alert = make_alert(manifest_path="package-lock.json", patched_version=None)
     body = build_client(snapshot_with(alert))[0].get(f"/?group={group}").text
     assert "copy-fix" not in body
 
