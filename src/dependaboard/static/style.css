@@ -289,11 +289,20 @@ button:hover {
   transition: border-color 0.15s;
 }
 
+/* Severity chips take their colors from the badge classes (.sev-*). */
+.chip[class*="sev-"] {
+  border-color: currentcolor;
+}
+
+.chip-off {
+  color: var(--muted);
+}
+
 .chip:hover {
   border-color: var(--accent);
 }
 
-.chip[aria-current="true"] {
+.chip[aria-current="true"]:not([class*="sev-"]) {
   color: var(--accent);
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 15%, transparent);

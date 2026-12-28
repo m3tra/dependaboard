@@ -187,7 +187,7 @@
   <nav class="chips" aria-label="Filter by severity">
     <a class="chip" href="{{ severity_href(params, None) }}"{% if params.severity is none %} aria-current="true"{% endif %}>All {{ total_open }}</a>
     {% for sev, count in overall_counts.items() %}
-    <a class="chip" href="{{ severity_href(params, sev) }}"{% if params.severity == sev %} aria-current="true"{% endif %}>{{ sev.value|capitalize }} {{ count }}</a>
+    <a class="chip {{ "sev-" ~ sev.value if params.severity in (none, sev) else "chip-off" }}" href="{{ severity_href(params, sev) }}"{% if params.severity == sev %} aria-current="true"{% endif %}>{{ sev.value|capitalize }} {{ count }}</a>
     {% endfor %}
   </nav>
   <form method="get" action="/" class="filters" aria-label="Filter alerts">

@@ -611,6 +611,36 @@ def test_severity_chips_link_and_mark_active() -> None:
     assert re.search(r'<a[^>]*aria-current="true"[^>]*>\s*High', body)
 
 
+def _severity_chip_classes(query: str) -> dict[str, str]:
+    client, _ = build_client(snapshot_with(make_alert()))
+    body = client.get(f"/{query}").text
+    nav = body[body.index('aria-label="Filter by severity"') :].split("</nav>")[0]
+    chips = re.findall(r'<a class="([^"]*)"[^>]*>(\w+) \d+</a>', nav)
+    return {label: classes for classes, label in chips}
+
+
+def test_severity_chips_have_the_badge_colors() -> None:
+    assert _severity_chip_classes("") == {
+        "All": "chip",
+        "Critical": "chip sev-critical",
+        "High": "chip sev-high",
+        "Medium": "chip sev-medium",
+        "Low": "chip sev-low",
+        "Unknown": "chip sev-unknown",
+    }
+
+
+def test_choosing_a_severity_greys_out_the_others_but_not_all() -> None:
+    assert _severity_chip_classes("?severity=high") == {
+        "All": "chip",
+        "Critical": "chip chip-off",
+        "High": "chip sev-high",
+        "Medium": "chip chip-off",
+        "Low": "chip chip-off",
+        "Unknown": "chip chip-off",
+    }
+
+
 def test_tiles_use_unfiltered_totals() -> None:
     client, _ = build_client(
         snapshot_with(
