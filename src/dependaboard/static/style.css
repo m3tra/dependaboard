@@ -433,7 +433,7 @@ th[aria-sort="descending"] .sort::after {
 /* Takes the width the other columns leave, and is cut short first. */
 .table .summary {
   width: 100%;
-  min-width: 12rem;
+  min-width: 11rem;
   max-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -448,6 +448,53 @@ th[aria-sort="descending"] .sort::after {
   color: var(--muted);
   border: 1px solid var(--border);
   border-radius: 4px;
+}
+
+.logo {
+  vertical-align: -0.2em;
+}
+
+/* Only a browser that can style the list shows logos in it; others show text. */
+@supports (appearance: base-select) {
+  #ecosystem,
+  #ecosystem::picker(select) {
+    appearance: base-select;
+  }
+
+  /* Wide enough for the longest name, so a new choice moves nothing. */
+  #ecosystem {
+    min-width: 8.5rem;
+  }
+
+  #ecosystem::picker-icon {
+    font-size: 0.6rem;
+    align-self: center;
+  }
+
+  #ecosystem::picker(select) {
+    margin-top: 0.25rem;
+    padding: 0.25rem;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+
+  #ecosystem button {
+    padding: 0;
+    background: none;
+    border: 0;
+  }
+
+  #ecosystem option {
+    padding: 0.2rem 0.5rem;
+    border-radius: 4px;
+  }
+
+  #ecosystem option:hover,
+  #ecosystem option:focus-visible {
+    background: var(--border);
+  }
 }
 
 .tag-new {

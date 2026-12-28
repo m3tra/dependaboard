@@ -20,6 +20,9 @@
 {% macro repo_link(name) -%}
 {% set url = repo_url(name) %}{% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ name }}</a>{% else %}{{ name }}{% endif %}
 {%- endmacro %}
+{% macro eco(name) -%}
+{% if name in ("actions", "composer", "erlang", "go", "maven", "npm", "nuget", "pip", "pub", "rubygems", "rust", "swift") %}<svg class="logo" width="16" height="16" aria-hidden="true" focusable="false"><use href="/static/vendor/logos.svg#{{ name }}"/></svg> {% endif %}{{ name }}
+{%- endmacro %}
 {% macro copy_fix(a) %}
 {% set command = fix_command(a) %}{% if command %} <button type="button" class="copy-fix" data-command="{{ command }}" title="Run in the repository folder: {{ command }}"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path fill="currentColor" d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path fill="currentColor" d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg> <span class="copy-label" aria-live="polite">Copy fix</span><span class="visually-hidden"> command for {{ a.package }} in {{ a.repo }}</span></button>{% endif %}
 {% endmacro %}
@@ -210,9 +213,10 @@
     <div class="field">
       <label for="ecosystem">Ecosystem</label>
       <select id="ecosystem" name="ecosystem">
+        <button><selectedcontent></selectedcontent></button>
         <option value="">All</option>
         {% for name in ecosystems %}
-        <option value="{{ name }}"{% if params.ecosystem == name %} selected{% endif %}>{{ name }}</option>
+        <option value="{{ name }}"{% if params.ecosystem == name %} selected{% endif %}>{{ eco(name) }}</option>
         {% endfor %}
       </select>
     </div>
@@ -256,7 +260,7 @@
   <tbody>
     <tr class="group-row">
       <td class="severity"><span class="badge sev-{{ g.severity.value }}">{{ g.severity.value|capitalize }}</span></td>
-      <td class="pkg">{{ g.package }} <span class="tag">{{ g.ecosystem }}</span>{% set fresh = new_count(g.alerts) %}{% if fresh %} <span class="tag tag-new">{{ fresh }} new</span>{% endif %}</td>
+      <td class="pkg">{{ g.package }} <span class="tag">{{ eco(g.ecosystem) }}</span>{% set fresh = new_count(g.alerts) %}{% if fresh %} <span class="tag tag-new">{{ fresh }} new</span>{% endif %}</td>
       <td>{{ g.alerts|length }}</td>
       <td>{{ g.repo_count }}</td>
       <td class="group-text">{{ g.patched_versions|join(", ") if g.patched_versions else "no fix" }}</td>
@@ -330,7 +334,7 @@
       <td>{{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</td>
       <td>{{ repo_link(a.repo) }}</td>
       <td class="pkg">{{ a.package }}{% if new_count([a]) %} <span class="tag tag-new">new</span>{% endif %}{% if a.relationship == "transitive" %} <span class="tag">transitive</span>{% endif %}</td>
-      <td>{{ a.ecosystem }}</td>
+      <td>{{ eco(a.ecosystem) }}</td>
       <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
       <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
       <td>
@@ -391,7 +395,7 @@
     <tbody>
       {% for use in sbom.rows %}
       <tr>
-        <td class="pkg">{{ use.name }} <span class="tag">{{ use.ecosystem }}</span></td>
+        <td class="pkg">{{ use.name }} <span class="tag">{{ eco(use.ecosystem) }}</span></td>
         <td>{{ repo_link(use.repo) }}</td>
         <td class="group-text">{{ use.versions|join(", ") if use.versions else "unknown" }}</td>
         <td>{{ use.alert_count if use.alert_count else "none" }}</td>
