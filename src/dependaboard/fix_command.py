@@ -44,6 +44,13 @@ _ECOSYSTEMS = {
 }
 
 
+# Shown for a manifest's command unless the package is a direct dependency.
+_NOTES = {
+    "deno.lock": "Works only for a direct dependency; does nothing for others.",
+    "yarn.lock": "Needs Yarn 2 or later; Yarn 1 cannot update a transitive package.",
+}
+
+
 @dataclass(frozen=True, slots=True)
 class _Fix:
     """An alert's checked, safe text."""
@@ -119,10 +126,9 @@ def fix_note(alert: Alert) -> str:
             "Moves to the latest version, which can be a new major one, and does"
             " not update hashes. Needs uv."
         )
-    is_yarn = alert.manifest_path.rpartition("/")[2] == "yarn.lock"
-    if is_yarn and alert.relationship != "direct":
-        return "Needs Yarn 2 or later; Yarn 1 cannot update a transitive package."
-    return ""
+    if alert.relationship == "direct":
+        return ""
+    return _NOTES.get(alert.manifest_path.rpartition("/")[2], "")
 
 
 def _checked_package(alert: Alert) -> str | None:
@@ -173,8 +179,16 @@ def _pnpm(fix: _Fix) -> str:
 
 
 def _deno(fix: _Fix) -> str | None:
-    # Deno does nothing for a transitive package.
-    return fix.in_folder(f'deno update "{fix.pinned}"') if fix.direct else None
+    # Does nothing for a transitive package. GitHub does not label Deno's.
+    if fix.relationship == "transitive":
+        return None
+    return fix.in_folder(f'deno update "{fix.package}@{fix.version}"')
+
+
+def _bun(fix: _Fix) -> str:
+    # `add` keeps a dev dependency one, but would add a transitive package.
+    verb = "add" if fix.direct else "update"
+    return f'bun {verb} "{fix.pinned}"' + fix.option("--cwd")
 
 
 def _uv(fix: _Fix) -> str:
@@ -250,6 +264,7 @@ _BUILDERS: dict[str, Callable[[_Fix], str | None]] = {
     "Gemfile.lock": _bundler,
     "Package.resolved": _swift,
     "Pipfile.lock": _pipenv,
+    "bun.lock": _bun,
     "composer.lock": _composer,
     "deno.lock": _deno,
     "go.mod": _go,

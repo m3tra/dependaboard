@@ -15,7 +15,8 @@ Accepted. Extends [0022](0022-fix-command.md), whose safety rules still apply.
 | `package-lock.json` | `npm install` / `npm update` | |
 | `yarn.lock` | `yarn add` (direct) / `yarn up -R` | `up -R` needs Yarn 2 or later; Yarn 1 cannot update a transitive package |
 | `pnpm-lock.yaml` | `pnpm update` | |
-| `deno.lock` | `deno update` | Direct only; does nothing for others |
+| `deno.lock` | `deno update` | Does nothing for a transitive package; GitHub does not label Deno packages, so the tooltip says so |
+| `bun.lock` | `bun add` (direct) / `bun update` | GitHub does not read `bun.lock` itself (checked 2026-12-28), so this needs a submitted dependency graph |
 | `uv.lock` | `uv lock --upgrade-package` | |
 | `poetry.lock` | `poetry update` | |
 | `Pipfile.lock` | `pipenv upgrade --lock-only` | Without `--lock-only`, a transitive package is added to the `Pipfile`; dev packages need `--dev` |

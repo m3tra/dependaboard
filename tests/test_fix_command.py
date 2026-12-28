@@ -124,7 +124,18 @@ OTHER_TOOLS = [
     ),
     ("npm", "deno.lock", "ms", "2.1.3", "direct", None, 'deno update "ms@2.1.3"'),
     ("npm", "deno.lock", "ms", "2.1.3", "transitive", None, None),
-    ("npm", "deno.lock", "ms", "2.1.3", None, None, None),
+    ("npm", "deno.lock", "ms", "2.1.3", None, None, 'deno update "ms@2.1.3"'),
+    ("npm", "bun.lock", "ms", "2.1.3", "direct", None, 'bun add "ms@2.1.3"'),
+    ("npm", "bun.lock", "ms", "2.1.3", None, None, 'bun update "ms"'),
+    (
+        "npm",
+        "web/bun.lock",
+        "@a/b",
+        "2.1.3",
+        "transitive",
+        None,
+        'bun update "@a/b" --cwd "web"',
+    ),
     (
         "pip",
         "api/poetry.lock",
@@ -412,6 +423,7 @@ def test_every_tool_refuses_unsafe_text(case: tuple, bad: str) -> None:
     ("changes", "words"),
     [
         ({"manifest_path": "yarn.lock"}, "Yarn 2"),
+        ({"manifest_path": "deno.lock", "relationship": None}, "direct"),
         ({"manifest_path": "requirements.txt", "ecosystem": "pip"}, "latest version"),
         ({"manifest_path": "requirements.txt", "ecosystem": "pip"}, "hashes"),
     ],
@@ -421,7 +433,12 @@ def test_limits_of_a_command_are_noted(changes: dict, words: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "changes", [{}, {"manifest_path": "yarn.lock", "relationship": "direct"}]
+    "changes",
+    [
+        {},
+        {"manifest_path": "yarn.lock", "relationship": "direct"},
+        {"manifest_path": "deno.lock", "relationship": "direct"},
+    ],
 )
 def test_other_commands_have_no_note(changes: dict) -> None:
     assert fix_note(_alert(**changes)) == ""
