@@ -2436,7 +2436,8 @@ def test_fix_column_shows_pr_state(checks, label, css) -> None:
     assert ">Checks</th>" not in body
     # Icon and state share one cell.
     assert re.search(
-        rf'<td>\s*<a class="fix-pr"(?:(?!</td>).)*<span class="{css}">{label}</span>',
+        r'<td>\s*<span class="fix-icon">\s*<a class="fix-pr"(?:(?!</td>).)*'
+        rf'<span class="{css}">{label}</span>',
         body,
         flags=re.S,
     )
@@ -2464,7 +2465,21 @@ def test_alert_without_pr_offers_its_fix_command(group: str) -> None:
     body = build_client(snapshot_with(alert))[0].get(f"/?group={group}").text
     assert body.count('class="copy-fix"') == 1
     assert 'data-command="npm update &#34;lodash&#34;"' in body
+    button = body.split('class="copy-fix"')[1].split("</button>")[0]
+    # Outside the label, so it stays when copy.js changes the text.
+    assert button.index("<svg") < button.index('class="copy-label"')
+    assert 'aria-hidden="true"' in button.split("<svg")[1].split(">")[0]
     assert '<script src="/static/copy.js" defer></script>' in body
+
+
+def test_copy_button_lines_up_with_and_without_an_icon() -> None:
+    fixable = {"manifest_path": "package-lock.json", "patched_version": "4.17.21"}
+    for status in (FixStatus.OK, FixStatus.FAILED, FixStatus.UNKNOWN):
+        body = _page(make_alert(fix_status=status, **fixable))
+        cell = body.split('class="copy-fix"')[0].rsplit("<td>", 1)[1]
+        # The icon's slot has a fixed width and is there even when empty.
+        assert cell.strip().startswith('<span class="fix-icon">'), status
+        assert ("fix-" in cell.replace("fix-icon", "")) == (status != FixStatus.OK)
 
 
 @pytest.mark.parametrize("group", ["alerts", "package"])

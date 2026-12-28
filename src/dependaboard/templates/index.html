@@ -18,7 +18,7 @@
 <th scope="col"{% if params.sort == key %} aria-sort="{{ 'descending' if params.desc else 'ascending' }}"{% endif %}><a class="sort" href="{{ sort_href(params, key) }}">{{ label }}</a></th>
 {% endmacro %}
 {% macro copy_fix(a) %}
-{% set command = fix_command(a) %}{% if command %} <button type="button" class="copy-fix" data-command="{{ command }}" title="Run in the repository folder: {{ command }}"><span class="copy-label" aria-live="polite">Copy fix</span><span class="visually-hidden"> command for {{ a.package }} in {{ a.repo }}</span></button>{% endif %}
+{% set command = fix_command(a) %}{% if command %} <button type="button" class="copy-fix" data-command="{{ command }}" title="Run in the repository folder: {{ command }}"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path fill="currentColor" d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path fill="currentColor" d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg> <span class="copy-label" aria-live="polite">Copy fix</span><span class="visually-hidden"> command for {{ a.package }} in {{ a.repo }}</span></button>{% endif %}
 {% endmacro %}
 {% macro dev_splitter(count, columns) %}
 <tr class="split-row"><th scope="rowgroup" colspan="{{ columns }}">Development dependencies ({{ count }})</th></tr>
@@ -331,6 +331,7 @@
       <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
       <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
       <td>
+        <span class="fix-icon">
         {%- if not a.patched_version %}
         <span class="fix-none" title="No fixed version available yet"><span aria-hidden="true">&#10006;</span><span class="visually-hidden">No fixed version available yet</span></span>
         {%- elif a.fix_status.value == "failed" %}
@@ -341,7 +342,7 @@
         <span class="fix-unknown" title="Token cannot read pull requests in this repo"><span aria-hidden="true">?</span><span class="visually-hidden">Token cannot read pull requests in this repo</span></span>
         {%- elif a.fix_status.value == "unknown" %}
         <span class="fix-unknown" title="Fix status unavailable"><span aria-hidden="true">?</span><span class="visually-hidden">Fix status unavailable</span></span>
-        {%- endif %}
+        {%- endif %}</span>
         {%- if a.pr_checks %}{% set checks = checks_view(a.pr_checks) %}
         <span class="{{ checks[1] }}">{{ checks[0] }}</span>
         {%- endif %}

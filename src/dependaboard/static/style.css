@@ -451,6 +451,12 @@ th[aria-sort="descending"] .sort::after {
   border-color: var(--accent);
 }
 
+/* Fixed width, also when empty, so what follows lines up in every row. */
+.fix-icon {
+  display: inline-block;
+  width: 1.25rem;
+}
+
 .fix-failed {
   color: var(--sev-high);
   font-weight: 700;
@@ -458,7 +464,6 @@ th[aria-sort="descending"] .sort::after {
 
 .fix-pr {
   display: inline-block;
-  margin-right: 0.25rem;
   vertical-align: middle;
   color: var(--pr-open);
 }
@@ -475,6 +480,10 @@ th[aria-sort="descending"] .sort::after {
 .copy-fix {
   padding: 0 0.4rem;
   font-size: 0.8rem;
+}
+
+.copy-fix svg {
+  vertical-align: -0.1em;
 }
 
 .fix-unknown {
