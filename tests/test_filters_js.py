@@ -42,7 +42,7 @@ def test_change_fetches_form_url_and_swaps_in_place_without_reload() -> None:
     assert out["fetches"] == ["/?repo=me/app&dev=0"]
     assert out["accept"] == "text/html"
     assert out["swaps"] == 1
-    assert out["replaced"] == ["/?repo=me/app&dev=0"]
+    assert out["pushed"] == ["/?repo=me/app&dev=0"]
     assert out["events"] == ["dependaboard:before-swap", "dependaboard:swapped"]
     assert out["assigned"] == []
 
@@ -60,7 +60,7 @@ def test_chip_and_sort_link_click_swaps_in_place() -> None:
     out = run("click")
     assert out["prevented"] == 1
     assert out["fetches"] == ["/?severity=high"]
-    assert out["replaced"] == ["/?severity=high"]
+    assert out["pushed"] == ["/?severity=high"]
 
 
 @needs_node
@@ -88,7 +88,7 @@ def test_newer_change_supersedes_older_request() -> None:
     out = run("race")
     assert out["aborted"] == 1
     assert out["swaps"] == 1
-    assert out["replaced"] == ["/?repo=me/other"]
+    assert out["pushed"] == ["/?repo=me/other"]
     assert out["assigned"] == []
 
 
@@ -118,7 +118,7 @@ def test_same_charts_stay_in_the_page_while_the_rest_is_replaced() -> None:
     assert out["events"] == []  # charts.js redraws on these
     assert out["swaps"] == 0
     assert "busy" not in out
-    assert out["replaced"] == ["/?repo=me/app&dev=0"]
+    assert out["pushed"] == ["/?repo=me/app&dev=0"]
     assert out["assigned"] == []
 
 
@@ -147,3 +147,42 @@ def test_clear_button_in_the_search_box_reloads_but_enter_is_left_to_submit() ->
 @needs_node
 def test_search_typed_but_not_submitted_is_added_to_a_clicked_link() -> None:
     assert run("search-pending")["fetches"] == ["/?severity=high&q=lodash+%26+co"]
+
+
+@needs_node
+def test_back_shows_the_earlier_filters_without_adding_history() -> None:
+    out = run("back")
+    assert out["fetches"] == ["/?severity=high", "/"]
+    assert out["swaps"] == 2
+    assert out["pushed"] == ["/?severity=high"]
+    assert out["replaced"] == []
+    assert out["assigned"] == []
+
+
+@needs_node
+def test_repeating_the_shown_filters_adds_no_history() -> None:
+    out = run("same-url")
+    assert out["pushed"] == ["/?severity=high"]
+    assert out["replaced"] == ["/?severity=high"]
+
+
+@needs_node
+def test_back_restores_the_earlier_search_text() -> None:
+    out = run("back-search")
+    assert out["focused"] == ["q"]
+    assert out["searchValue"] == "lodash"
+
+
+@needs_node
+def test_jump_inside_the_page_does_not_reload() -> None:
+    assert run("fragment")["fetches"] == []
+
+
+@needs_node
+def test_back_to_the_shown_filters_cancels_a_running_change() -> None:
+    out = run("back-while-loading")
+    assert out["aborted"] == 1
+    assert out["swaps"] == 0
+    assert out["pushed"] == []
+    assert out["assigned"] == []
+    assert "busy" not in out

@@ -8,7 +8,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const source = fs.readFileSync(path.join(here, "../../src/dependaboard/static/filters.js"), "utf8");
 const scenario = process.argv[2];
 
-const log = { fetches: [], events: [], assigned: [], replaced: [], swaps: 0, aborted: 0, prevented: 0 };
+const log = { fetches: [], events: [], assigned: [], replaced: [], pushed: [], swaps: 0, aborted: 0, prevented: 0 };
 const listeners = {};
 const attrs = {};
 // Chart scenarios: "charts-same", "charts-data" (new numbers), "charts-note" (new note).
@@ -40,7 +40,7 @@ const freshSearch = {
 };
 const newNode = (html) => ({ html, childNodes: [part("new-top", ""), newCharts, newData, part("new-table", "")] });
 const doc = {
-  activeElement: scenario === "search-focus" ? typed : { id: scenario === "focus" ? "repo" : "" },
+  activeElement: scenario === "search-focus" || scenario === "back-search" ? typed : { id: scenario === "focus" ? "repo" : "" },
   getElementById: (id) => (id === "live" ? live : id === "repo" ? { focus: () => focused.push("repo") }
     : id === "q" ? (scenario === "search-pending" ? { value: "lodash & co", defaultValue: "" } : freshSearch)
     : id === "refresh-status" ? { hidden: scenario !== "refresh-followed" }
@@ -86,10 +86,21 @@ const window = {
     toString() { return this.entries.map(([k, v]) => k + "=" + v).join("&"); }
   },
   FormData: class { constructor(form) { return form.entries; } },
-  history: { replaceState: (_s, _t, url) => log.replaced.push(url) },
-  location: { assign: (u) => log.assigned.push(u), href: "http://127.0.0.1:8000/" },
+  history: {
+    replaceState: (_s, _t, url) => { log.replaced.push(url); goTo(url); },
+    pushState: (_s, _t, url) => { log.pushed.push(url); goTo(url); },
+  },
+  location: { assign: (u) => log.assigned.push(u) },
+  addEventListener: (name, fn) => { listeners[name] = fn; },
   URL,
 };
+function goTo(url) {
+  const { href, pathname, search } = new URL(url, "http://127.0.0.1:8000/");
+  Object.assign(window.location, { href, pathname, search });
+}
+goTo("/");
+// What the browser does for Back, Forward and #fragment links.
+const travel = (url) => { goTo(url); listeners.popstate({}); };
 const context = { window, document: doc, Error, Promise };
 vm.createContext(context);
 vm.runInContext(source, context);
@@ -126,6 +137,21 @@ if (scenario === "no-fetch") {
 } else if (scenario === "search-cleared" || scenario === "search-entered") {
   const value = scenario === "search-cleared" ? "" : "lodash";
   listeners.search({ target: { value, closest: () => form } });
+} else if (scenario === "same-url") {
+  listeners.click(click(link("/?severity=high")));
+  await settle();
+  listeners.click(click(link("/?severity=high")));
+} else if (scenario === "back") {
+  listeners.click(click(link("/?severity=high")));
+  await settle();
+  travel("/");
+} else if (scenario === "back-search") {
+  travel("/?q=lodash");
+} else if (scenario === "fragment") {
+  travel("/#used-in");
+} else if (scenario === "back-while-loading") {
+  listeners.click(click(link("/?severity=high")));
+  travel("/");
 } else if (scenario === "race") {
   listeners.change({ target: form });
   form.entries = [["repo", "me/other"]];

@@ -15,6 +15,7 @@
 
   let controller = null;
   let sequence = 0;
+  let shown = window.location.pathname + window.location.search;
 
   function emit(name) {
     document.dispatchEvent(new window.CustomEvent(name));
@@ -70,16 +71,28 @@
     emit("dependaboard:swapped");
   }
 
-  function restoreFocus(control, previous) {
+  // One history entry per change of filters, so Back undoes the last one.
+  function remember(url) {
+    const parsed = new window.URL(url, window.location.href);
+    const target = parsed.pathname + parsed.search;
+    if (target === shown) {
+      window.history.replaceState(null, "", url);
+    } else {
+      window.history.pushState(null, "", url);
+    }
+    shown = target;
+  }
+
+  function restoreFocus(control, previous, keepTyped) {
     control.focus();
-    if (control.type === "search") {
+    if (control.type === "search" && keepTyped) {
       // Keep what was typed while the request was running.
       control.value = previous.value;
       control.setSelectionRange(control.value.length, control.value.length);
     }
   }
 
-  function swap(html, url) {
+  function swap(html, url, fromHistory) {
     const parsed = new window.DOMParser().parseFromString(html, "text/html");
     const next = parsed.getElementById(LIVE_ID);
     const current = document.getElementById(LIVE_ID);
@@ -96,19 +109,28 @@
     } else {
       replaceAll(current, next);
     }
-    window.history.replaceState(null, "", url);
+    if (fromHistory) {
+      shown = url;
+    } else {
+      remember(url);
+    }
     const again = focusId ? document.getElementById(focusId) : null;
     if (again) {
-      restoreFocus(again, active);
+      restoreFocus(again, active, !fromHistory);
     }
   }
 
-  function load(url) {
+  function cancelLoad() {
     if (controller) {
       controller.abort();
+      controller = null;
     }
-    controller = new window.AbortController();
     sequence += 1;
+  }
+
+  function load(url, fromHistory) {
+    cancelLoad();
+    controller = new window.AbortController();
     const mine = sequence;
     const live = document.getElementById(LIVE_ID);
     live.setAttribute("aria-busy", "true");
@@ -123,7 +145,7 @@
       })
       .then(function (html) {
         if (mine === sequence) {
-          swap(html, url);
+          swap(html, url, fromHistory);
         }
       })
       .catch(function (err) {
@@ -153,6 +175,17 @@
   function isPlainClick(event) {
     return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
   }
+
+  // Back and Forward; links to a #part of the page also send this.
+  window.addEventListener("popstate", function () {
+    const url = window.location.pathname + window.location.search;
+    if (url === shown) {
+      cancelLoad();
+      document.getElementById(LIVE_ID).removeAttribute("aria-busy");
+    } else {
+      load(url, true);
+    }
+  });
 
   // Delegated on document so the listeners survive each swap.
   document.addEventListener("change", function (event) {
