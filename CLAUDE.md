@@ -24,7 +24,7 @@ CI (`.github/workflows/ci.yml`) runs ruff, ty and `pytest --cov`; `zizmor.yml` r
 
 Request path: `cli.main` resolves the token, builds a fetcher (`github.make_fetcher`), then `app.create_app(fetcher, ...)` (or, for `dependaboard mcp`, `mcp_server.create_mcp_server` on stdio), served by `server.GracefulServer` (a `uvicorn.Server` that cancels the in-flight fetch on shutdown). `cache.SnapshotCache` holds one in-memory `Snapshot`, expires it after 5 minutes, limits refreshes to one a minute (ADR 0016) and shares a single fetch task across first load, `POST /refresh`, and the progress/cancel endpoints. `store.SnapshotStore` saves the latest snapshot in `~/.cache/dependaboard/`, so restarts reuse it (ADR 0017); tests must pass `tmp_path`, never the real file. Full diagrams: [docs/wiki/architecture.md](docs/wiki/architecture.md).
 
-Layering: `view.py`, `models.py`, `seen.py`, `sbom.py` and `fix_command.py` are pure and import nothing from the rest (only each other). `app` and `mcp_server` use `cache`, `view`, `models` and `github`, never each other. `cli` wires everything.
+Layering: `view.py`, `models.py`, `seen.py`, `sbom.py` and `fix_command.py` are pure and import nothing from the rest (only each other). `app` and `mcp_server` use `cache`, `view`, `models`, `fix_command` and `github`, never each other. `cli` wires everything.
 
 Non-obvious rules that span files:
 

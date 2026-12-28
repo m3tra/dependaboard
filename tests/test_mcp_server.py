@@ -15,6 +15,7 @@ from dependaboard.models import (
     Alert,
     FixFailure,
     FixStatus,
+    PrChecks,
     RateLimit,
     RateLimitSource,
     RepoResult,
@@ -148,8 +149,14 @@ async def test_list_returns_alert_fields_worst_first() -> None:
         "severity": "high",
         "summary": None,
         "ghsa_id": "GHSA-xxxx-yyyy-zzzz",
+        "cve_id": None,
         "manifest_path": "requirements.txt",
         "patched_version": "2.32.0",
+        "next_action": "no_pr",
+        "fix_command": 'uvx pur -r "requirements.txt" --only "requests"',
+        "fix_note": "Moves to the latest version, which can be a new major one, and"
+        " does not update hashes. Needs uv.",
+        "fixed_package": "requests==2.32.0",
         "created_at": (NOW - timedelta(days=10)).isoformat(),
         "age_days": 10,
         "scope": None,
@@ -200,6 +207,8 @@ async def test_list_pages() -> None:
         {"limit": 0},
         {"limit": 201},
         {"offset": -1},
+        {"next_action": "merge_it"},
+        {"search": "x" * 101},
     ],
 )
 async def test_bad_filters_are_errors_not_empty_lists(arguments: dict) -> None:
@@ -295,3 +304,91 @@ async def test_unreadable_pull_request_is_not_reported_as_none(changes: dict) ->
     (row,) = (await Harness(snapshot).ok("list_alerts"))["alerts"]
     assert row["pull_request_url"] is None
     assert row["pull_request_unknown"] is True
+
+
+PR_URL = "https://github.com/me/app/pull/7"
+MIXED = Snapshot(
+    (
+        RepoResult(
+            "me/app",
+            RepoStatus.OK,
+            (
+                alert(cve_id="CVE-2026-0001"),
+                alert(number=2, pr_url=PR_URL, pr_checks=PrChecks.READY),
+                alert(number=3, package="flask", patched_version=None),
+                alert(number=4, package="flask", fix_status=FixStatus.FAILED),
+            ),
+        ),
+    ),
+    NOW,
+)
+
+
+async def test_summary_counts_every_next_action() -> None:
+    out = await Harness(MIXED).ok("get_alert_summary")
+    assert out["by_next_action"] == {
+        "merge": 1,
+        "fix_pr": 0,
+        "fix_failed": 1,
+        "no_pr": 1,
+        "wait_pr": 0,
+        "unknown": 0,
+        "no_fix": 1,
+    }
+
+
+@pytest.mark.parametrize(
+    ("arguments", "numbers"),
+    [
+        ({"next_action": "merge"}, [2]),
+        ({"next_action": "no_fix"}, [3]),
+        ({"next_action": "wait_pr"}, []),
+        ({"search": "FLASK"}, [3, 4]),
+        ({"search": "cve-2026-0001"}, [1]),
+        ({"search": "flask bad"}, [3, 4]),
+        ({"search": "flask missing"}, []),
+        ({"search": "flask", "next_action": "fix_failed"}, [4]),
+        ({"search": ""}, [1, 2, 3, 4]),
+    ],
+)
+async def test_list_filters_by_next_action_and_search(
+    arguments: dict, numbers: list[int]
+) -> None:
+    out = await Harness(MIXED).ok("list_alerts", **arguments)
+    assert sorted(a["number"] for a in out["alerts"]) == numbers
+    assert out["total_matching"] == len(numbers)
+
+
+async def test_nothing_to_run_when_a_pull_request_is_open_or_no_fix_exists() -> None:
+    out = await Harness(MIXED).ok("list_alerts")
+    rows = {a["number"]: a for a in out["alerts"]}
+    assert rows[1]["cve_id"] == "CVE-2026-0001"
+    for number, action in ((2, "merge"), (3, "no_fix")):
+        row = rows[number]
+        assert row["next_action"] == action
+        fix = row["fix_command"], row["fix_note"], row["fixed_package"]
+        assert fix == (None, None, None)
+
+
+async def test_fixed_package_stands_in_when_there_is_no_command() -> None:
+    by_hand = alert(ecosystem="npm", package="left-pad", manifest_path="package.json")
+    snapshot = Snapshot((RepoResult("me/app", RepoStatus.OK, (by_hand,)),), NOW)
+    (row,) = (await Harness(snapshot).ok("list_alerts"))["alerts"]
+    assert (row["fix_command"], row["fixed_package"]) == (None, "left-pad@2.32.0")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"package": 'x"; rm -rf ~; "'},
+        {"package": "req\u200buests"},
+        {"package": "a" * 600},
+    ],
+)
+async def test_unsafe_or_overlong_fixes_are_left_out_not_cut(changes: dict) -> None:
+    snapshot = Snapshot(
+        (RepoResult("me/app", RepoStatus.OK, (alert(**changes),)),), NOW
+    )
+    (row,) = (await Harness(snapshot).ok("list_alerts"))["alerts"]
+    fix = row["fix_command"], row["fix_note"], row["fixed_package"]
+    assert fix == (None, None, None)

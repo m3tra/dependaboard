@@ -1,7 +1,7 @@
 # 0015. MCP server over stdio
 
 ## Status
-Accepted. Extends [0001](0001-local-web-app-read-only.md).
+Accepted. Extends [0001](0001-local-web-app-read-only.md); extended by [0024](0024-mcp-next-action-fix-search.md).
 
 ## Context
 The alerts should also be usable by an agent, not only in a browser.

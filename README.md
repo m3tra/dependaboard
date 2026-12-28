@@ -67,8 +67,8 @@ claude mcp add dependaboard -- dependaboard mcp
 
 | Tool | What it does |
 |---|---|
-| `get_alert_summary` | Counts by severity, ecosystem and repo |
-| `list_alerts` | Alerts with filters, sorting and paging; advisory text only on request |
+| `get_alert_summary` | Counts by severity, next action, ecosystem and repo |
+| `list_alerts` | Alerts with their next action and fix command; filters, search, sorting and paging; advisory text only on request |
 | `refresh_alerts` | Fetches from GitHub now, at most once a minute |
 
 `--include-forks`, `--include-archived`, `--log-level` and `--env-file` work here too. Details: [MCP server](docs/wiki/mcp-server.md).

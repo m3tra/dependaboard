@@ -47,3 +47,4 @@ Trade-offs, follow-ups.
 | [0021](0021-filter-history.md) | Filter changes in the browser history | Accepted |
 | [0022](0022-fix-command.md) | Copyable fix command | Accepted |
 | [0023](0023-fix-commands-for-every-ecosystem.md) | Fix commands for every Dependabot ecosystem | Accepted |
+| [0024](0024-mcp-next-action-fix-search.md) | Next action, fixes and search in the MCP tools | Accepted |

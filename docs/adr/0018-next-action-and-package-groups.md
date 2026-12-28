@@ -1,7 +1,7 @@
 # 0018. Next action and package groups
 
 ## Status
-Accepted. Extends [0013](0013-dynamic-filtering.md).
+Accepted. Extends [0013](0013-dynamic-filtering.md). Amended by [0024](0024-mcp-next-action-fix-search.md): MCP tools now expose the action.
 
 ## Context
 The dashboard listed alerts with fix and check status, but the reader had to combine the columns to decide what to do. The same package in several repos also took one row per alert.
