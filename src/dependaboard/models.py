@@ -316,6 +316,22 @@ def _bounded_float(value: object, high: float) -> float | None:
     return number + 0.0 if 0 <= number <= high else None
 
 
+def _cvss_score(raw: object) -> float | None:
+    """The CVSS v3 score, or the v4 score when the advisory has only that one.
+
+    GitHub sends 0.0 or null for a version without a score, so 0 means none.
+    """
+    for path in (
+        ("cvss", "score"),
+        ("cvss_severities", "cvss_v3", "score"),
+        ("cvss_severities", "cvss_v4", "score"),
+    ):
+        score = _bounded_float(_dig(raw, _ADVISORY, *path), _CVSS_MAX)
+        if score:
+            return score
+    return None
+
+
 def _epss_percent(value: object) -> float | None:
     """EPSS as a percent (0..100) from GitHub's 0..1 probability."""
     fraction = _bounded_float(value, _EPSS_MAX)
@@ -401,5 +417,5 @@ def parse_alert(raw: object, repo: str) -> Alert | None:
         relationship=_one_of(_dig(raw, _DEPENDENCY, "relationship"), _RELATIONSHIPS),
         epss=_epss_percent(_dig(raw, _ADVISORY, "epss", "percentage")),
         cve_id=_str_or(_dig(raw, _ADVISORY, "cve_id")),
-        cvss=_bounded_float(_dig(raw, _ADVISORY, "cvss", "score"), _CVSS_MAX),
+        cvss=_cvss_score(raw),
     )

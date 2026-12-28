@@ -460,6 +460,50 @@ def test_sort_epss_desc_and_asc_none_last():
     assert [a.number for a in desc[2:]] == [a.number for a in asc[2:]]
 
 
+def test_sort_cvss_desc_and_asc_none_last():
+    scores = [5.0, None, 9.8, None]
+    alerts = [
+        replace(mk("o/a", Severity.HIGH, T0, n=n), cvss=score, epss=float(n))
+        for n, score in enumerate(scores)
+    ]
+    desc = sort_alerts(alerts, SortKey.CVSS, desc=True)
+    asc = sort_alerts(alerts, SortKey.CVSS, desc=False)
+    assert [a.cvss for a in desc] == [9.8, 5.0, None, None]
+    assert [a.cvss for a in asc] == [5.0, 9.8, None, None]
+
+
+def test_sort_severity_orders_by_cvss_within_each_severity():
+    high, low = Severity.HIGH, Severity.LOW
+    rows = [(low, 3.1), (high, None), (high, 7.1), (low, None), (high, 8.8), (low, 9.9)]
+    alerts = [
+        replace(mk("o/a", severity, T0, n=n), cvss=score)
+        for n, (severity, score) in enumerate(rows)
+    ]
+    desc = sort_alerts(alerts, SortKey.SEVERITY, desc=True)
+    asc = sort_alerts(alerts, SortKey.SEVERITY, desc=False)
+    assert [(a.severity, a.cvss) for a in desc] == [
+        (high, 8.8),
+        (high, 7.1),
+        (high, None),
+        (low, 9.9),
+        (low, 3.1),
+        (low, None),
+    ]
+    assert [(a.severity, a.cvss) for a in asc] == [
+        (low, 3.1),
+        (low, 9.9),
+        (low, None),
+        (high, 7.1),
+        (high, 8.8),
+        (high, None),
+    ]
+
+
+def test_sort_cvss_link_starts_highest_first():
+    assert parse_view_params({"sort": "cvss"}, REPOS, ECOS).sort is SortKey.CVSS
+    assert sort_href(ViewParams(), SortKey.CVSS) == "/?sort=cvss"
+
+
 def test_sort_epss_ties_are_deterministic():
     alerts = [_epss(1.0, 3), _epss(1.0, 1), _epss(1.0, 2)]
     first = sort_alerts(alerts, SortKey.EPSS, desc=True)

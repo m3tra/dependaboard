@@ -304,6 +304,30 @@ def test_parse_alert_cvss_bounds_inclusive():
     assert a.cvss == 10.0
 
 
+def _severities(v3, v4):
+    return {"cvss_v3": {"score": v3}, "cvss_v4": {"score": v4}}
+
+
+@pytest.mark.parametrize(
+    ("advisory", "expected"),
+    [
+        # GitHub sends 0.0 or null for a CVSS version that has no score.
+        ({"cvss": {"score": None}, "cvss_severities": _severities(0.0, 8.7)}, 8.7),
+        ({"cvss": {"score": 0.0}, "cvss_severities": _severities(0.0, 8.7)}, 8.7),
+        ({"cvss": {"score": 7.5}, "cvss_severities": _severities(7.5, 8.7)}, 7.5),
+        ({"cvss_severities": _severities(6.1, 8.7)}, 6.1),
+        ({"cvss": {"score": 0.0}, "cvss_severities": _severities(0.0, 0.0)}, None),
+        ({"cvss": {"score": 0.0}, "cvss_severities": _severities(0.0, 11)}, None),
+        ({"cvss": {"score": 0.0}, "cvss_severities": "odd"}, None),
+        ({"cvss": {"score": 0.0}}, None),
+    ],
+)
+def test_parse_alert_cvss_falls_back_to_v4_and_drops_zero(advisory, expected):
+    a = parse_alert(_with_advisory(**advisory), "me/app")
+    assert a is not None
+    assert a.cvss == expected
+
+
 def test_make_fix_failure_truncates_and_falls_back():
     assert len(make_fix_failure("x" * 10_000).title) == FIX_TITLE_MAX == 200
     assert make_fix_failure("Could not update").title == "Could not update"
@@ -335,16 +359,11 @@ def test_make_fix_failure_cleans_before_truncating():
 
 
 def test_parse_alert_negative_zero_is_plain_zero():
-    a = parse_alert(
-        _with_advisory(epss={"percentage": -0.0}, cvss={"score": -0.0}), "me/app"
-    )
+    a = parse_alert(_with_advisory(epss={"percentage": -0.0}), "me/app")
     assert a is not None
     assert a.epss is not None
-    assert a.cvss is not None
     assert a.epss == 0.0
-    assert a.cvss == 0.0
     assert math.copysign(1.0, a.epss) == 1.0
-    assert math.copysign(1.0, a.cvss) == 1.0
 
 
 def test_make_fix_failure_truncation_leaves_no_trailing_space():

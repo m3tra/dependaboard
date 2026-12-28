@@ -1694,16 +1694,34 @@ def test_no_fix_label_when_unpatched() -> None:
     assert "no fix" not in _page(make_alert(patched_version="1.2.3"))
 
 
-def test_epss_cell_shows_value_and_cvss_title() -> None:
-    body = _page(make_alert(epss=0.25, cvss=7.5))
-    assert "0.25%" in body
-    assert 'title="CVSS 7.5"' in body
+def test_epss_cell_shows_value() -> None:
+    assert "<td>0.25%</td>" in _page(make_alert(epss=0.25))
 
 
-def test_epss_missing_renders_dash_and_no_cvss_title() -> None:
-    body = _page(make_alert(epss=None, cvss=None))
-    assert "CVSS" not in body
+def test_epss_missing_renders_dash() -> None:
+    body = _page(make_alert(epss=None))
     assert "%" not in body.split("<tbody>")[1].split("</tbody>")[0]
+
+
+@pytest.mark.parametrize("group", ["alerts", "package"])
+@pytest.mark.parametrize(("cvss", "text"), [(7.5, "7.5"), (10.0, "10.0"), (None, "—")])
+def test_cvss_column_sits_next_to_severity(
+    group: str, cvss: float | None, text: str
+) -> None:
+    alert = make_alert(cvss=cvss)
+    client, _ = build_client(
+        make_snapshot(RepoResult("me/app", RepoStatus.OK, (alert,)))
+    )
+    # The last table: in the package view, the one listing a package's alerts.
+    table = client.get(f"/?group={group}").text.split('<table class="table')[-1]
+    headers = [
+        re.sub(r"<[^>]+>", "", cell)
+        for cell in re.findall(r"<th .*?</th>", table, flags=re.S)
+    ]
+    assert headers[:3] == ["Severity", "CVSS", "Repository"]
+    cells = re.findall(r"<td.*?</td>", table, flags=re.S)
+    assert "badge sev-" in cells[0]
+    assert cells[1] == f"<td>{text}</td>"
 
 
 def test_sort_epss_orders_rows_highest_first_none_last() -> None:
@@ -1804,7 +1822,7 @@ def test_applying_filters_keeps_sort_and_direction() -> None:
 
 def test_every_sort_key_has_a_header_link() -> None:
     body = _page(make_alert())
-    for key in ("severity", "repo", "package", "ecosystem", "age", "epss"):
+    for key in ("severity", "repo", "package", "ecosystem", "age", "epss", "cvss"):
         assert f'class="sort" href="/?sort={key}' in body or (
             key == "severity" and 'class="sort" href="/?dir=asc"' in body
         )
@@ -1824,6 +1842,62 @@ def _dep_client() -> TestClient:
     )
     client, _ = build_client(make_snapshot(RepoResult("me/app", RepoStatus.OK, alerts)))
     return client
+
+
+def _table_order(body: str, *names: str) -> list[str]:
+    """The given texts in the order they appear in the first table."""
+    table = body.split('<table class="table', 1)[1]
+    return sorted(names, key=table.index)
+
+
+_SPLITTER = "Development dependencies"
+
+
+@pytest.mark.parametrize("group", ["alerts", "package"])
+def test_dev_dependencies_are_listed_below_a_splitter(group: str) -> None:
+    alerts = (
+        make_alert(
+            number=1, package="dev-a", scope="development", severity=Severity.CRITICAL
+        ),
+        make_alert(number=2, package="dev-b", scope="development"),
+        make_alert(number=3, package="run-c", scope="runtime", severity=Severity.LOW),
+        make_alert(number=4, package="odd-d", scope=None, severity=Severity.MEDIUM),
+    )
+    client, _ = build_client(make_snapshot(RepoResult("me/app", RepoStatus.OK, alerts)))
+    body = client.get(f"/?group={group}").text
+    expected = ["odd-d", "run-c", _SPLITTER, "dev-a", "dev-b"]
+    assert _table_order(body, *sorted(expected)) == expected
+    assert re.search(
+        rf'<th scope="rowgroup" colspan="\d+">{_SPLITTER} \(2\)</th>', body
+    )
+
+
+@pytest.mark.parametrize("query", ["/", "/?group=package"])
+def test_no_splitter_without_dev_dependencies(query: str) -> None:
+    client, _ = build_client(
+        make_snapshot(RepoResult("me/app", RepoStatus.OK, (make_alert(),)))
+    )
+    assert _SPLITTER not in client.get(query).text
+
+
+@pytest.mark.parametrize("query", ["/", "/?group=package"])
+def test_splitter_spans_every_column(query: str) -> None:
+    alert = make_alert(scope="development")
+    client, _ = build_client(
+        make_snapshot(RepoResult("me/app", RepoStatus.OK, (alert,)))
+    )
+    table = client.get(query).text.split('<table class="table', 1)[1]
+    columns = table.split("</thead>")[0].count('<th scope="col"')
+    assert f'<th scope="rowgroup" colspan="{columns}">' in table
+
+
+def test_package_used_outside_dev_stays_above_the_splitter() -> None:
+    alerts = (
+        make_alert(number=1, package="mixed", scope="development"),
+        make_alert(number=2, package="mixed", scope="runtime"),
+    )
+    client, _ = build_client(make_snapshot(RepoResult("me/app", RepoStatus.OK, alerts)))
+    assert _SPLITTER not in client.get("/?group=package").text
 
 
 def _checkbox(body: str, name: str) -> str:

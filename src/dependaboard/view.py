@@ -52,6 +52,7 @@ class SortKey(StrEnum):
     ECOSYSTEM = "ecosystem"
     AGE = "age"
     EPSS = "epss"
+    CVSS = "cvss"
 
 
 class Grouping(StrEnum):
@@ -92,6 +93,13 @@ _SORT_KEYS: dict[SortKey, Callable[[Alert], float | str]] = {
     SortKey.PACKAGE: lambda a: a.package.casefold(),
     SortKey.ECOSYSTEM: lambda a: a.ecosystem.casefold(),
     SortKey.AGE: lambda a: -a.created_at.timestamp(),
+}
+
+
+# Scores an alert may lack.
+_SCORES: dict[SortKey, Callable[[Alert], float | None]] = {
+    SortKey.CVSS: lambda a: a.cvss,
+    SortKey.EPSS: lambda a: a.epss,
 }
 
 
@@ -197,7 +205,7 @@ def clear_href(params: ViewParams) -> str:
     return to_query(ViewParams(group=params.group))
 
 
-_DESC_FIRST = frozenset({SortKey.SEVERITY, SortKey.AGE, SortKey.EPSS})
+_DESC_FIRST = frozenset({SortKey.SEVERITY, SortKey.CVSS, SortKey.AGE, SortKey.EPSS})
 
 
 def sort_href(params: ViewParams, key: SortKey) -> str:
@@ -441,16 +449,21 @@ def filter_alerts[A: _Filterable](alerts: Iterable[A], params: ViewParams) -> li
 def sort_alerts(alerts: Iterable[Alert], key: SortKey, desc: bool) -> list[Alert]:
     """Deterministic sort: stable tie-break first, then the primary key."""
     ordered = sorted(alerts, key=lambda a: (a.created_at, a.repo.casefold(), a.number))
-    if key is SortKey.EPSS:
-        return _sort_epss_none_last(ordered, desc)
+    if key in _SCORES:
+        return _sort_none_last(ordered, _SCORES[key], desc)
+    if key is SortKey.SEVERITY:
+        # The sort below is stable, so this orders alerts within each severity.
+        ordered = _sort_none_last(ordered, _SCORES[SortKey.CVSS], desc)
     return sorted(ordered, key=_SORT_KEYS[key], reverse=desc)
 
 
-def _sort_epss_none_last(ordered: list[Alert], desc: bool) -> list[Alert]:
-    """Alerts without an EPSS score go last whichever way the column sorts."""
-    scored = [a for a in ordered if a.epss is not None]
-    unscored = [a for a in ordered if a.epss is None]
-    scored.sort(key=lambda a: a.epss or 0.0, reverse=desc)
+def _sort_none_last(
+    ordered: list[Alert], score: Callable[[Alert], float | None], desc: bool
+) -> list[Alert]:
+    """Alerts without a score go last whichever way the column sorts."""
+    scored = [a for a in ordered if score(a) is not None]
+    unscored = [a for a in ordered if score(a) is None]
+    scored.sort(key=lambda a: score(a) or 0.0, reverse=desc)
     return scored + unscored
 
 
@@ -465,6 +478,22 @@ class PackageGroup:
     repo_count: int
     patched_versions: tuple[str, ...]
     actions: tuple[tuple[NextAction, int], ...]
+
+
+def is_dev(item: Alert | PackageGroup) -> bool:
+    """A package counts as a dev dependency only if all its alerts are dev."""
+    alerts = item.alerts if isinstance(item, PackageGroup) else (item,)
+    return all(a.scope == _DEV_SCOPE for a in alerts)
+
+
+def dev_sections[T: (Alert, PackageGroup)](
+    items: Iterable[T],
+) -> list[tuple[bool, list[T]]]:
+    """(is dev, items) per table section: dev last, order kept, no empty section."""
+    sections: dict[bool, list[T]] = {False: [], True: []}
+    for item in items:
+        sections[is_dev(item)].append(item)
+    return [(dev, section) for dev, section in sections.items() if section]
 
 
 def _package_group(alerts: Sequence[Alert]) -> PackageGroup:

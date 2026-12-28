@@ -366,6 +366,14 @@ button:hover {
   background: var(--panel);
 }
 
+.table .split-row th {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: var(--panel);
+  border-top: 2px solid var(--border);
+}
+
 .table tbody tr:hover {
   background: var(--panel);
 }

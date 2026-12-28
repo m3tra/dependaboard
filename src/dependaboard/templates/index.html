@@ -17,6 +17,9 @@
 {% set key = sort_keys|selectattr("value", "equalto", name)|first %}
 <th scope="col"{% if params.sort == key %} aria-sort="{{ 'descending' if params.desc else 'ascending' }}"{% endif %}><a class="sort" href="{{ sort_href(params, key) }}">{{ label }}</a></th>
 {% endmacro %}
+{% macro dev_splitter(count, columns) %}
+<tr class="split-row"><th scope="rowgroup" colspan="{{ columns }}">Development dependencies ({{ count }})</th></tr>
+{% endmacro %}
 {% block content %}
 {% if refresh_error %}
 <p class="notice" role="status">Last refresh failed: {{ refresh_error }}. Showing data from {{ fetched_at.strftime("%Y-%m-%d %H:%M UTC") }}.</p>
@@ -241,7 +244,9 @@
       <th scope="col">Next action</th>
     </tr>
   </thead>
-  {% for g in groups %}
+  {% for dev, section in dev_sections(groups) %}
+  {% if dev %}<tbody>{{ dev_splitter(section|length, 6) }}</tbody>{% endif %}
+  {% for g in section %}
   <tbody>
     <tr class="group-row">
       <td><span class="badge sev-{{ g.severity.value }}">{{ g.severity.value|capitalize }}</span></td>
@@ -259,6 +264,7 @@
             <thead>
               <tr>
                 <th scope="col">Severity</th>
+                <th scope="col">CVSS</th>
                 <th scope="col">Repository</th>
                 <th scope="col">Summary</th>
                 <th scope="col">Manifest</th>
@@ -271,6 +277,7 @@
               {% for a in g.alerts %}
               <tr>
                 <td><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
+                <td>{{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</td>
                 <td>{{ a.repo }}{% if new_count([a]) %} <span class="tag tag-new">new</span>{% endif %}</td>
                 <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
                 <td>{{ a.manifest_path }}</td>
@@ -286,6 +293,7 @@
     </tr>
   </tbody>
   {% endfor %}
+  {% endfor %}
 </table>
 </div>
 {% elif alerts %}
@@ -295,6 +303,7 @@
   <thead>
     <tr>
       {{ sort_th("severity", "Severity") }}
+      {{ sort_th("cvss", "CVSS") }}
       {{ sort_th("repo", "Repository") }}
       {{ sort_th("package", "Package") }}
       {{ sort_th("ecosystem", "Ecosystem") }}
@@ -307,10 +316,13 @@
       <th scope="col">Alert</th>
     </tr>
   </thead>
+  {% for dev, section in dev_sections(alerts) %}
   <tbody>
-    {% for a in alerts %}
+    {% if dev %}{{ dev_splitter(section|length, 12) }}{% endif %}
+    {% for a in section %}
     <tr>
       <td><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
+      <td>{{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</td>
       <td>{{ a.repo }}</td>
       <td class="pkg">{{ a.package }}{% if new_count([a]) %} <span class="tag tag-new">new</span>{% endif %}{% if a.scope == "development" %} <span class="tag">dev</span>{% endif %}{% if a.relationship == "transitive" %} <span class="tag">transitive</span>{% endif %}</td>
       <td>{{ a.ecosystem }}</td>
@@ -335,7 +347,7 @@
         {%- endif %}
       </td>
       <td>{{ age_days(a, now) }}</td>
-      <td{% if a.cvss is not none %} title="CVSS {{ '%.1f'|format(a.cvss) }}"{% endif %}>{{ ("%.2f"|format(a.epss) ~ "%") if a.epss is not none else "—" }}</td>
+      <td>{{ ("%.2f"|format(a.epss) ~ "%") if a.epss is not none else "—" }}</td>
       <td>
         {% if a.html_url %}
         <a href="{{ a.html_url }}" rel="noopener noreferrer" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View on GitHub</a>
@@ -346,6 +358,7 @@
     </tr>
     {% endfor %}
   </tbody>
+  {% endfor %}
 </table>
 </div>
 {% elif filtered %}
