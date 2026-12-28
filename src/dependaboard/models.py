@@ -265,8 +265,8 @@ def safe_github_url(value: object) -> str | None:
     return value
 
 
-def safe_repo_settings_url(full_name: object) -> str | None:
-    """Link to a repo's security settings, only for a well-formed owner/name."""
+def safe_repo_url(full_name: object) -> str | None:
+    """Link to a repo, only for a well-formed owner/name."""
     if not isinstance(full_name, str):
         return None
     parts = full_name.split("/")
@@ -275,7 +275,13 @@ def safe_repo_settings_url(full_name: object) -> str | None:
     for part in parts:
         if part in _DOT_SEGMENTS or not REPO_NAME_RE.fullmatch(part):
             return None
-    return f"https://github.com/{parts[0]}/{parts[1]}/settings/security_analysis"
+    return f"{_GITHUB_ORIGIN}/{full_name}"
+
+
+def safe_repo_settings_url(full_name: object) -> str | None:
+    """Link to a repo's security settings, only for a well-formed owner/name."""
+    url = safe_repo_url(full_name)
+    return f"{url}/settings/security_analysis" if url else None
 
 
 def parse_repo(raw: object) -> Repo | None:

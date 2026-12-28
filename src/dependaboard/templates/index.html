@@ -15,8 +15,11 @@
 {% endblock %}
 {% macro sort_th(name, label) %}
 {% set key = sort_keys|selectattr("value", "equalto", name)|first %}
-<th scope="col"{% if params.sort == key %} aria-sort="{{ 'descending' if params.desc else 'ascending' }}"{% endif %}><a class="sort" href="{{ sort_href(params, key) }}">{{ label }}</a></th>
+<th scope="col"{% if name == "severity" %} class="severity"{% endif %}{% if params.sort == key %} aria-sort="{{ 'descending' if params.desc else 'ascending' }}"{% endif %}><a class="sort" href="{{ sort_href(params, key) }}">{{ label }}</a></th>
 {% endmacro %}
+{% macro repo_link(name) -%}
+{% set url = repo_url(name) %}{% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ name }}</a>{% else %}{{ name }}{% endif %}
+{%- endmacro %}
 {% macro copy_fix(a) %}
 {% set command = fix_command(a) %}{% if command %} <button type="button" class="copy-fix" data-command="{{ command }}" title="Run in the repository folder: {{ command }}"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path fill="currentColor" d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path fill="currentColor" d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg> <span class="copy-label" aria-live="polite">Copy fix</span><span class="visually-hidden"> command for {{ a.package }} in {{ a.repo }}</span></button>{% endif %}
 {% endmacro %}
@@ -71,7 +74,7 @@
     <summary>&#9888; Dependabot alerts are off for {{ alerts_off_warning|length }} {{ "repo" if alerts_off_warning|length == 1 else "repos" }}</summary>
     <ul>
       {% for result in alerts_off_warning %}
-      <li>{{ result.repo }}{% set url = settings_url(result.repo) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Enable</a>{% endif %}</li>
+      <li>{{ repo_link(result.repo) }}{% set url = settings_url(result.repo) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Enable</a>{% endif %}</li>
       {% endfor %}
     </ul>
   </details>
@@ -81,7 +84,7 @@
     <summary>&#9888; No dependabot.yml in {{ config_missing|length }} {{ "repo" if config_missing|length == 1 else "repos" }}</summary>
     <ul>
       {% for result in config_missing %}
-      <li>{{ result.repo }}</li>
+      <li>{{ repo_link(result.repo) }}</li>
       {% endfor %}
     </ul>
   </details>
@@ -239,7 +242,7 @@
   <caption class="visually-hidden">Open Dependabot alerts by package</caption>
   <thead>
     <tr>
-      <th scope="col">Severity</th>
+      <th scope="col" class="severity">Severity</th>
       <th scope="col">Package</th>
       <th scope="col">Alerts</th>
       <th scope="col">Repos</th>
@@ -252,7 +255,7 @@
   {% for g in section %}
   <tbody>
     <tr class="group-row">
-      <td><span class="badge sev-{{ g.severity.value }}">{{ g.severity.value|capitalize }}</span></td>
+      <td class="severity"><span class="badge sev-{{ g.severity.value }}">{{ g.severity.value|capitalize }}</span></td>
       <td class="pkg">{{ g.package }} <span class="tag">{{ g.ecosystem }}</span>{% set fresh = new_count(g.alerts) %}{% if fresh %} <span class="tag tag-new">{{ fresh }} new</span>{% endif %}</td>
       <td>{{ g.alerts|length }}</td>
       <td>{{ g.repo_count }}</td>
@@ -266,7 +269,7 @@
           <table class="table">
             <thead>
               <tr>
-                <th scope="col">Severity</th>
+                <th scope="col" class="severity">Severity</th>
                 <th scope="col">CVSS</th>
                 <th scope="col">Repository</th>
                 <th scope="col">Summary</th>
@@ -279,9 +282,9 @@
             <tbody>
               {% for a in g.alerts %}
               <tr>
-                <td><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
+                <td class="severity"><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
                 <td>{{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</td>
-                <td>{{ a.repo }}{% if new_count([a]) %} <span class="tag tag-new">new</span>{% endif %}</td>
+                <td>{{ repo_link(a.repo) }}{% if new_count([a]) %} <span class="tag tag-new">new</span>{% endif %}</td>
                 <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
                 <td>{{ a.manifest_path }}</td>
                 <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
@@ -323,9 +326,9 @@
     {% if dev %}{{ dev_splitter(section|length, 11) }}{% endif %}
     {% for a in section %}
     <tr>
-      <td><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
+      <td class="severity"><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
       <td>{{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</td>
-      <td>{{ a.repo }}</td>
+      <td>{{ repo_link(a.repo) }}</td>
       <td class="pkg">{{ a.package }}{% if new_count([a]) %} <span class="tag tag-new">new</span>{% endif %}{% if a.relationship == "transitive" %} <span class="tag">transitive</span>{% endif %}</td>
       <td>{{ a.ecosystem }}</td>
       <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
@@ -389,7 +392,7 @@
       {% for use in sbom.rows %}
       <tr>
         <td class="pkg">{{ use.name }} <span class="tag">{{ use.ecosystem }}</span></td>
-        <td>{{ use.repo }}</td>
+        <td>{{ repo_link(use.repo) }}</td>
         <td class="group-text">{{ use.versions|join(", ") if use.versions else "unknown" }}</td>
         <td>{{ use.alert_count if use.alert_count else "none" }}</td>
       </tr>
@@ -414,7 +417,7 @@
     <summary>SBOM unavailable for {{ sbom.unavailable|length }} {{ "repo" if sbom.unavailable|length == 1 else "repos" }}: the package may be used there</summary>
     <ul>
       {% for s in sbom.unavailable %}
-      <li>{{ s.repo }}: {{ s.problem }}</li>
+      <li>{{ repo_link(s.repo) }}: {{ s.problem }}</li>
       {% endfor %}
     </ul>
   </details>
@@ -431,7 +434,7 @@
     <summary>Alerts on ({{ coverage.on|length }})</summary>
     <ul>
       {% for result in coverage.on %}
-      <li>{{ result.repo }} &middot; {{ result.alerts|length }} open</li>
+      <li>{{ repo_link(result.repo) }} &middot; {{ result.alerts|length }} open</li>
       {% endfor %}
     </ul>
   </details>
@@ -444,7 +447,7 @@
   <h2 id="problems-heading">Repositories with problems</h2>
   <ul>
     {% for result in problems %}
-    <li>{{ result.repo }}: {{ result.status.value|replace("_", " ") }}{% if result.message %} ({{ result.message }}){% endif %}{% if result.status.value == "forbidden" %}{% set url = settings_url(result.repo) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Settings</a>{% endif %}{% endif %}</li>
+    <li>{{ repo_link(result.repo) }}: {{ result.status.value|replace("_", " ") }}{% if result.message %} ({{ result.message }}){% endif %}{% if result.status.value == "forbidden" %}{% set url = settings_url(result.repo) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Settings</a>{% endif %}{% endif %}</li>
     {% endfor %}
   </ul>
 </section>

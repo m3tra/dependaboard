@@ -32,7 +32,12 @@ from dependaboard.cache import (
 )
 from dependaboard.fix_command import fix_command
 from dependaboard.github import Fetcher, FetchError, Progress
-from dependaboard.models import RepoStatus, Snapshot, safe_repo_settings_url
+from dependaboard.models import (
+    RepoStatus,
+    Snapshot,
+    safe_repo_settings_url,
+    safe_repo_url,
+)
 from dependaboard.sbom import search_sboms
 from dependaboard.sbom_cache import SbomCache
 from dependaboard.seen import Seen, gone_count, new_alerts
@@ -197,6 +202,7 @@ def _index_context(
         "config_missing": config_missing(snapshot.results),
         "checks_view": checks_view,
         "settings_url": safe_repo_settings_url,
+        "repo_url": safe_repo_url,
         "problems": [r for r in snapshot.results if r.status in _PROBLEM_STATUSES],
         "fetched_at": snapshot.fetched_at.astimezone(UTC),
         "now": now,

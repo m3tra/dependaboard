@@ -355,6 +355,10 @@ button:hover {
   border-bottom: 1px solid var(--border);
 }
 
+.table .severity {
+  text-align: center;
+}
+
 .table tbody tr:last-child td {
   border-bottom: 0;
 }

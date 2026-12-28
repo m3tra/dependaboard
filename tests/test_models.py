@@ -21,6 +21,7 @@ from dependaboard.models import (
     parse_repo,
     safe_github_url,
     safe_repo_settings_url,
+    safe_repo_url,
 )
 from tests.conftest import alert_json, repo_json
 
@@ -200,8 +201,13 @@ def test_settings_url_valid():
     "value",
     ["app", "a/b/c", "../app", "me/..", "", 'me/x" onmouseover=', "me/app\n", None, 42],
 )
-def test_settings_url_rejects(value):
+def test_repo_urls_reject(value):
     assert safe_repo_settings_url(value) is None
+    assert safe_repo_url(value) is None
+
+
+def test_repo_url_valid():
+    assert safe_repo_url("me/app") == "https://github.com/me/app"
 
 
 def test_parse_alert_risk_fields():

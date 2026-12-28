@@ -301,3 +301,9 @@ def test_narrow_header_reserves_two_lines_for_the_refresh_text():
 def test_table_box_contains_its_hidden_labels() -> None:
     # Absolutely placed labels in off-screen columns would widen the whole page.
     assert "position: relative" in _rule(".table-wrap")
+
+
+def test_severity_column_is_centered() -> None:
+    rule = re.search(r"\.table \.severity \{([^}]*)\}", CSS)
+    assert rule
+    assert "text-align: center" in rule.group(1)

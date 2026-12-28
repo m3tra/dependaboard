@@ -1725,6 +1725,49 @@ def test_cvss_column_sits_next_to_severity(
     assert cells[1] == f"<td>{text}</td>"
 
 
+@pytest.mark.parametrize("group", ["alerts", "package"])
+def test_repository_cell_links_to_the_repository(group: str) -> None:
+    client, _ = build_client(snapshot_with(make_alert(repo="me/app")))
+    table = client.get(f"/?group={group}").text.split('<table class="table')[-1]
+    cell = re.findall(r"<td.*?</td>", table, flags=re.S)[2]
+    assert '<a href="https://github.com/me/app" target="_blank"' in cell
+    assert ">me/app</a>" in cell
+
+
+def test_repository_lists_link_to_the_repository() -> None:
+    client, _ = build_client(
+        make_snapshot(
+            RepoResult("me/off", RepoStatus.ALERTS_DISABLED),
+            RepoResult("me/bad", RepoStatus.FORBIDDEN),
+        )
+    )
+    body = client.get("/").text
+    for repo in ("me/off", "me/bad"):
+        items = re.findall(rf"<li>[^\n]*{repo}[^\n]*</li>", body)
+        assert items
+        link = f'<li><a href="https://github.com/{repo}" target="_blank"'
+        assert all(item.startswith(link) for item in items)
+
+
+def test_malformed_repository_name_is_plain_text() -> None:
+    client, _ = build_client(snapshot_with(make_alert(repo="me/a/b")))
+    body = client.get("/").text
+    assert "<td>me/a/b</td>" in body
+    assert 'href="https://github.com/me/a/b"' not in body
+
+
+@pytest.mark.parametrize("group", ["alerts", "package"])
+def test_severity_header_and_cells_are_centered(group: str) -> None:
+    client, _ = build_client(snapshot_with(make_alert()))
+    body = client.get(f"/?group={group}").text
+    badges = body.count('<span class="badge sev-')
+    assert badges
+    assert body.count('<td class="severity"><span class="badge sev-') == badges
+    headers = re.findall(r"<th [^>]*>(?:<a [^>]*>)?Severity<", body)
+    assert headers
+    assert all('class="severity"' in header for header in headers)
+
+
 def test_sort_epss_orders_rows_highest_first_none_last() -> None:
     alerts = (
         make_alert(number=1, package="pkg-low", epss=0.1),
@@ -2242,7 +2285,7 @@ def test_banner_keeps_problem_rows() -> None:
         .text
     )
     assert "rate-limit-banner" in body
-    assert "me/slow: rate limited" in body
+    assert "me/slow</a>: rate limited" in body
 
 
 def test_trend_card_sits_outside_the_auto_fit_chart_grid(client: TestClient) -> None:
@@ -2840,7 +2883,7 @@ def test_search_also_lists_packages_from_sboms() -> None:
     assert "<td>none</td>" in section
     assert "The SBOM for 1 repo is still loading" in section
     assert "SBOM unavailable for 1 repo: the package may be used there" in section
-    assert "me/off: &lt;no access&gt;" in section
+    assert "me/off</a>: &lt;no access&gt;" in section
     assert "Not found in the 1 SBOM loaded." in missing
 
 
