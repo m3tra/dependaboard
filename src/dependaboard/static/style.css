@@ -69,6 +69,12 @@ h1, h2, p {
   margin: 0;
 }
 
+h1 {
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
 h2 {
   font-size: 1.05rem;
   margin-bottom: 0.5rem;
@@ -86,9 +92,24 @@ h2 {
   border-bottom: 1px solid var(--border);
 }
 
+/* Off screen until it has focus. */
+.skip {
+  position: absolute;
+  top: -4rem;
+  left: 1.5rem;
+  z-index: 2;
+  padding: 0.5rem 0.75rem;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+}
+
+.skip:focus {
+  top: 0.5rem;
+}
+
 .brand {
-  font-size: 1.15rem;
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font: 700 18px ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
 }
 
 .brand a {

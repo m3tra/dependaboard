@@ -19,7 +19,7 @@
 | `sbom_cache.py` | `SbomCache`: background loading, 24 h expiry, hourly retry |
 | `seen.py` | Pure logic for new and gone alerts since the last mark |
 | `fix_command.py` | Pure logic for the text behind the "Copy fix" and "Copy version" buttons and the MCP fix fields |
-| `wording.py` | Pure texts: `installed` tells an installed version from a range |
+| `wording.py` | Pure texts: `installed` tells an installed version from a range; `when` writes a local time, with the date unless it is today; `counted` |
 | `mcp_server.py` | `create_mcp_server`: read-only MCP tools ([MCP server](mcp-server.md)) |
 | `app.py` | `create_app`, CSRF check, middleware, routes |
 | `templates/`, `static/` | `index.html`, `error.html`, `base.html`; `style.css`, `charts.js`, `filters.js`, `refresh.js`, vendored Chart.js |
@@ -73,6 +73,8 @@ A `FetchError` becomes `error.html` with status 502. Any other exception becomes
 
 ## Template context and UI
 
+Times on the page are local (`wording.when`), because the server and the browser run on the same computer. A time that is not from today includes the date. `Settings.tz` is None, the zone of this computer; tests pass a fixed zone and clock. The trend chart still counts UTC days.
+
 `app._index_context` passes to `index.html`, besides the filtered alerts and chart data: `overall_counts` (unfiltered severity counts), `total_open`, `affected_repos`, `severity_href` and `sort_href` (view helpers that build allow-listed query strings), `sort_keys` and `filtered` (true when any filter is active).
 
 `view.next_action` gives each alert one action (ready to merge, PR needs work, fix failed, no PR, PR waiting, unknown, no fix yet). A chip row above the filters counts them over all open alerts and links to `?action=...`; actions with no alerts are left out. The trend chart ignores this filter, because closed alerts have no action, and a note under it says so ([ADR 0018](../adr/0018-next-action-and-package-groups.md)).
@@ -93,7 +95,7 @@ An Alerts / Packages switch sets `?group=package`. `view.package_groups` then bu
 
 The "Open alerts over time" card is a stacked area chart (`chart-trend`): `view.trend_data` gives 365 daily points per severity from open and closed alerts, and the Range select (30, 90, 180, 365 days, default 90) slices them in `charts.js` without a reload. Layers stack critical at the bottom; `charts.js` orders them by its own severity list because `tojson` sorts keys. The same filters apply as for the other charts. When `closed_ok` is false for some repos (`closed_unavailable` context key), a note says the history is incomplete for N repos (a failed fetch, or one cut short by the 50-page cap; with a repo filter only that repo is counted). Known limit: reopened alerts count as never closed.
 
-When `Snapshot.rate_limits` is not empty, `index.html` shows a `rate-limit-banner` (`panel-warn`, `role="alert"`) at the top, built by `view.rate_limit_banner`: which parts are affected (repo alerts, fix status, closed-alert history), the latest reset as UTC time plus "in about N min" when known, and "Click Refresh after that." Without a known reset it says "Click Refresh in a few minutes."; once the reset time has passed (the snapshot stays cached) it says "The limit should have reset by now. Click Refresh." It reflects the last fetch only, and is a plain labelled section, not a live region.
+When `Snapshot.rate_limits` is not empty, `index.html` shows a `rate-limit-banner` (`panel-warn`, `role="alert"`) at the top, built by `view.rate_limit_banner`: which parts are affected (repo alerts, fix status, closed-alert history), the latest reset as local time plus "in about N min" when known, and "Click Refresh after that." Without a known reset it says "Click Refresh in a few minutes."; once the reset time has passed (the snapshot stays cached) it says "The limit should have reset by now. Click Refresh." It reflects the last fetch only, and is a plain labelled section, not a live region.
 
 `style.css` defines colour tokens on `:root` (dark) and in `prefers-color-scheme: light`. `charts.js` reads them with `getComputedStyle` on load; `.chart-box` fixes the height and charts use `maintainAspectRatio: false`. The four small charts sit in `.chart-grid` with explicit columns (4 across, 2×2 below 62rem, 1 below 36rem) so no row ends with empty cells; the trend card is in its own full-width `.chart-row` below, because a card spanning every column inside an `auto-fit` grid keeps empty tracks alive.
 

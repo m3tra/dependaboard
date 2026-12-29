@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Dependabot alerts - dependaboard{% endblock %}
+{% block skip %}<a class="skip" href="#alerts">Skip to alerts</a>{% endblock %}
 {% block header_extra %}
 <div id="refresh-status" class="refresh-status" role="status" aria-live="polite"{% if refreshing %} data-resume="true"{% else %} hidden{% endif %}>
   <progress id="refresh-progress" class="refresh-progress" aria-labelledby="refresh-text" max="1" value="0"></progress>
@@ -7,7 +8,7 @@
   <button type="button" id="refresh-cancel" class="refresh-cancel"{% if not refreshing %} hidden{% endif %}>Cancel</button>
 </div>
 <div class="header-meta">
-  <p>{{ total_repos }} repos &middot; fetched {{ fetched_at.strftime("%Y-%m-%d %H:%M UTC") }}</p>
+  <p>Updated <time datetime="{{ fetched_at.isoformat() }}">{{ when(fetched_at) }}</time></p>
   <form id="refresh-form" method="post" action="/refresh">
     <button type="submit">Refresh</button>
   </form>
@@ -36,21 +37,21 @@
 {% endmacro %}
 {% block content %}
 {% if refresh_error %}
-<p class="notice" role="status">Last refresh failed: {{ refresh_error }}. Showing data from {{ fetched_at.strftime("%Y-%m-%d %H:%M UTC") }}.</p>
+<p class="notice" role="status">Last refresh failed: {{ refresh_error }}. Showing data from {{ when(fetched_at) }}.</p>
 {% endif %}
 
 {% if rate_limit_banner %}
 <section class="panel panel-warn rate-limit-banner" aria-label="GitHub rate limit">
   <p><strong>GitHub rate limit reached.</strong>
     {% for source in rate_limit_banner.sources %}{% if source.value == "rest" %}Repo alerts may be missing.{% elif source.value == "graphql" %}Fix status is incomplete.{% elif source.value == "closed" %}Closed-alert history is incomplete.{% endif %}{% if not loop.last %} {% endif %}{% endfor %}
-    {% if rate_limit_banner.reset_at %}Limit resets at <time datetime="{{ rate_limit_banner.reset_at.isoformat() }}">{{ rate_limit_banner.reset_at.strftime("%H:%M") }} UTC</time> (in about {{ rate_limit_banner.minutes }} min). Click Refresh after that.
+    {% if rate_limit_banner.reset_at %}Limit resets at <time datetime="{{ rate_limit_banner.reset_at.isoformat() }}">{{ when(rate_limit_banner.reset_at) }}</time> (in about {{ rate_limit_banner.minutes }} min). Click Refresh after that.
     {% elif rate_limit_banner.reset_passed %}The limit should have reset by now. Click Refresh.
     {% else %}Click Refresh in a few minutes.{% endif %}</p>
 </section>
 {% endif %}
 
 <section aria-labelledby="summary-heading">
-  <h2 id="summary-heading" class="visually-hidden">{{ total_open }} open</h2>
+  <h1 id="summary-heading">{{ counted(total_open, "open alert") }}</h1>
   <div class="tiles">
     <p class="tile"><span class="tile-value">{{ total_open }}</span> <span class="tile-label">Open</span></p>
     {% for sev, count in overall_counts.items() if sev.value in ("critical", "high") %}
@@ -169,7 +170,7 @@
   {% if new_total or params.new_only %}
   <a class="chip" href="{{ new_href(params) }}"{% if params.new_only %} aria-current="true"{% endif %}>New {{ new_total }}</a>
   {% endif %}
-  <span title="Gone means fixed or dismissed. Repositories that failed to load are not counted.">{% if new_total or gone_total %}{{ new_total }} new, {{ gone_total }} gone{% else %}No changes{% endif %} since {{ seen_at.strftime("%Y-%m-%d %H:%M") }} UTC</span>
+  <span title="Gone means fixed or dismissed. Repositories that failed to load are not counted.">{% if new_total or gone_total %}{{ new_total }} new, {{ gone_total }} gone{% else %}No changes{% endif %} since {{ when(seen_at, day_only=true) }}</span>
   {% if new_total or gone_total %}
   <form method="post" action="{{ seen_href }}"><button type="submit">Mark as seen</button></form>
   {% endif %}
@@ -245,6 +246,7 @@
 <p class="notice" role="status">Fix status unavailable for {{ fix_unknown_repos }} repo{{ "" if fix_unknown_repos == 1 else "s" }}</p>
 {% endif %}
 
+<div id="alerts" tabindex="-1">
 {% if groups %}
 <div class="table-wrap">
 <table class="table group-table">
@@ -380,6 +382,7 @@
 {% else %}
 <p class="empty">No open alerts.</p>
 {% endif %}
+</div>
 
 {% if sbom %}
 <section class="panel" id="used-in" aria-labelledby="used-in-heading">

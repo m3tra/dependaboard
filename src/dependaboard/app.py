@@ -5,9 +5,11 @@ import logging
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
+from functools import partial
 from http import HTTPStatus
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -79,6 +81,7 @@ from dependaboard.view import (
     to_query,
     trend_ignores,
 )
+from dependaboard.wording import counted, when
 
 LOCAL_IP = "127.0.0.1"
 ALLOWED_HOSTS = [LOCAL_IP, "localhost"]
@@ -108,10 +111,15 @@ _PROBLEM_STATUSES = (
 )
 
 
+# What templates call that depends on no request.
+TEMPLATE_HELPERS: dict[str, Any] = {"counted": counted}
+
+
 @dataclass(frozen=True)
 class Settings:
     port: int
     first_load_wait: float = FIRST_LOAD_WAIT_SECONDS
+    tz: tzinfo | None = None  # None is the zone of this computer
 
     @property
     def allowed_origins(self) -> frozenset[str]:
@@ -170,7 +178,7 @@ def _sbom_context(
 
 
 def _index_context(
-    snapshot: Snapshot, request: Request, now: datetime, seen: Seen
+    snapshot: Snapshot, request: Request, now: datetime, seen: Seen, tz: tzinfo | None
 ) -> dict[str, object]:
     alerts = snapshot.alerts
     cov = coverage(snapshot.results)
@@ -187,7 +195,7 @@ def _index_context(
         "alerts": shown,
         "params": params,
         "max_search": MAX_SEARCH,
-        "seen_at": seen.at.astimezone(UTC),
+        "seen_at": seen.at,
         "new_count": lambda some: len(new_alerts(some, seen)),
         "new_total": len(new_alerts(alerts, seen)),
         "gone_total": gone_count(snapshot.results, seen),
@@ -206,6 +214,7 @@ def _index_context(
         "problems": [r for r in snapshot.results if r.status in _PROBLEM_STATUSES],
         "fetched_at": snapshot.fetched_at.astimezone(UTC),
         "now": now,
+        "when": partial(when, now=now, tz=tz),
         "charts": chart_data(
             shown, now, filter_alerts(snapshot.closed, params), trend_open
         ),
@@ -389,7 +398,7 @@ def _add_page_routes(
         if sboms is not None and cache.state != "running":
             sboms.ensure([r.repo for r in snapshot.results])
         context = _index_context(
-            snapshot, request, clock(), app.state.seen.since(snapshot)
+            snapshot, request, clock(), app.state.seen.since(snapshot), settings.tz
         )
         context |= _sbom_context(sboms, snapshot, context) | {
             "refreshing": cache.state == "running",
@@ -475,6 +484,7 @@ def create_app(  # noqa: PLR0913, PLR0917  # optional collaborators
     env = Environment(
         loader=PackageLoader("dependaboard", "templates"), autoescape=True
     )
+    env.globals.update(TEMPLATE_HELPERS)
     templates = Jinja2Templates(env=env)
 
     _add_page_routes(app, settings, templates, clock)

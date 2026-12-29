@@ -5,7 +5,7 @@ import re
 import time
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import httpx
@@ -1221,13 +1221,6 @@ async def test_aclose_cancels_the_shared_fetch() -> None:
     assert cancelled.is_set()
 
 
-def test_fetched_time_is_shown_in_utc() -> None:
-    plus_two = timezone(timedelta(hours=2))
-    snap = Snapshot((), datetime(2026, 12, 1, 12, 30, tzinfo=plus_two))
-    client, _ = build_client(snap)
-    assert "fetched 2026-12-01 10:30 UTC" in client.get("/").text
-
-
 def _request(headers: dict[str, str]) -> Request:
     scope = {
         "type": "http",
@@ -2231,7 +2224,8 @@ FIXED_NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 
 
 def client_at(snapshot: Snapshot) -> TestClient:
-    app = create_app(Stub(snapshot), Settings(port=8000), clock=lambda: FIXED_NOW)
+    settings = Settings(port=8000, tz=UTC)
+    app = create_app(Stub(snapshot), settings, clock=lambda: FIXED_NOW)
     return TestClient(app, base_url=BASE_URL)
 
 
@@ -2257,7 +2251,7 @@ def test_banner_for_rest_limit() -> None:
     assert 'aria-label="GitHub rate limit"' in body
     assert "GitHub rate limit reached" in body
     assert "Repo alerts may be missing" in body
-    assert '<time datetime="2026-12-09T12:12:30+00:00">12:12 UTC</time>' in body
+    assert '<time datetime="2026-12-09T12:12:30+00:00">12:12</time>' in body
     assert "in about 13 min" in body
     assert "Click Refresh after that" in body
     assert "Closed-alert history is incomplete" not in body
@@ -2291,7 +2285,7 @@ def test_banner_all_three_sources_in_order() -> None:
 def test_banner_without_reset_omits_time() -> None:
     body = limited_client(RateLimit(RateLimitSource.GRAPHQL)).get("/").text
     assert "Fix status is incomplete" in body
-    assert "<time" not in body
+    assert "<time" not in body[body.index("rate-limit-banner") :]
     assert "Limit resets" not in body
     assert "Click Refresh in a few minutes" in body
     assert "after that" not in body
@@ -2301,7 +2295,7 @@ def test_banner_after_reset_passed_says_so() -> None:
     past = FIXED_NOW - timedelta(minutes=5)
     body = limited_client(RateLimit(RateLimitSource.REST, past)).get("/").text
     assert "The limit should have reset by now. Click Refresh." in body
-    assert "<time" not in body
+    assert "<time" not in body[body.index("rate-limit-banner") :]
     assert "after that" not in body
 
 
@@ -2823,11 +2817,11 @@ def _changed_client() -> tuple[TestClient, Snapshot]:
     stub = Stub(
         snapshot_with(make_alert(number=1), make_alert(number=2, package="kept-pkg"))
     )
-    seen = SeenStore(None)
+    seen, settings = SeenStore(None), Settings(port=8000, tz=UTC)
     first = TestClient(
-        create_app(stub, Settings(port=8000), seen=seen), base_url=BASE_URL
+        create_app(stub, settings, lambda: FIXED_NOW, seen=seen), base_url=BASE_URL
     )
-    assert "No changes since 2026-12-01 00:00 UTC" in first.get("/").text
+    assert "No changes since 1 Dec" in first.get("/").text
     now = replace(
         snapshot_with(
             make_alert(number=2, package="kept-pkg"),
@@ -2836,7 +2830,7 @@ def _changed_client() -> tuple[TestClient, Snapshot]:
         ),
         fetched_at=FETCHED_AT + timedelta(days=1),
     )
-    app = create_app(Stub(now), Settings(port=8000), seen=seen)
+    app = create_app(Stub(now), settings, lambda: FIXED_NOW, seen=seen)
     return TestClient(app, base_url=BASE_URL), now
 
 
@@ -2852,7 +2846,7 @@ SAME_ORIGIN = {"Origin": BASE_URL}
 def test_page_counts_and_tags_what_changed() -> None:
     client, _ = _changed_client()
     body = client.get("/").text
-    assert "2 new, 1 gone since 2026-12-01 00:00 UTC" in body
+    assert "2 new, 1 gone since 1 Dec" in body
     assert body.count('<span class="tag tag-new">new</span>') == 2
     grouped = client.get("/?group=package").text
     assert grouped.count('<span class="tag tag-new">2 new</span>') == 1
@@ -2879,7 +2873,7 @@ def test_mark_as_seen_clears_the_changes_and_returns_to_the_same_view() -> None:
     assert response.status_code == 303
     assert response.headers["location"] == "/?severity=high&group=package#changes"
     body = client.get("/").text
-    assert "No changes since 2026-12-02 00:00 UTC" in body
+    assert "No changes since 2 Dec" in body
     assert "tag-new" not in body
     assert "Mark as seen" not in body
 

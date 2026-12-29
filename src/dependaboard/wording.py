@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from datetime import datetime, tzinfo
 
 from dependaboard.models import Alert
 
@@ -24,3 +25,25 @@ def installed(alert: Alert) -> Installed | None:
     if version:
         return Installed(version.group(1), is_range=False)
     return Installed(_COMMA_RE.sub(", ", alert.installed), is_range=True)
+
+
+def counted(count: int, noun: str) -> str:
+    """Count and noun, e.g. "1 alert" or "16 alerts"."""
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def when(
+    moment: datetime, now: datetime, tz: tzinfo | None, *, day_only: bool = False
+) -> str:
+    """Local time today, else the date with it; `day_only` leaves that time out.
+
+    `tz` None is the zone of this computer.
+    """
+    local, today = moment.astimezone(tz), now.astimezone(tz)
+    clock = f"{local:%H:%M}"
+    if local.date() == today.date():
+        return clock
+    day = f"{local.day} {local:%b}"
+    if local.year != today.year:
+        day = f"{day} {local.year}"
+    return day if day_only else f"{day}, {clock}"
