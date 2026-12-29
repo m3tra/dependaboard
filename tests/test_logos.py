@@ -96,9 +96,10 @@ def test_ecosystem_filter_choice_has_the_logo(ecosystem: str) -> None:
     options = body[body.index('<select id="ecosystem"') :].split("</select>")[0]
     assert re.search(
         rf'<option value="{ecosystem}"><svg class="logo"[^>]*>'
-        rf'<use href="/static/vendor/logos\.svg#{ecosystem}"/></svg> {ecosystem}</',
+        rf'<use href="/static/vendor/logos\.svg#{ecosystem}"/></svg> '
+        rf"{ecosystem} \(1\)</",
         options,
     )
-    assert '<option value="">All</option>' in options
+    assert '<option value="">All ecosystems</option>' in options
     # The closed dropdown shows a copy of the chosen option, logo included.
     assert "<button><selectedcontent></selectedcontent></button>" in options

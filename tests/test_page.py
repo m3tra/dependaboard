@@ -9,6 +9,8 @@ from dependaboard.app import Settings, create_app
 from dependaboard.github import FetchError
 from dependaboard.models import (
     Alert,
+    FixStatus,
+    PrChecks,
     RateLimit,
     RateLimitSource,
     RepoResult,
@@ -216,3 +218,97 @@ def test_every_class_on_the_page_is_styled(url: str) -> None:
     root = parse(client.get(url).text)
     used = {name for node in root.everything() for name in node.classes}
     assert used - HOOKS - css_classes() == set()
+
+
+READY = {"pr_url": "https://github.com/me/app/pull/9", "pr_checks": PrChecks.READY}
+THREE = (
+    make_alert(
+        number=1, package="aa", ecosystem="npm", severity=Severity.CRITICAL, **READY
+    ),
+    make_alert(number=2, package="bb", fix_status=FixStatus.FAILED),
+    make_alert(number=3, package="cc", severity=Severity.LOW, fix_status=FixStatus.OK),
+)
+
+
+def _tabs(url: str) -> dict[str, dict[str, str]]:
+    return {a.text(): a.attrs for a in page(*THREE, url=url).one(".tabs").all("a")}
+
+
+def test_tabs_count_what_the_other_filters_leave() -> None:
+    tabs = _tabs("/")
+    assert list(tabs) == ["All 3", "Ready to merge 1", "Update by hand 2"]
+    assert [t for t, attrs in tabs.items() if "aria-current" in attrs] == ["All 3"]
+    low = _tabs("/?severity=low")
+    assert list(low) == ["All 1", "Ready to merge 0", "Update by hand 1"]
+    assert low["Update by hand 1"]["href"] == "/?severity=low&action=by_hand"
+    chosen = _tabs("/?action=no_fix")
+    assert "aria-current" in chosen["No fix yet 0"]
+    empty = page(*THREE, url="/?action=no_fix").one("#alerts").text()
+    assert empty == "No alerts match these filters. Clear filters"
+
+
+def test_old_action_link_opens_update_by_hand() -> None:
+    root = page(*THREE, url="/?action=fix_failed")
+    assert root.one("#step-by_hand").attrs["aria-current"] == "true"
+    text = root.one("#alerts").text()
+    assert "bb" in text
+    assert "cc" in text
+    assert "aa" not in text
+
+
+def _options(root: Node, name: str) -> list[str]:
+    return [option.text() for option in root.one(name).all("option")]
+
+
+def test_filter_row_controls() -> None:
+    root = page(*THREE)
+    form = root.one("form.filters")
+    labelled = {label.attrs["for"] for label in form.all("label")}
+    controls = [*form.all("input"), *form.all("select")]
+    assert {c.attrs["id"] for c in controls} == labelled
+    assert _options(root, "#repo") == ["All repositories", "app"]
+    ecosystems = _options(root, "#ecosystem")
+    assert ecosystems == ["All ecosystems", "npm (1)", "pip (2)"]
+    low = page(*THREE, url="/?severity=low")
+    assert _options(low, "#ecosystem")[1:] == ["npm (0)", "pip (1)"]
+
+
+@pytest.mark.parametrize(("query", "checked"), [("", 0), ("0", 1), ("1", 0)])
+@pytest.mark.parametrize(
+    ("name", "label"), [("dev", "Runtime only"), ("transitive", "Direct only")]
+)
+def test_filter_boxes_send_only_the_zero_that_hides(name, label, query, checked):
+    form = page(*THREE, url=f"/?{name}={query}").one("form.filters")
+    (box,) = [i for i in form.all("input") if i.attrs["name"] == name]
+    assert (box.attrs["type"], box.attrs["value"]) == ("checkbox", "0")
+    assert ("checked" in box.attrs) is bool(checked)
+    texts = {node.attrs["for"]: node.text() for node in form.all("label")}
+    assert texts[box.attrs["id"]] == label
+
+
+@pytest.mark.parametrize(
+    ("url", "text"),
+    [
+        ("/", "3 alerts"),
+        ("/?severity=low", "1 of 3 alerts"),
+        ("/?group=package", "3 packages"),
+        ("/?group=package&severity=low", "1 of 3 packages"),
+        ("/?action=no_fix", "0 of 3 alerts"),
+    ],
+)
+def test_result_count(url: str, text: str) -> None:
+    assert page(*THREE, url=url).one("#result-count").text() == text
+
+
+@pytest.mark.parametrize(
+    ("url", "href"),
+    [
+        ("/", None),
+        ("/?group=package&sort=age", None),
+        ("/?dev=0", "/"),
+        ("/?group=package&severity=low", "/?group=package"),
+    ],
+)
+def test_clear_filters(url: str, href: str | None) -> None:
+    links = page(*THREE, url=url).all("#clear")
+    assert [a.attrs["href"] for a in links] == ([href] if href else [])

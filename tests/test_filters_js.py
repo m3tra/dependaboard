@@ -48,6 +48,11 @@ def test_change_fetches_form_url_and_swaps_in_place_without_reload() -> None:
 
 
 @needs_node
+def test_result_count_is_announced_after_a_swap() -> None:
+    assert run("change")["announced"] == "2 of 16 alerts"
+
+
+@needs_node
 def test_submit_is_intercepted() -> None:
     out = run("submit")
     assert out["prevented"] == 1

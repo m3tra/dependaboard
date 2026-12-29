@@ -73,12 +73,31 @@ class NextAction(StrEnum):
     NO_FIX = "no_fix"
 
 
+class Step(StrEnum):
+    """What the user has to do, in tab order; joins some next actions."""
+
+    MERGE = "merge"
+    BY_HAND = "by_hand"
+    FIX_PR = "fix_pr"
+    WAIT_PR = "wait_pr"
+    NO_FIX = "no_fix"
+    UNKNOWN = "unknown"
+
+
+# A failed fix and a missing pull request leave the user the same work. Bookmarks
+# made before the tabs hold these values.
+_BY_HAND = {
+    NextAction.FIX_FAILED.value: Step.BY_HAND,
+    NextAction.NO_PR.value: Step.BY_HAND,
+}
+
+
 @dataclass(frozen=True)
 class ViewParams:
     severity: Severity | None = None
     repo: str | None = None
     ecosystem: str | None = None
-    action: NextAction | None = None
+    action: Step | None = None
     group: Grouping = Grouping.ALERTS
     sort: SortKey = SortKey.SEVERITY
     desc: bool = True
@@ -131,13 +150,14 @@ def parse_view_params(
 ) -> ViewParams:
     """Build ViewParams; anything not allow-listed silently falls back to default."""
     direction = query.get("dir")
+    action = query.get("action", "")
     sort = _allowed_enum(SortKey, query.get("sort"))
     group = _allowed_enum(Grouping, query.get("group"))
     return ViewParams(
         severity=_allowed_enum(Severity, query.get("severity")),
         repo=_allowed_member(query.get("repo"), known_repos),
         ecosystem=_allowed_member(query.get("ecosystem"), known_ecosystems),
-        action=_allowed_enum(NextAction, query.get("action")),
+        action=_allowed_enum(Step, action) or _BY_HAND.get(action),
         group=Grouping.ALERTS if group is None else group,
         sort=SortKey.SEVERITY if sort is None else sort,
         desc=direction != _DIR_ASC,
@@ -174,8 +194,8 @@ def severity_href(params: ViewParams, severity: Severity) -> str:
     return to_query(replace(params, severity=chosen))
 
 
-def action_href(params: ViewParams, action: NextAction | None) -> str:
-    return to_query(replace(params, action=action))
+def step_href(params: ViewParams, step: Step | None) -> str:
+    return to_query(replace(params, action=step))
 
 
 def group_href(params: ViewParams, group: Grouping) -> str:
@@ -197,7 +217,7 @@ def trend_ignores(params: ViewParams) -> list[str]:
     """Active filters the trend cannot use: closed alerts lack that data."""
     active = {
         "search": params.search,
-        "next action": params.action,
+        "next step": params.action,
         "new": params.new_only,
     }
     return [name for name, value in active.items() if value]
@@ -328,6 +348,32 @@ def action_counts(alerts: Iterable[Alert]) -> dict[NextAction, int]:
     return counts
 
 
+def step(alert: Alert) -> Step:
+    action = next_action(alert)
+    return _BY_HAND.get(action.value) or Step(action.value)
+
+
+_STEP_LABELS = {
+    Step.MERGE: "Ready to merge",
+    Step.BY_HAND: "Update by hand",
+    Step.FIX_PR: "PR needs work",
+    Step.WAIT_PR: "PR waiting",
+    Step.NO_FIX: "No fix yet",
+    Step.UNKNOWN: "Unknown",
+}
+
+
+def step_label(step: Step) -> str:
+    return _STEP_LABELS[step]
+
+
+def step_counts(alerts: Iterable[Alert]) -> dict[Step, int]:
+    counts = dict.fromkeys(Step, 0)
+    for alert in alerts:
+        counts[step(alert)] += 1
+    return counts
+
+
 def filter_by_action(alerts: Iterable[Alert], action: NextAction | None) -> list[Alert]:
     """Separate from `filter_alerts`, which also filters closed alerts."""
     return [a for a in alerts if action is None or next_action(a) is action]
@@ -347,7 +393,15 @@ def _searchable(alert: Alert) -> str:
 def matching(alerts: Iterable[Alert], params: ViewParams) -> list[Alert]:
     """Alerts that pass every filter but `new_only`, which needs the seen marks."""
     found = filter_by_search(filter_alerts(alerts, params), params.search)
-    return filter_by_action(found, params.action)
+    return [a for a in found if params.action is None or step(a) is params.action]
+
+
+def repo_names(repos: Iterable[str]) -> dict[str, str]:
+    """Full name to shown name: the owner says nothing when all share it."""
+    full = list(repos)
+    if len({name.partition("/")[0] for name in full}) != 1:
+        return {name: name for name in full}
+    return {name: name.partition("/")[2] or name for name in full}
 
 
 def config_missing(results: Iterable[RepoResult]) -> tuple[RepoResult, ...]:

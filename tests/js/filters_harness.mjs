@@ -31,6 +31,7 @@ const live = {
   replaceWith: (n) => { log.swaps += 1; log.swappedHtml = n.html; },
 };
 const focused = [];
+const announce = { textContent: "" };
 const focusable = (id) => ({ id, focus: (options) => focused.push(options ? [id, options] : [id]) });
 // Text typed while the request was running must survive the swap.
 const typed = { id: "q", type: "search", value: "lodash new" };
@@ -43,6 +44,7 @@ const newNode = (html) => ({ html, childNodes: [part("new-top", ""), newCharts, 
 const doc = {
   activeElement: scenario === "search-focus" || scenario === "back-search" ? typed : { id: scenario === "focus" ? "repo" : scenario === "focus-gone" ? "clear" : "" },
   getElementById: (id) => (id === "live" ? live : id === "repo" || id === "alerts" ? focusable(id)
+    : id === "result-count" ? { textContent: log.swaps ? "2 of 16 alerts" : "16 alerts" } : id === "announce" ? announce
     : id === "q" ? (scenario === "search-pending" ? { value: "lodash & co", defaultValue: "" } : freshSearch)
     : id === "refresh-status" ? { hidden: scenario !== "refresh-followed" }
     : withCharts && id === "charts" ? oldCharts : withCharts && id === "chart-data" ? oldData : null),
@@ -166,6 +168,7 @@ await settle();
 
 log.busy = attrs["aria-busy"];
 log.focused = focused;
+log.announced = announce.textContent;
 log.searchValue = freshSearch.value;
 log.parts = live.childNodes.map((n) => n.name);
 log.listeners = Object.keys(listeners).sort();

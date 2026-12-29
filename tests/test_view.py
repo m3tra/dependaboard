@@ -27,9 +27,9 @@ from dependaboard.view import (
     Grouping,
     NextAction,
     SortKey,
+    Step,
     ViewParams,
     action_counts,
-    action_href,
     action_label,
     action_phrase,
     affected_repo_count,
@@ -52,10 +52,15 @@ from dependaboard.view import (
     package_groups,
     parse_view_params,
     rate_limit_banner,
+    repo_names,
     severity_counts,
     severity_href,
     sort_alerts,
     sort_href,
+    step,
+    step_counts,
+    step_href,
+    step_label,
     to_query,
     trend_data,
 )
@@ -255,7 +260,7 @@ def test_matching_applies_severity_search_and_action_together():
         mk("o/a", Severity.HIGH, T0, "axios", n=3),
         replace(wanted, number=4, patched_version="1.0"),
     ]
-    p = ViewParams(severity=Severity.HIGH, search="lod", action=NextAction.NO_FIX)
+    p = ViewParams(severity=Severity.HIGH, search="lod", action=Step.NO_FIX)
     assert matching([*others, wanted], p) == [wanted]
     assert matching(others, ViewParams()) == others
 
@@ -950,25 +955,70 @@ def test_filter_by_action():
     assert filter_by_action([todo, unknown], None) == [todo, unknown]
 
 
-@pytest.mark.parametrize("action", list(NextAction))
-def test_action_round_trips_through_the_link(action):
-    params = ViewParams(action=action, severity=Severity.LOW)
-    query = dict(parse_qsl(urlsplit(to_query(params)).query))
-    assert query["action"] == action.value
-    assert parse_view_params(query, REPOS, ECOS) == params
+@pytest.mark.parametrize("chosen", list(Step))
+def test_step_round_trips_through_its_link(chosen):
+    link = step_href(ViewParams(severity=Severity.LOW), chosen)
+    query = dict(parse_qsl(urlsplit(link).query))
+    expected = ViewParams(action=chosen, severity=Severity.LOW)
+    assert parse_view_params(query, REPOS, ECOS) == expected
 
 
-@pytest.mark.parametrize("value", ["nope", "MERGE", ""])
-def test_unknown_action_is_ignored(value):
-    assert parse_view_params({"action": value}, REPOS, ECOS) == ViewParams()
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("by_hand", Step.BY_HAND),
+        ("fix_failed", Step.BY_HAND),  # old bookmarks
+        ("no_pr", Step.BY_HAND),
+        ("merge", Step.MERGE),
+        ("unknown", Step.UNKNOWN),
+        ("MERGE", None),
+        ("nope", None),
+        ("", None),
+    ],
+)
+def test_action_param_takes_tabs_and_old_bookmarks(value, expected):
+    assert parse_view_params({"action": value}, REPOS, ECOS).action is expected
+
+
+def test_step_labels_in_tab_order():
+    assert [step_label(s) for s in Step] == [
+        "Ready to merge",
+        "Update by hand",
+        "PR needs work",
+        "PR waiting",
+        "No fix yet",
+        "Unknown",
+    ]
+
+
+def test_failed_fix_and_missing_pull_request_are_one_step():
+    failed = actionable(fix_status=FixStatus.FAILED)
+    alerts = [actionable(), failed, actionable(pr_denied=True)]
+    assert [step(a) for a in alerts] == [Step.BY_HAND, Step.BY_HAND, Step.UNKNOWN]
+    counts = step_counts(alerts)
+    assert list(counts) == list(Step)
+    assert {s: n for s, n in counts.items() if n} == {Step.BY_HAND: 2, Step.UNKNOWN: 1}
+
+
+@pytest.mark.parametrize(
+    ("repos", "names"),
+    [
+        (["me/app", "me/lib"], ["app", "lib"]),
+        (["me/app", "you/app"], ["me/app", "you/app"]),
+        (["x"], ["x"]),
+        ([], []),
+    ],
+)
+def test_repo_names_drop_an_owner_that_says_nothing(repos, names):
+    assert repo_names(repos) == dict(zip(repos, names, strict=True))
 
 
 def test_links_keep_the_action_and_action_links_keep_the_rest():
-    params = ViewParams(action=NextAction.MERGE, repo="o/a")
+    params = ViewParams(action=Step.MERGE, repo="o/a")
     assert "action=merge" in severity_href(params, Severity.LOW)
     assert "action=merge" in sort_href(params, SortKey.AGE)
-    assert action_href(params, NextAction.NO_PR) == "/?repo=o%2Fa&action=no_pr"
-    assert action_href(params, None) == "/?repo=o%2Fa"
+    assert step_href(params, Step.BY_HAND) == "/?repo=o%2Fa&action=by_hand"
+    assert step_href(params, None) == "/?repo=o%2Fa"
 
 
 def test_chart_data_trend_can_use_other_alerts():
@@ -1050,7 +1100,7 @@ def test_grouping_param():
 def test_links_keep_the_grouping():
     params = ViewParams(group=Grouping.PACKAGE, severity=Severity.LOW, repo="o/a")
     assert "group=package" in severity_href(params, Severity.HIGH)
-    assert "group=package" in action_href(params, NextAction.MERGE)
+    assert "group=package" in step_href(params, Step.MERGE)
     assert clear_href(params) == "/?group=package"
     assert group_href(params, Grouping.ALERTS) == "/?severity=low&repo=o%2Fa"
 
@@ -1085,7 +1135,7 @@ def test_search_survives_every_link_except_clear() -> None:
     params = ViewParams(search="a&b ü")
     links = (
         severity_href(params, Severity.HIGH),
-        action_href(params, NextAction.MERGE),
+        step_href(params, Step.MERGE),
         group_href(params, Grouping.PACKAGE),
         sort_href(params, SortKey.AGE),
     )

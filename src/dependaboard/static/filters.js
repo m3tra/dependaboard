@@ -8,6 +8,8 @@
   const STATUS_ID = "refresh-status";
   const SEARCH_ID = "q";
   const ALERTS_ID = "alerts";
+  const COUNT_ID = "result-count";
+  const ANNOUNCE_ID = "announce";
   const CHARTS_ID = "charts";
   const CHART_DATA_ID = "chart-data";
   if (!window.fetch || !window.DOMParser || !document.getElementById(LIVE_ID)) {
@@ -94,6 +96,15 @@
     }
   }
 
+  // The count is replaced with the page, which screen readers do not notice.
+  function announceCount() {
+    const count = document.getElementById(COUNT_ID);
+    const status = document.getElementById(ANNOUNCE_ID);
+    if (count && status) {
+      status.textContent = count.textContent;
+    }
+  }
+
   function swap(html, url, fromHistory) {
     const parsed = new window.DOMParser().parseFromString(html, "text/html");
     const next = parsed.getElementById(LIVE_ID);
@@ -117,6 +128,7 @@
       remember(url);
     }
     // A link that is gone after its own click, such as "Clear filters".
+    announceCount();
     const again = focusId
       ? document.getElementById(focusId) || document.getElementById(ALERTS_ID)
       : null;

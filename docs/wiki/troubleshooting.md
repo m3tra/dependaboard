@@ -30,7 +30,7 @@ If the page loads before data is ready, wait: the first load fetches every repo 
 
 You reached the server by a name other than `127.0.0.1` or `localhost`. Use one of those.
 
-## Next action says Unknown
+## Next step says Unknown
 
 The fix status could not be fetched (see any rate-limit banner), or the token may not read pull requests in that repo. In the second case the Fix column shows a `?` whose tooltip says so: add "Pull requests: Read-only" to the token ([setup](setup-and-tokens.md)), then Refresh.
 

@@ -173,20 +173,15 @@
 </section>
 <script type="application/json" id="chart-data">{{ charts|tojson }}</script>
 
-<nav class="chips view-chips" aria-label="View">
-  {% for grouping in groupings %}
-  <a id="view-{{ grouping.value }}" class="chip swap" href="{{ group_href(params, grouping) }}"{% if params.group == grouping %} aria-current="true"{% endif %}>{{ "Packages" if grouping.value == "package" else "Alerts" }}</a>
+<div class="work">
+<nav class="tabs" aria-label="Filter by next step">
+  <a id="step-all" class="swap tab" href="{{ step_href(params, None) }}"{% if params.action is none %} aria-current="true"{% endif %}>All {{ step_total }}</a>
+  {% for step, count in step_counts.items() %}
+  <a id="step-{{ step.value }}" class="swap tab" href="{{ step_href(params, step) }}"{% if params.action == step %} aria-current="true"{% endif %}>{{ step_label(step) }} {{ count }}</a>
   {% endfor %}
 </nav>
 
-<nav class="chips action-chips" aria-label="Filter by next action">
-  <a id="step-all" class="chip swap" href="{{ action_href(params, None) }}"{% if params.action is none %} aria-current="true"{% endif %}>Any action</a>
-  {% for action, count in action_counts.items() if count or params.action == action %}
-  <a id="step-{{ action.value }}" class="chip swap" href="{{ action_href(params, action) }}"{% if params.action == action %} aria-current="true"{% endif %}>{{ action_label(action) }} {{ count }}</a>
-  {% endfor %}
-</nav>
-
-<div class="filter-bar">
+<div class="filter-row">
   <form method="get" action="/" class="filters" aria-label="Filter alerts">
     {% if params.severity %}<input type="hidden" name="severity" value="{{ params.severity.value }}">{% endif %}
     {% if params.action %}<input type="hidden" name="action" value="{{ params.action.value }}">{% endif %}
@@ -194,39 +189,38 @@
     {% if params.group.value != "alerts" %}<input type="hidden" name="group" value="{{ params.group.value }}">{% endif %}
     {% if params.sort.value != "severity" %}<input type="hidden" name="sort" value="{{ params.sort.value }}">{% endif %}
     {% if not params.desc %}<input type="hidden" name="dir" value="asc">{% endif %}
-    <div class="field">
-      <label for="q">Search</label>
-      <input type="search" id="q" name="q" value="{{ params.search }}" maxlength="{{ max_search }}" placeholder="Package, CVE, GHSA, text" title="Press Enter to search" autocomplete="off">
-    </div>
-    <div class="field">
-      <label for="repo">Repository</label>
-      <select id="repo" name="repo">
-        <option value="">All</option>
-        {% for name in repos %}
-        <option value="{{ name }}"{% if params.repo == name %} selected{% endif %}>{{ name }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="field">
-      <label for="ecosystem">Ecosystem</label>
-      <select id="ecosystem" name="ecosystem">
-        <button><selectedcontent></selectedcontent></button>
-        <option value="">All</option>
-        {% for name in ecosystems %}
-        <option value="{{ name }}"{% if params.ecosystem == name %} selected{% endif %}>{{ eco(name) }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="field field-check">
-      <input type="hidden" name="dev" value="0">
-      <label for="dev"><input type="checkbox" id="dev" name="dev" value="1"{% if params.show_dev %} checked{% endif %}> Dev dependencies</label>
-    </div>
-    <div class="field field-check">
-      <input type="hidden" name="transitive" value="0">
-      <label for="transitive"><input type="checkbox" id="transitive" name="transitive" value="1"{% if params.show_transitive %} checked{% endif %}> Transitive dependencies</label>
-    </div>
+    <label for="q" class="visually-hidden">Search alerts</label>
+    <input type="search" id="q" name="q" value="{{ params.search }}" maxlength="{{ max_search }}" placeholder="Search package, CVE or text" title="Press Enter to search" autocomplete="off">
+    <label for="repo" class="visually-hidden">Repository</label>
+    <select id="repo" name="repo">
+      <option value="">All repositories</option>
+      {% for full, name in names.items() %}
+      <option value="{{ full }}"{% if params.repo == full %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+    <label for="ecosystem" class="visually-hidden">Ecosystem</label>
+    <select id="ecosystem" name="ecosystem">
+      <button><selectedcontent></selectedcontent></button>
+      <option value="">All ecosystems</option>
+      {% for name, count in ecosystems.items() %}
+      <option value="{{ name }}"{% if params.ecosystem == name %} selected{% endif %}>{{ eco(name) }} ({{ count }})</option>
+      {% endfor %}
+    </select>
+    <label for="dev" class="check"><input type="checkbox" id="dev" name="dev" value="0"{% if not params.show_dev %} checked{% endif %}> Runtime only</label>
+    <label for="transitive" class="check"><input type="checkbox" id="transitive" name="transitive" value="0"{% if not params.show_transitive %} checked{% endif %}> Direct only</label>
     <noscript><button type="submit">Apply</button></noscript>
   </form>
+  <div class="results">
+    <p id="result-count">{% if shown_count != all_count %}{{ shown_count }} of {% endif %}{{ counted(all_count, noun) }}</p>
+    {% if filtered %}
+    <a id="clear" class="swap" href="{{ clear_href(params) }}">Clear filters</a>
+    {% endif %}
+    <nav class="switch" aria-label="View">
+      {% for grouping in groupings %}
+      <a id="view-{{ grouping.value }}" class="swap" href="{{ group_href(params, grouping) }}"{% if params.group == grouping %} aria-current="true"{% endif %}>{{ "Packages" if grouping.value == "package" else "Alerts" }}</a>
+      {% endfor %}
+    </nav>
+  </div>
 </div>
 
 {% if sbom %}
@@ -428,6 +422,8 @@
 </section>
 {% endif %}
 </div>
+</div>
+<p id="announce" class="visually-hidden" role="status"></p>
 
 {% if coverage.on %}
 <section class="panel coverage" aria-labelledby="coverage-heading">

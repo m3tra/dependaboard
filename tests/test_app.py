@@ -812,7 +812,7 @@ def test_hostile_repo_name_escaped_in_hrefs() -> None:
         flags=re.S,
     )
     assert "<script>" not in page
-    assert re.search(r"<option[^>]*>o/&#34;&gt;&lt;script&gt;</option>", page)
+    assert re.search(r"<option[^>]*>&#34;&gt;&lt;script&gt;</option>", page)
     assert re.search(r'<a id="sev-low"[^>]*repo=o%2F%22%3E%3Cscript%3E', page)
 
 
@@ -1896,46 +1896,20 @@ def test_package_used_outside_dev_stays_above_the_splitter() -> None:
     assert _SPLITTER not in client.get("/?group=package").text
 
 
-def _checkbox(body: str, name: str) -> str:
-    for tag in re.findall(r"<input [^>]*>", body):
-        if 'type="checkbox"' in tag and f'name="{name}"' in tag:
-            return tag
-    raise AssertionError(name)
-
-
-def test_dependency_checkboxes_default_checked() -> None:
-    body = _dep_client().get("/").text
-    for name in ("dev", "transitive"):
-        assert " checked" in _checkbox(body, name)
-        assert f'<input type="hidden" name="{name}" value="0">' in body
-    for pkg in ("pkg-dev", "pkg-trans", "pkg-both", "pkg-plain"):
-        assert pkg in body
-
-
-def test_unchecking_dev_hides_dev_rows() -> None:
+def test_runtime_only_hides_dev_rows() -> None:
     body = _dep_client().get("/?dev=0").text
-    assert " checked" not in _checkbox(body, "dev")
-    assert " checked" in _checkbox(body, "transitive")
     assert "pkg-dev" not in body
     assert "pkg-both" not in body
     assert "pkg-trans" in body
     assert "pkg-plain" in body
 
 
-def test_unchecking_transitive_hides_transitive_rows() -> None:
+def test_direct_only_hides_transitive_rows() -> None:
     body = _dep_client().get("/?transitive=0").text
-    assert " checked" not in _checkbox(body, "transitive")
     assert "pkg-trans" not in body
     assert "pkg-both" not in body
     assert "pkg-dev" in body
     assert "pkg-plain" in body
-
-
-def test_form_submission_shape_checked_means_shown() -> None:
-    # A browser sends the hidden 0 first, then the checkbox 1 when it is ticked.
-    body = _dep_client().get("/?dev=0&dev=1&transitive=0&transitive=1").text
-    for pkg in ("pkg-dev", "pkg-trans", "pkg-both", "pkg-plain"):
-        assert pkg in body
 
 
 @pytest.mark.parametrize(
@@ -1954,9 +1928,9 @@ def test_hiding_everything_shows_clear_filters(query: str, alert: Alert) -> None
     assert 'href="/"' in body
 
 
-def test_dependency_filters_survive_severity_chip_and_sort_links() -> None:
+def test_dependency_filters_survive_tab_and_sort_links() -> None:
     body = _dep_client().get("/?dev=0&transitive=0").text
-    assert re.search(r'class="chip swap" href="/\?[^"]*dev=0', body)
+    assert re.search(r'id="step-all"[^>]* href="/\?[^"]*dev=0', body)
     assert re.search(r'class="swap sort" href="/\?[^"]*transitive=0', body)
 
 
@@ -2525,48 +2499,17 @@ def _action_client() -> TestClient:
     return build_client(snapshot_with(*alerts))[0]
 
 
-def _action_chips(body: str) -> dict[str, str]:
-    """Chip text to its opening tag, for the next action row only."""
-    nav = re.search(
-        r'<nav [^>]*aria-label="Filter by next action">(.*?)</nav>', body, re.S
-    )
-    assert nav
-    return {text: tag for tag, text in re.findall(r"(<a [^>]*>)([^<]*)</a>", nav[1])}
-
-
-def test_action_filter_shows_only_matching_alerts() -> None:
-    body = _action_client().get("/?action=fix_failed").text
-    assert "failed-pkg" in body
-    assert "todo-pkg" not in body
-    chips = _action_chips(body)
-    assert [t for t, tag in chips.items() if "aria-current" in tag] == ["Fix failed 1"]
-
-
-def test_action_chips_count_all_open_alerts_and_skip_empty_actions() -> None:
-    body = _action_client().get("/?severity=low").text
-    chips = _action_chips(body)
-    assert list(chips) == ["Any action", "Fix failed 1", "No PR 1"]
-    assert 'href="/?severity=low&amp;action=no_pr"' in chips["No PR 1"]
-    assert "aria-current" in chips["Any action"]
-
-
-def test_selected_action_keeps_its_chip_at_zero() -> None:
-    body = _action_client().get("/?action=merge").text
-    assert "aria-current" in _action_chips(body)["Ready to merge 0"]
-    assert "No alerts match these filters." in body
-
-
 def test_filter_form_carries_the_action() -> None:
     client = _action_client()
-    hidden = '<input type="hidden" name="action" value="fix_failed">'
+    hidden = '<input type="hidden" name="action" value="by_hand">'
     assert hidden in client.get("/?action=fix_failed").text
     assert 'name="action"' not in client.get("/").text
 
 
 def test_trend_ignores_the_action_filter_and_says_so() -> None:
     client = _action_client()
-    note = "This chart ignores these filters: next action."
-    plain, filtered = client.get("/").text, client.get("/?action=fix_failed").text
+    note = "This chart ignores these filters: next step."
+    plain, filtered = client.get("/").text, client.get("/?action=merge").text
     assert note not in plain
     assert note in filtered
     assert chart_json(filtered)["trend"] == chart_json(plain)["trend"]
@@ -2715,7 +2658,7 @@ def test_search_filters_the_list_and_charts_but_not_the_trend() -> None:
     assert "This chart ignores these filters: search." in found
     assert "This chart ignores" not in plain
     both = client.get("/?q=pkg&action=no_pr").text
-    assert "This chart ignores these filters: search, next action." in both
+    assert "This chart ignores these filters: search, next step." in both
 
 
 def test_search_box_shows_the_search_escaped() -> None:

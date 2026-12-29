@@ -312,25 +312,109 @@ button:hover {
   height: 160px;
 }
 
-/* Filter bar */
-.filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 0.75rem 1rem;
-  margin-bottom: 0.75rem;
+/* Next-step tabs and filter row */
+.work {
+  min-width: 0;
 }
 
-.chips {
+.tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: 0 22px;
+  border-bottom: 1px solid var(--border);
 }
 
-.view-chips,
-.action-chips {
-  margin-bottom: 0.75rem;
+.tab {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 2px;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab[aria-current] {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 12px 0 10px;
+  font-size: 14px;
+}
+
+.filters {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.filters input[type="search"],
+.filters select {
+  height: 34px;
+  padding: 0 10px;
+}
+
+.filters input[type="search"] {
+  flex: 1 1 180px;
+  max-width: 280px;
+  min-width: 0;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  white-space: nowrap;
+}
+
+.results {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.switch {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.switch a {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 10px;
+  color: var(--muted);
+  text-decoration: none;
+  border-radius: 5px;
+}
+
+.switch a:hover {
+  color: var(--text);
+}
+
+.switch a[aria-current] {
+  color: var(--text);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .changes {
@@ -342,57 +426,9 @@ button:hover {
   font-size: 0.875rem;
 }
 
-.chip {
-  padding: 0.2rem 0.75rem;
-  color: var(--text);
-  text-decoration: none;
-  font-size: 0.85rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  transition: border-color 0.15s;
-}
-
-.chip:hover {
-  border-color: var(--accent);
-}
-
-.chip[aria-current="true"] {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-}
-
-.filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0.5rem;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.field label,
 .hint {
   color: var(--muted);
   font-size: 0.8rem;
-}
-
-.field-check {
-  justify-content: flex-end;
-  min-height: 2.25rem;
-}
-
-.field-check label {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  color: var(--text);
-  font-size: 0.875rem;
-  white-space: nowrap;
 }
 
 /* Table */
@@ -536,6 +572,7 @@ th[aria-sort="descending"] .sort::after {
 
   /* Wide enough for the longest name, so a new choice moves nothing. */
   #ecosystem {
+    align-items: center;
     min-width: 8.5rem;
   }
 

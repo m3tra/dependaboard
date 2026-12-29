@@ -3,6 +3,7 @@
 import contextlib
 import logging
 import time
+from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, tzinfo
@@ -51,8 +52,6 @@ from dependaboard.view import (
     Grouping,
     SortKey,
     ViewParams,
-    action_counts,
-    action_href,
     action_label,
     action_phrase,
     age_days,
@@ -75,11 +74,16 @@ from dependaboard.view import (
     package_groups,
     parse_view_params,
     rate_limit_banner,
+    repo_names,
     seen_href,
     severity_counts,
     severity_href,
     sort_alerts,
     sort_href,
+    step,
+    step_counts,
+    step_href,
+    step_label,
     to_query,
     trend_ignores,
 )
@@ -115,7 +119,6 @@ _PROBLEM_STATUSES = (
 
 # What templates call that depends on no request.
 TEMPLATE_HELPERS: dict[str, Any] = {
-    "action_href": action_href,
     "action_label": action_label,
     "action_phrase": action_phrase,
     "age_days": age_days,
@@ -135,6 +138,8 @@ TEMPLATE_HELPERS: dict[str, Any] = {
     "severity_href": severity_href,
     "sort_href": sort_href,
     "sort_keys": list(SortKey),
+    "step_href": step_href,
+    "step_label": step_label,
 }
 
 
@@ -221,6 +226,32 @@ def _heading_context(
     }
 
 
+def _filter_context(
+    snapshot: Snapshot, params: ViewParams, pool: list[Alert], shown: list[Alert]
+) -> dict[str, object]:
+    """The tabs, the filter row and how much of the list is shown."""
+    alerts = snapshot.alerts
+    repos, ecosystems = _known_values(snapshot)
+    counts = step_counts(matching(pool, replace(params, action=None)))
+    in_use = {step(a) for a in alerts} | {params.action}
+    per_ecosystem = Counter(
+        a.ecosystem for a in matching(pool, replace(params, ecosystem=None))
+    )
+    grouped = params.group is Grouping.PACKAGE
+    groups = package_groups(shown) if grouped else []
+    return {
+        "step_total": sum(counts.values()),
+        "step_counts": {s: n for s, n in counts.items() if s in in_use},
+        "names": repo_names(repos),
+        "ecosystems": {name: per_ecosystem[name] for name in ecosystems},
+        "groups": groups,
+        "noun": "package" if grouped else "alert",
+        "shown_count": len(groups) if grouped else len(shown),
+        "all_count": len(package_groups(alerts)) if grouped else len(alerts),
+        "filtered": is_filtered(params),
+    }
+
+
 def _overview_context(
     snapshot: Snapshot, params: ViewParams, shown: list[Alert], now: datetime
 ) -> dict[str, object]:
@@ -262,20 +293,16 @@ def _index_context(
         "params": params,
         "max_search": MAX_SEARCH,
         "new_count": lambda some: len(new_alerts(some, seen)),
-        "repos": repos,
-        "ecosystems": ecosystems,
         "fetched_at": snapshot.fetched_at.astimezone(UTC),
         "now": now,
         "when": partial(when, now=now, tz=tz),
-        "action_counts": action_counts(alerts),
-        "groups": package_groups(shown) if params.group is Grouping.PACKAGE else [],
         "rate_limit_banner": rate_limit_banner(snapshot.rate_limits, now),
         "fix_unknown_repos": fix_unknown_repo_count(alerts),
-        "filtered": is_filtered(params),
     }
     return (
         page
         | _heading_context(snapshot, params, pool, seen)
+        | _filter_context(snapshot, params, pool, shown)
         | _overview_context(snapshot, params, shown, now)
     )
 
