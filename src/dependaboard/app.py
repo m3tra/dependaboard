@@ -38,6 +38,7 @@ from dependaboard.fix_command import (
     fix_note,
     fix_version,
     shared_command,
+    shared_notes,
 )
 from dependaboard.github import Fetcher, FetchError, Progress
 from dependaboard.models import (
@@ -170,13 +171,13 @@ TEMPLATE_HELPERS: dict[str, Any] = {
     "settings_url": safe_repo_settings_url,
     "severity_href": severity_href,
     "shared_command": shared_command,
+    "shared_notes": shared_notes,
     "sort_href": sort_href,
     "sort_keys": list(SortKey),
     "step": step,
     "step_href": step_href,
     "step_label": step_label,
     "step_phrase": step_phrase,
-    "top_repos": TOP_REPOS,
 }
 
 
@@ -333,8 +334,12 @@ def _repo_context(
     snapshot: Snapshot, params: ViewParams, pool: list[Alert]
 ) -> dict[str, object]:
     watched = coverage(snapshot.results).on
+    bars = repo_bars(matching(pool, replace(params, repo=None)), params.repo)
+    # The selected one stays in sight: a click on it clears it.
+    folded = [bar for bar in bars[TOP_REPOS:] if bar.repo != params.repo]
     return {
-        "repo_bars": repo_bars(matching(pool, replace(params, repo=None)), params.repo),
+        "repo_bars": [bar for bar in bars if bar not in folded],
+        "folded_bars": folded,
         "quiet_repos": [r for r in watched if not r.alerts],
     }
 

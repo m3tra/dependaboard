@@ -217,6 +217,11 @@ def test_table_box_contains_its_hidden_labels() -> None:
     assert "position: relative" in _rule(".box")
 
 
+def test_long_names_do_not_widen_the_filter_lists() -> None:
+    rule = _rule(".filters select")
+    assert "max-width: min(16rem, 100%)" in rule
+
+
 def test_severity_never_breaks_inside_a_word() -> None:
     assert "white-space: nowrap" in _rule(".c-sev")
 

@@ -114,6 +114,11 @@ def shared_command(alerts: Collection[Alert]) -> str | None:
     return commands.pop()
 
 
+def shared_notes(alerts: Collection[Alert]) -> list[str]:
+    """Each distinct limit of the alerts' commands once."""
+    return list(dict.fromkeys(note for a in alerts if (note := fix_note(a))))
+
+
 def fix_version(alert: Alert) -> str | None:
     """The package and its fixed version, to edit a file by hand.
 

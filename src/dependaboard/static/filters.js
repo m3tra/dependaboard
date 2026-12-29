@@ -96,6 +96,19 @@
     }
   }
 
+  // The used link can be gone, such as "Clear filters", or inside a closed list,
+  // where it cannot take the focus.
+  function focusAgain(id, previous, keepTyped) {
+    const control = document.getElementById(id);
+    if (control) {
+      restoreFocus(control, previous, keepTyped);
+    }
+    const alerts = document.getElementById(ALERTS_ID);
+    if (alerts && (!control || document.activeElement !== control)) {
+      alerts.focus({ preventScroll: true });
+    }
+  }
+
   // The count is replaced with the page, which screen readers do not notice.
   function announceCount() {
     const count = document.getElementById(COUNT_ID);
@@ -129,13 +142,9 @@
     } else {
       remember(url);
     }
-    // A link that is gone after its own click, such as "Clear filters".
     announceCount();
-    const again = focusId
-      ? document.getElementById(focusId) || document.getElementById(ALERTS_ID)
-      : null;
-    if (again) {
-      restoreFocus(again, active, !fromHistory);
+    if (focusId) {
+      focusAgain(focusId, active, !fromHistory);
     }
     // The browser anchors its scroll position to what stayed, such as the chart.
     window.scrollTo(left, top);

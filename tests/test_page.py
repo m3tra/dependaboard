@@ -619,6 +619,15 @@ def test_two_boxes() -> None:
     assert _sections(*dev) == [dev_title]
 
 
+def test_opened_package_row_shows_the_limits_of_its_command() -> None:
+    row = _package_rows(*(make_alert(number=n, **NO_PR) for n in (1, 2)))[0]
+    cell = row.one(".c-next")
+    assert PUR_NOTE not in cell.shown()
+    assert cell.text().endswith(PUR_NOTE)
+    apart = [make_alert(number=n, repo=f"me/{n}", **NO_PR) for n in (1, 2)]
+    assert PUR_NOTE not in _package_rows(*apart)[0].text()
+
+
 def test_package_headings_count_packages() -> None:
     mixed = [
         make_alert(number=n, scope=scope)
@@ -790,7 +799,9 @@ def test_repo_card() -> None:
 def test_selected_repo_stays_in_sight() -> None:
     root = results_page(*_many_repos(), url="/?repo=me%2Fr20")
     more = root.one(".card.repos").all("details")[0]
-    assert "open" in more.attrs
+    # Not in the folded list, which is closed and scrolls.
+    assert _bar_names(more) == ["r16 5", "r17 4", "r18 3", "r19 2"]
+    assert more.one("summary").text() == "4 more repos"
     (chosen,) = [b for b in root.all(".repo-bar") if "aria-current" in b.attrs]
     assert chosen.shown() == "r20 1"
     assert chosen.attrs["href"] == "/"

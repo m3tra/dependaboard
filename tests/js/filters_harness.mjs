@@ -33,17 +33,24 @@ const live = {
 };
 const focused = [];
 const announce = { textContent: "" };
-const focusable = (id) => ({ id, focus: (options) => focused.push(options ? [id, options] : [id]) });
+const focusable = (id) => ({
+  id,
+  focus(options) {
+    focused.push(options ? [id, options] : [id]);
+    // What is inside a closed <details> cannot take the focus.
+    if (scenario !== "focus-folded" || id === "alerts") { doc.activeElement = this; }
+  },
+});
 // Text typed while the request was running must survive the swap.
 const typed = { id: "q", type: "search", value: "lodash new" };
 const freshSearch = {
   id: "q", type: "search", value: "lodash", defaultValue: "lodash",
-  focus: focusable("q").focus,
+  focus(options) { focused.push(["q", options]); doc.activeElement = this; },
   setSelectionRange: (from, to) => { log.caret = [from, to]; },
 };
 const newNode = (html) => ({ html, childNodes: [part("new-top", ""), newCharts, newData, part("new-table", "")] });
 const doc = {
-  activeElement: scenario === "search-focus" || scenario === "back-search" ? typed : { id: scenario === "focus" ? "repo" : scenario === "focus-gone" ? "clear" : "" },
+  activeElement: scenario === "search-focus" || scenario === "back-search" ? typed : { id: scenario === "focus" || scenario === "focus-folded" ? "repo" : scenario === "focus-gone" ? "clear" : "" },
   getElementById: (id) => (id === "live" ? live : id === "repo" || id === "alerts" ? focusable(id)
     : id === "result-count" ? { textContent: log.swaps ? "2 of 16 alerts" : "16 alerts" } : id === "announce" ? announce
     : id === "q" ? (scenario === "search-pending" ? { value: "lodash & co", defaultValue: "" } : freshSearch)

@@ -35,6 +35,9 @@ PLUS_ONE = timezone(timedelta(hours=1))
         ("==2.31.*", "==2.31.*", True),
         ("1.2.3, 1.2.4", "1.2.3, 1.2.4", True),
         ("latest", "latest", True),
+        ("1.x", "1.x", True),
+        ("= 1.2.X", "= 1.2.X", True),
+        ("1.0.0-next.1", "1.0.0-next.1", False),
     ],
 )
 def test_installed_tells_a_version_from_a_range(sent, text, is_range):

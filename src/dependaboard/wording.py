@@ -7,8 +7,9 @@ from datetime import date, datetime, tzinfo
 
 from dependaboard.models import Alert
 
-# One version, on its own or pinned with `=` or `==`; anything else is a range.
-_VERSION_RE = re.compile(r"={0,2}\s*(v?[0-9][A-Za-z0-9.+_!-]*)")
+# One version, on its own or pinned with `=` or `==`; anything else is a range,
+# also one with a placeholder such as 1.x.
+_VERSION_RE = re.compile(r"={0,2}\s*(?![^+-]*\.[xX](?:\.|$))(v?[0-9][A-Za-z0-9.+_!-]*)")
 _COMMA_RE = re.compile(r"\s*,\s*")
 # Odds of being exploited in the next 30 days that stand out on the page.
 LIKELY_PERCENT = 5.0

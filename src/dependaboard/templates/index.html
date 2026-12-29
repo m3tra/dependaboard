@@ -152,7 +152,12 @@
   </td>
   <td class="c-next">
     <p>{% for step, count in g.steps %}{{ count }} {{ step_phrase(step, count) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
-    {% if command %}{{ copy_box(command, "command") }}{% endif %}
+    {% if command %}
+    {{ copy_box(command, "command") }}
+    {% for note in shared_notes(g.alerts) %}
+    <p class="sub when-open">{{ note }}</p>
+    {% endfor %}
+    {% endif %}
   </td>
   {{ last_cells(g.epss, g.oldest) }}
 </tr>
@@ -405,17 +410,16 @@
 
 <section class="card repos" aria-labelledby="repos-heading">
   <h2 id="repos-heading">By repository</h2>
-  {% for bar in repo_bars[:top_repos] %}
+  {% for bar in repo_bars %}
   {{ repo_bar(bar) }}
   {% else %}
   <p class="sub">No matching alerts.</p>
   {% endfor %}
-  {% set more = repo_bars[top_repos:] %}
-  {% if more %}
-  <details{% if more|selectattr("repo", "equalto", params.repo)|list %} open{% endif %}>
-    <summary>{{ counted(more|length, "more repo") }}</summary>
+  {% if folded_bars %}
+  <details>
+    <summary>{{ counted(folded_bars|length, "more repo") }}</summary>
     <div class="scroll">
-      {% for bar in more %}
+      {% for bar in folded_bars %}
       {{ repo_bar(bar) }}
       {% endfor %}
     </div>

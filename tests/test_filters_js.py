@@ -92,6 +92,11 @@ def test_focus_goes_to_the_alerts_when_the_used_link_is_gone() -> None:
 
 
 @needs_node
+def test_focus_goes_to_the_alerts_when_the_used_link_is_folded_away() -> None:
+    assert [name for name, _ in run("focus-folded")["focused"]] == ["repo", "alerts"]
+
+
+@needs_node
 @pytest.mark.parametrize("scenario", ["http-error", "json", "no-live", "network"])
 def test_unexpected_response_falls_back_to_normal_navigation(scenario: str) -> None:
     out = run(scenario)
