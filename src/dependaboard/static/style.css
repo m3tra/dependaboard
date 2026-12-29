@@ -596,7 +596,12 @@ button:hover {
   line-height: 24px;
 }
 
-.c-sev { width: 9%; }
+/* Not in the middle of a word when the column is narrow. */
+.c-sev {
+  width: 9%;
+  white-space: nowrap;
+}
+
 .c-pkg { width: 24%; }
 .c-repo { width: 11%; }
 .c-have { width: 11.5%; }
@@ -816,9 +821,9 @@ main {
     display: block;
   }
 
-  .c-sev { width: 14.5%; }
-  .c-pkg { width: 36.5%; }
-  .c-next { width: 39.5%; }
+  .c-sev { width: 15.5%; }
+  .c-pkg { width: 36%; }
+  .c-next { width: 39%; }
   .c-age { width: 9.5%; }
 
   .list th:not(:first-child, :last-child),
@@ -836,49 +841,6 @@ main {
   .list {
     min-width: 575px;
   }
-}
-
-/* Table of the search results */
-.table-wrap {
-  position: relative; /* keeps hidden labels inside the scroll box */
-  overflow-x: auto;
-  margin-bottom: 1rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9rem;
-}
-
-.table th,
-.table td {
-  padding: 0.45rem 0.5rem;
-  text-align: left;
-  white-space: nowrap;
-  border-bottom: 1px solid var(--border);
-}
-
-.table tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.table thead th {
-  color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 600;
-  background: var(--panel);
-}
-
-.table tbody tr:hover {
-  background: var(--panel);
-}
-
-.group-text {
-  min-width: 10rem;
-  white-space: normal;
 }
 
 .sort {
@@ -902,20 +864,6 @@ th[aria-sort="ascending"] .sort::after {
 th[aria-sort="descending"] .sort::after {
   content: " \25BC";
   font-size: 0.7em;
-}
-
-.pkg {
-  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-}
-
-/* As wide as its text up to a limit, then wraps; a long name would otherwise
-   make the table scroll sideways. */
-.pkg-text {
-  display: inline-block;
-  width: max-content;
-  max-width: 12.75rem;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 .tag {
@@ -987,6 +935,16 @@ th[aria-sort="descending"] .sort::after {
   font-size: 0.875rem;
 }
 
+.box > .notice {
+  margin: 0;
+  padding: 8px 10px;
+}
+
+.box > .notice summary {
+  min-height: 24px;
+  cursor: pointer;
+}
+
 .empty {
   padding: 1.5rem;
   text-align: center;
@@ -1006,11 +964,6 @@ th[aria-sort="descending"] .sort::after {
 
 .panel-warn {
   border-color: var(--sev-high);
-}
-
-.panel ul {
-  margin: 0;
-  padding-left: 1.25rem;
 }
 
 .refresh-status {
@@ -1100,30 +1053,6 @@ th[aria-sort="descending"] .sort::after {
 
 .refresh-cancel[hidden] {
   visibility: hidden;
-}
-
-.coverage-list {
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.coverage-list + .coverage-list {
-  margin-top: 0.5rem;
-}
-
-.coverage-list > summary {
-  cursor: pointer;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-.coverage-list > summary:hover {
-  border-color: var(--accent);
-}
-
-.coverage-list[open] > summary {
-  margin-bottom: 0.5rem;
 }
 
 @media (max-width: 480px) {

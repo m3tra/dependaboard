@@ -243,7 +243,10 @@
 </div>
 
 {% if sbom %}
-<p class="notice"><a href="#used-in">{{ "Used in %d %s"|format(sbom.repo_count, "repo" if sbom.repo_count == 1 else "repos") if sbom.total else "Not found in the loaded SBOMs" }}</a></p>
+{% if sbom.total %}{% set found = "Installed in " ~ counted(sbom.repo_count, "repo") %}
+{% elif sbom.loaded %}{% set found = "Not found in the " ~ counted(sbom.loaded, "package list") ~ " loaded" %}
+{% else %}{% set found = "No package lists loaded yet" %}{% endif %}
+<p class="notice"><a href="#used-in">{{ found }}</a></p>
 {% endif %}
 
 {% if fix_unknown_repos %}
@@ -292,38 +295,34 @@
 </div>
 
 {% if sbom %}
-<section class="panel" id="used-in" aria-labelledby="used-in-heading">
-  <h2 id="used-in-heading">Packages in SBOMs</h2>
-  <p class="notice">Every use of a matching package name or version, with or without an alert. Only the repository and ecosystem filters apply here.</p>
+<section class="box" id="used-in" aria-labelledby="used-in-heading">
+  <h2 id="used-in-heading">{{ found }}</h2>
+  <p class="notice">Every match in the package lists (SBOMs) of your repos, with or without an alert. Only the repository and ecosystem filters apply here.</p>
   {% if sbom.rows %}
-  <div class="table-wrap">
-  <table class="table">
-    <caption class="visually-hidden">Matching packages by repository</caption>
+  <table class="list">
+    <caption class="visually-hidden">{{ found }}</caption>
     <thead>
       <tr>
         <th scope="col">Package</th>
         <th scope="col">Repository</th>
-        <th scope="col">Versions</th>
-        <th scope="col">Open alerts</th>
+        <th scope="col">Installed</th>
+        <th scope="col" class="num">Open alerts</th>
       </tr>
     </thead>
     <tbody>
       {% for use in sbom.rows %}
       <tr>
-        <td class="pkg"><span class="pkg-text">{{ use.name }} <span class="tag">{{ eco(use.ecosystem) }}</span></span></td>
-        <td>{{ repo_link(use.repo) }}</td>
-        <td class="group-text">{{ use.versions|join(", ") if use.versions else "unknown" }}</td>
-        <td>{{ use.alert_count if use.alert_count else "none" }}</td>
+        <td>{{ eco_mark(use.ecosystem) }} <span class="name">{{ use.name }}</span></td>
+        <td>{{ repo_link(use.repo, "plain") }}</td>
+        <td>{% if use.versions %}<span class="ver">{{ use.versions|join(", ") }}</span>{% else %}<span class="sub">Unknown</span>{% endif %}</td>
+        <td class="num">{{ use.alert_count or "None" }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
-  </div>
   {% if sbom.total > sbom.rows|length %}
   <p class="notice">Showing {{ sbom.rows|length }} of {{ sbom.total }}. Search for more words to narrow it down.</p>
   {% endif %}
-  {% else %}
-  <p class="empty">Not found in the {{ sbom.loaded }} {{ "SBOM" if sbom.loaded == 1 else "SBOMs" }} loaded.</p>
   {% endif %}
   {% if sbom.waiting %}
   <p class="notice" role="status">{{ "The SBOM for 1 repo is" if sbom.waiting == 1 else "SBOMs for %d repos are"|format(sbom.waiting) }} still loading. Search again in a moment.</p>
@@ -332,11 +331,11 @@
   <p class="notice">{{ sbom.outdated|length }} {{ "SBOM" if sbom.outdated|length == 1 else "SBOMs" }} could not be updated; earlier data is shown.</p>
   {% endif %}
   {% if sbom.unavailable %}
-  <details class="coverage-list">
+  <details class="notice">
     <summary>SBOM unavailable for {{ sbom.unavailable|length }} {{ "repo" if sbom.unavailable|length == 1 else "repos" }}: the package may be used there</summary>
     <ul>
       {% for s in sbom.unavailable %}
-      <li>{{ repo_link(s.repo) }}: {{ s.problem }}</li>
+      <li>{{ repo_link(s.repo, "plain") }}: {{ s.problem }}</li>
       {% endfor %}
     </ul>
   </details>

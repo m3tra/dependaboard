@@ -2114,23 +2114,14 @@ def _sbom_client() -> tuple[TestClient, list[str]]:
     return TestClient(app, base_url=BASE_URL), asked
 
 
-def test_search_also_lists_packages_from_sboms() -> None:
+def test_search_reads_the_sboms_of_every_repo() -> None:
     client, asked = _sbom_client()
     with client:
-        assert "Packages in SBOMs" not in client.get("/").text
-        body = client.get("/?q=lodash").text
-        missing = client.get("/?q=left-pad").text
+        client.get("/?q=lodash")
     assert asked == ["me/app", "me/late", "me/off"]  # also repos with alerts off
-    assert "No alerts match these filters." in body
-    assert '<a href="#used-in">Used in 1 repo</a>' in body
-    section = body[body.index('id="used-in"') :]
-    assert "4.17.20" in section
-    assert "<td>none</td>" in section
-    assert "The SBOM for 1 repo is still loading" in section
-    assert "SBOM unavailable for 1 repo: the package may be used there" in section
-    assert "off</a>: &lt;no access&gt;" in section
-    assert "Not found in the 1 SBOM loaded." in missing
 
 
 def test_page_works_without_sboms(client: TestClient) -> None:
-    assert "SBOM" not in client.get("/?q=lodash").text
+    body = client.get("/?q=lodash").text
+    assert "SBOM" not in body
+    assert "used-in" not in body

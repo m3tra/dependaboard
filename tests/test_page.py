@@ -1,5 +1,6 @@
 """What the page shows, read from its HTML as a tree."""
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from typing import cast
@@ -22,6 +23,7 @@ from dependaboard.models import (
     Severity,
     Snapshot,
 )
+from dependaboard.sbom_cache import SbomCache
 from tests.page import Node, parse
 from tests.test_app import (
     BASE_URL,
@@ -31,6 +33,7 @@ from tests.test_app import (
     Stub,
     _async_client,
     _changed_client,
+    _sbom_client,
     _seen_action,
     client_at,
     make_alert,
@@ -820,3 +823,42 @@ def test_trend_card() -> None:
     assert shown == ["90"]
     assert notes["30"].text() == "2 today, the highest in these 30 days."
     assert [key.text() for key in card.all(".key")] == ["Critical and high", "All"]
+
+
+def test_search_lists_where_a_package_is_installed() -> None:
+    client, _ = _sbom_client()
+    with client:
+        assert parse(client.get("/").text).all("#used-in") == []
+        root = parse(client.get("/?q=lodash").text)
+        missing = parse(client.get("/?q=left-pad").text)
+    (link,) = [a for a in root.all("a") if a.attrs["href"] == "#used-in"]
+    box = root.one("#used-in")
+    assert link.text() == box.one("h2").text() == "Installed in 1 repo"
+    assert box.one("caption").text() == "Installed in 1 repo"
+    headers = [th.text() for th in box.all("th")]
+    assert headers == ["Package", "Repository", "Installed", "Open alerts"]
+    assert [td.shown() for td in box.all("td")] == ["lodash", "app", "4.17.20", "None"]
+    note = "Every match in the package lists (SBOMs) of your repos, with or without an"
+    assert f"{note} alert. Only the repository and ecosystem filters apply here." in (
+        box.text()
+    )
+    assert "The SBOM for 1 repo is still loading" in box.text()
+    assert "SBOM unavailable for 1 repo: the package may be used there" in box.text()
+    assert "off: <no access>" in box.one("details").text()
+    title = "Not found in the 1 package list loaded"
+    assert missing.one("#used-in").one("h2").text() == title
+    assert missing.one("#used-in").all("table") == []
+
+
+def test_search_before_any_package_list_has_loaded() -> None:
+    async def fetch(_repos: Sequence[str], _on_result: object) -> None:
+        return None
+
+    app = create_app(
+        Stub(snapshot_with(make_alert())),
+        Settings(port=8000),
+        sboms=SbomCache(fetch),
+    )
+    with TestClient(app, base_url=BASE_URL) as client:
+        box = parse(client.get("/?q=lodash").text).one("#used-in")
+    assert box.one("h2").text() == "No package lists loaded yet"

@@ -139,7 +139,8 @@ def test_every_styled_class_is_used():
 
 def test_charts_have_fixed_height_and_table_scrolls():
     assert re.search(r"\.chart-box\s*\{[^}]*height:\s*9rem", CSS)
-    assert re.search(r"\.table-wrap\s*\{[^}]*overflow-x:\s*auto", CSS)
+    phone = CSS[CSS.index("@container (max-width: 574px)") :]
+    assert re.search(r"\.box\s*\{\s*overflow-x: auto", phone)
 
 
 def mix(fg: str, bg: str, pct: int) -> str:
@@ -214,6 +215,10 @@ def test_narrow_header_reserves_two_lines_for_the_refresh_text():
 def test_table_box_contains_its_hidden_labels() -> None:
     # Absolutely placed labels in off-screen columns would widen the whole page.
     assert "position: relative" in _rule(".box")
+
+
+def test_severity_never_breaks_inside_a_word() -> None:
+    assert "white-space: nowrap" in _rule(".c-sev")
 
 
 def test_stuck_headings_never_cover_the_focus() -> None:
