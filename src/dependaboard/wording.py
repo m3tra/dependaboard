@@ -1,6 +1,7 @@
 """Pure texts for the page and the MCP tools: installed versions, times, scores."""
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 
@@ -9,6 +10,9 @@ from dependaboard.models import Alert
 # One version, on its own or pinned with `=` or `==`; anything else is a range.
 _VERSION_RE = re.compile(r"={0,2}\s*(v?[0-9][A-Za-z0-9.+_!-]*)")
 _COMMA_RE = re.compile(r"\s*,\s*")
+# Odds of being exploited in the next 30 days that stand out on the page.
+LIKELY_PERCENT = 5.0
+_LEAST_PERCENT = 0.1
 
 
 @dataclass(frozen=True)
@@ -47,3 +51,25 @@ def when(
     if local.year != today.year:
         day = f"{day} {local.year}"
     return day if day_only else f"{day}, {clock}"
+
+
+def odds(epss: float | None) -> str:
+    """EPSS percent with one decimal; a tiny value is not shown as zero."""
+    if epss is None:
+        return "—"
+    return f"<{_LEAST_PERCENT}%" if epss < _LEAST_PERCENT else f"{epss:.1f}%"
+
+
+def likely(epss: float | None) -> bool:
+    """Whether the shown odds stand out."""
+    return epss is not None and round(epss, 1) >= LIKELY_PERCENT
+
+
+def section_title(alerts: Collection[Alert], count: int, noun: str) -> str:
+    """Heading of a table; `alerts` decide the kind, `count` and `noun` the rest."""
+    scopes = {a.scope for a in alerts}
+    if scopes == {"development"}:
+        kind = "development-only"
+    else:
+        kind = "runtime or unmarked" if None in scopes else "runtime"
+    return counted(count, f"{kind} {noun}")

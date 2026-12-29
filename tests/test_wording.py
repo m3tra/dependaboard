@@ -4,7 +4,15 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from dependaboard.wording import Installed, counted, installed, when
+from dependaboard.wording import (
+    Installed,
+    counted,
+    installed,
+    likely,
+    odds,
+    section_title,
+    when,
+)
 from tests.test_app import make_alert
 
 NOW = datetime(2026, 12, 28, 13, 32, tzinfo=UTC)
@@ -63,3 +71,35 @@ def test_when_uses_the_local_day_of_now():
 )
 def test_counted(count, text):
     assert counted(count, "alert") == text
+
+
+@pytest.mark.parametrize(
+    ("epss", "text", "stands_out"),
+    [
+        (None, "—", False),
+        (0.0, "<0.1%", False),
+        (0.099, "<0.1%", False),
+        (1.94, "1.9%", False),
+        (4.94, "4.9%", False),
+        (4.96, "5.0%", True),
+        (97.3, "97.3%", True),
+    ],
+)
+def test_exploit_odds(epss, text, stands_out):
+    assert odds(epss) == text
+    assert likely(epss) is stands_out
+
+
+@pytest.mark.parametrize(
+    ("scopes", "title"),
+    [
+        (["runtime"], "1 runtime alert"),
+        (["runtime", "runtime"], "2 runtime alerts"),
+        (["runtime", None], "2 runtime or unmarked alerts"),
+        (["development"], "1 development-only alert"),
+        (["development", "runtime"], "2 runtime alerts"),
+    ],
+)
+def test_section_title(scopes, title):
+    alerts = [make_alert(scope=scope) for scope in scopes]
+    assert section_title(alerts, len(alerts), "alert") == title

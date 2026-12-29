@@ -1,14 +1,17 @@
 """What the page shows, read from its HTML as a tree."""
 
 from datetime import UTC, datetime, timedelta, timezone
+from typing import cast
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from dependaboard.app import Settings, create_app
 from dependaboard.github import FetchError
 from dependaboard.models import (
     Alert,
+    FixFailure,
     FixStatus,
     PrChecks,
     RateLimit,
@@ -209,7 +212,7 @@ def test_in_place_links_can_get_their_focus_back(url: str) -> None:
 
 
 # Read by scripts or tests, not by the stylesheet.
-HOOKS = {"swap", "rate-limit-banner", "copy-label"}
+HOOKS = {"swap", "rate-limit-banner"}
 
 
 @pytest.mark.parametrize("url", LINKED_VIEWS)
@@ -312,3 +315,223 @@ def test_result_count(url: str, text: str) -> None:
 def test_clear_filters(url: str, href: str | None) -> None:
     links = page(*THREE, url=url).all("#clear")
     assert [a.attrs["href"] for a in links] == ([href] if href else [])
+
+
+def first_row(**changes: object) -> Node:
+    """The only alert row of a page with this alert."""
+    (row,) = page(make_alert(**changes)).one("#alerts").one("tbody").all("tr")
+    return row
+
+
+PR = {"pr_url": "https://github.com/me/app/pull/9"}
+NPM = {
+    "ecosystem": "npm",
+    "package": "lodash",
+    "manifest_path": "package-lock.json",
+    "patched_version": "4.17.21",
+}
+UPDATE = 'npm update "lodash"'
+NO_PR = {"fix_status": FixStatus.OK}
+FAILED = {"fix_status": FixStatus.FAILED, "fix_failure": FixFailure("Too old")}
+WHY = "Dependabot has not opened a pull request."
+PUR_NOTE = (
+    "Moves to the latest version, which can be a new major one, and does not update"
+    " hashes. Needs uv."
+)
+OR_BY_HAND = "Or set the version yourself: requests==2.32.0"
+
+
+@pytest.mark.parametrize(
+    ("changes", "closed", "opened"),
+    [
+        (PR | {"pr_checks": PrChecks.READY}, "Ready to merge Open pull request", ""),
+        (
+            PR | {"pr_checks": PrChecks.CONFLICT},
+            "Merge conflicts Open pull request",
+            "",
+        ),
+        (PR | {"pr_checks": None}, "PR waiting Open pull request", ""),
+        (
+            NPM | FAILED,
+            f"Update by hand {UPDATE}",
+            "Dependabot could not update it: Too old",
+        ),
+        (NPM | NO_PR, f"Update by hand {UPDATE}", WHY),
+        (
+            NPM | NO_PR | {"manifest_path": "package.json"},
+            "Update by hand lodash@4.17.21",
+            WHY,
+        ),
+        (
+            NO_PR,
+            'Update by hand uvx pur -r "requirements.txt" --only "requests"',
+            f"{WHY} {PUR_NOTE} {OR_BY_HAND}",
+        ),
+        ({"patched_version": None}, "No fix yet", ""),
+        (NPM, f"Unknown Fix status unavailable. {UPDATE}", ""),
+        (
+            NPM | NO_PR | {"pr_denied": True},
+            f"Unknown The token cannot read pull requests here. {UPDATE}",
+            "",
+        ),
+    ],
+)
+def test_next_step_says_what_to_do(changes, closed, opened):
+    cell = first_row(**changes).one(".c-next")
+    assert cell.shown() == closed
+    assert cell.text() == f"{closed} {opened}".strip()
+
+
+@pytest.mark.parametrize(
+    ("sent", "patched", "cell", "folded"),
+    [
+        ("4.0.3", "4.0.4", "4.0.3 Fixed in 4.0.4", "4.0.3 in app, fixed in 4.0.4"),
+        (
+            ">= 2.31,< 3",
+            "2.32.4",
+            "Allows >= 2.31, < 3 Fixed in 2.32.4",
+            "Allows >= 2.31, < 3 in app, fixed in 2.32.4",
+        ),
+        ("", "2.0", "Unknown Fixed in 2.0", "Unknown version in app, fixed in 2.0"),
+        ("1.0", None, "1.0", "1.0 in app"),
+    ],
+)
+def test_installed_version_stands_above_the_fixed_one(sent, patched, cell, folded):
+    row = first_row(installed=sent, patched_version=patched)
+    assert row.one(".c-have").shown() == cell
+    assert row.one(".c-pkg").one(".narrow").text() == folded
+
+
+def _headers(url: str) -> list[Node]:
+    return page(make_alert(), url=url).one("#alerts").all("th")
+
+
+def test_columns() -> None:
+    headers = _headers("/")
+    assert [th.text() for th in headers] == [
+        "Severity",
+        "Package",
+        "Repository",
+        "Installed",
+        "Next step",
+        "Exploit odds",
+        "Age",
+    ]
+    unsorted = [th.text() for th in headers if not th.all("a")]
+    assert unsorted == ["Installed", "Next step"]
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("", {"Severity": "descending"}),
+        ("sort=age&dir=asc", {"Age": "ascending"}),
+        ("sort=cvss", {}),
+    ],
+)
+def test_only_the_active_column_is_marked(query, expected) -> None:
+    headers = _headers(f"/?{query}")
+    marked = {th.text(): th.attrs for th in headers if "aria-sort" in th.attrs}
+    assert {name: attrs["aria-sort"] for name, attrs in marked.items()} == expected
+
+
+def test_old_sort_link_still_sorts() -> None:
+    alerts = (
+        make_alert(number=1, package="low", cvss=1.0),
+        make_alert(number=2, package="top", cvss=9.0, severity=Severity.LOW),
+    )
+    rows = page(*alerts, url="/?sort=cvss").one("#alerts").one("tbody").all("tr")
+    assert [row.one(".name").text() for row in rows] == ["top", "low"]
+
+
+def test_row_in_short_and_in_full() -> None:
+    client, _ = _changed_client()
+    new = make_alert(number=9, relationship="transitive", cvss=7.5, epss=1.94)
+    now = snapshot_with(new)
+    cast("FastAPI", client.app).state.cache._snapshot = now
+    (row,) = parse(client.get("/").text).one("#alerts").one("tbody").all("tr")
+    package = row.one(".c-pkg")
+    assert package.shown() == "requests New Transitive Bad thing"
+    opened = package.one("details").text()
+    assert "requirements.txt, GHSA-xxxx-yyyy-zzzz" in opened
+    assert "in app, alert 9" in package.one("summary").text()
+    assert row.one(".c-sev").shown() == "High CVSS 7.5"
+    assert row.one(".c-sev").one(".narrow").text() == "Odds 1.9%"
+    assert row.one(".c-odds").text() == "1.9%"
+    assert row.one(".c-age").text() == "38 d"
+
+
+def test_row_prefers_the_cve_and_admits_a_missing_score() -> None:
+    row = first_row(cve_id="CVE-2026-1", cvss=None, html_url=None)
+    assert "requirements.txt, CVE-2026-1" in row.one("details").text()
+    assert row.one(".c-sev").shown() == "High CVSS —"
+    assert row.one("details").all("a") == []
+
+
+def test_row_links_say_where_they_lead() -> None:
+    row = first_row(**PR, relationship="direct")
+    assert row.one(".c-pkg").shown() == "requests Bad thing"
+    alert = row.one("details").one("a")
+    assert alert.text() == "View alert on GitHub"
+    assert alert.attrs["href"] == "https://github.com/me/app/security/dependabot/1"
+    pull = row.one(".c-next").one("a")
+    assert pull.attrs["href"] == PR["pr_url"]
+    for link in (alert, pull):
+        label = link.attrs["aria-label"]
+        assert label.startswith(link.text())
+        assert "requests in app" in label
+    repo = row.one(".c-repo").one("a")
+    assert (repo.text(), repo.attrs["href"]) == ("app", "https://github.com/me/app")
+
+
+def _sections(*alerts: Alert, url: str = "/") -> list[str]:
+    boxes = page(*alerts, url=url).one("#alerts").all("section")
+    titles = [box.one("h2").text() for box in boxes]
+    assert [box.one("caption").text() for box in boxes] == titles
+    return titles
+
+
+def test_two_boxes() -> None:
+    dev = [make_alert(number=n, scope="development") for n in (1, 2)]
+    runtime = make_alert(number=3, scope="runtime", severity=Severity.LOW)
+    unmarked = make_alert(number=4)
+    dev_title = "2 development-only alerts"
+    assert _sections(*dev, runtime) == ["1 runtime alert", dev_title]
+    both = ["2 runtime or unmarked alerts", dev_title]
+    assert _sections(*dev, runtime, unmarked) == both
+    assert _sections(*dev) == [dev_title]
+
+
+@pytest.mark.parametrize(
+    ("manifest", "label"),
+    [
+        ("package-lock.json", 'Copy command: npm update "lodash"'),
+        ("package.json", "Copy version: lodash@4.17.21"),
+    ],
+)
+def test_copy_box(manifest: str, label: str) -> None:
+    button = first_row(**(NPM | NO_PR | {"manifest_path": manifest})).one("button.copy")
+    assert button.attrs["aria-label"] == label
+    assert button.text() == button.attrs["data-copy"] == label.partition(": ")[2]
+
+
+def test_likely_odds_stand_out() -> None:
+    assert first_row(epss=5.0).one(".c-odds").all(".likely")
+    assert not first_row(epss=4.9).all(".likely")
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"package": "<i>x"},
+        {"installed": "<i>x"},
+        {"patched_version": "<i>x"},
+        {"manifest_path": "<i>x"},
+        {"summary": "<i>x"},
+        {"fix_status": FixStatus.FAILED, "fix_failure": FixFailure("<i>x")},
+    ],
+)
+def test_text_from_github_is_escaped(changes: dict[str, object]) -> None:
+    row = first_row(**changes)
+    assert "<i>x" in row.text()
+    assert row.all("i") == []

@@ -38,6 +38,11 @@
   box-sizing: border-box;
 }
 
+/* What gets focus is never under a stuck table heading. */
+html {
+  scroll-padding-top: 2.75rem;
+}
+
 body {
   margin: 0;
   padding: 0 1.5rem 2rem;
@@ -431,7 +436,282 @@ button:hover {
   font-size: 0.8rem;
 }
 
-/* Table */
+/* Alerts: one box per kind, each with a table */
+.box {
+  position: relative; /* keeps hidden labels inside the box */
+  margin-bottom: 18px;
+  overflow: clip; /* unlike "hidden", leaves the headings sticky */
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.box > h2 {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 14px;
+  font-weight: 600;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.list {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+  font-size: 14px;
+}
+
+.list th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 10px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.list td {
+  padding: 9px 10px;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border);
+}
+
+.list tbody:last-child tr:last-child td {
+  border-bottom: 0;
+}
+
+.list tbody tr:hover td {
+  background: var(--panel);
+}
+
+.list .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.list .sort {
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
+}
+
+/* A target of at least 24 px. */
+.list td a {
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
+}
+
+.c-sev { width: 9%; }
+.c-pkg { width: 24%; }
+.c-repo { width: 11%; }
+.c-have { width: 11.5%; }
+.c-next { width: 27.5%; }
+.c-odds { width: 10.5%; }
+.c-age { width: 6.5%; }
+
+.list summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 24px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.list summary::-webkit-details-marker {
+  display: none;
+}
+
+.list summary:hover .name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.list summary .logo {
+  flex: none;
+}
+
+.name {
+  font: 600 15px ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+}
+
+.ver {
+  font: 600 14px/1.5 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+}
+
+.sub {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.plain {
+  color: inherit;
+  text-decoration: none;
+}
+
+.plain:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.likely {
+  color: var(--sev-high);
+  font-weight: 600;
+}
+
+.one {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An open row shows its details in every cell. */
+.when-open,
+.list tr:has(details[open]) .one {
+  display: none;
+}
+
+.list tr:has(details[open]) .when-open {
+  display: block;
+}
+
+.c-next > * + * {
+  margin-top: 4px;
+}
+
+/* A command or version to copy: the text is the button. */
+.copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 8px;
+  text-align: left;
+  border-radius: 5px;
+}
+
+.copy code {
+  flex: 1;
+  min-width: 0;
+  font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+}
+
+/* Lines break between words only, never inside an option. */
+.copy code span {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.icon-copy,
+.icon-check {
+  flex: none;
+  color: var(--muted);
+}
+
+.icon-check,
+.copied .icon-copy {
+  display: none;
+}
+
+.copied {
+  border-color: var(--pr-open);
+}
+
+.copied .icon-check {
+  display: block;
+  color: var(--pr-open);
+}
+
+.badge {
+  display: inline-block;
+  min-width: 62px;
+  padding: 2px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  border: 1px solid transparent;
+  border-radius: 5px;
+}
+
+.sev-critical {
+  color: var(--on-sev);
+  background: var(--sev-critical);
+}
+
+.sev-high {
+  color: var(--sev-high);
+  background: color-mix(in srgb, var(--sev-high) 15%, transparent);
+  border-color: var(--sev-high);
+}
+
+.sev-medium {
+  color: var(--sev-medium);
+  border-color: var(--sev-medium);
+}
+
+.sev-low,
+.sev-unknown {
+  color: var(--muted);
+}
+
+.c-sev .sub,
+.c-sev .narrow {
+  padding-left: 9px;
+}
+
+/* Says in fewer cells what the wide columns say. */
+.narrow {
+  display: none;
+  flex-basis: 100%;
+  font-size: 13px;
+}
+
+main {
+  container-type: inline-size;
+}
+
+@container (max-width: 939px) {
+  .wide {
+    display: none;
+  }
+
+  .narrow {
+    display: block;
+  }
+
+  .c-sev { width: 14.5%; }
+  .c-pkg { width: 36.5%; }
+  .c-next { width: 39.5%; }
+  .c-age { width: 9.5%; }
+
+  .list th:not(:first-child, :last-child),
+  .list td:not(:first-child, :last-child) {
+    padding-right: 6px;
+    padding-left: 6px;
+  }
+}
+
+@container (max-width: 574px) {
+  .box {
+    overflow-x: auto;
+  }
+
+  .list {
+    min-width: 575px;
+  }
+}
+
+/* Table of the package view and the search results */
 .table-wrap {
   position: relative; /* keeps hidden labels inside the scroll box */
   overflow-x: auto;
@@ -612,90 +892,10 @@ th[aria-sort="descending"] .sort::after {
   border-color: var(--accent);
 }
 
-/* Fixed width, also when empty, so what follows lines up in every row. */
-.fix-icon {
-  display: inline-block;
-  width: 1.25rem;
-}
-
-.fix-failed {
-  color: var(--sev-high);
-  font-weight: 700;
-}
-
-.fix-pr {
-  display: inline-block;
-  vertical-align: middle;
-  color: var(--pr-open);
-}
-
-.fix-pr svg {
-  display: block;
-}
-
-.fix-none {
-  color: var(--sev-critical);
-  font-weight: 700;
-}
-
-/* Stacked, so that two buttons do not widen the table. */
-.copy-group {
-  display: inline-grid;
-  gap: 0.25rem;
-  vertical-align: middle;
-}
-
-.copy-fix {
-  padding: 0 0.4rem;
-  font-size: 0.8rem;
-}
-
-.copy-fix svg {
-  vertical-align: -0.1em;
-}
-
-.fix-unknown {
-  color: var(--muted);
-}
-
 .notice {
   margin: 0 0 0.5rem;
   color: var(--muted);
   font-size: 0.875rem;
-}
-
-.badge {
-  display: inline-block;
-  padding: 0.05rem 0.55rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-  border: 1px solid currentcolor;
-  border-radius: 999px;
-}
-
-.sev-critical {
-  color: var(--sev-critical);
-  background: color-mix(in srgb, var(--sev-critical) 15%, transparent);
-}
-
-.sev-high {
-  color: var(--sev-high);
-  background: color-mix(in srgb, var(--sev-high) 15%, transparent);
-}
-
-.sev-medium {
-  color: var(--sev-medium);
-  background: color-mix(in srgb, var(--sev-medium) 15%, transparent);
-}
-
-.sev-low {
-  color: var(--sev-low);
-  background: color-mix(in srgb, var(--sev-low) 15%, transparent);
-}
-
-.sev-unknown {
-  color: var(--sev-unknown);
-  background: color-mix(in srgb, var(--sev-unknown) 12%, transparent);
 }
 
 .empty {

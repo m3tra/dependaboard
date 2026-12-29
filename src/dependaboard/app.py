@@ -87,7 +87,14 @@ from dependaboard.view import (
     to_query,
     trend_ignores,
 )
-from dependaboard.wording import counted, when
+from dependaboard.wording import (
+    counted,
+    installed,
+    likely,
+    odds,
+    section_title,
+    when,
+)
 
 LOCAL_IP = "127.0.0.1"
 ALLOWED_HOSTS = [LOCAL_IP, "localhost"]
@@ -117,6 +124,23 @@ _PROBLEM_STATUSES = (
 )
 
 
+# Ecosystems with a drawing in static/vendor/logos.svg.
+LOGOS = frozenset(
+    {
+        "actions",
+        "composer",
+        "erlang",
+        "go",
+        "maven",
+        "npm",
+        "nuget",
+        "pip",
+        "pub",
+        "rubygems",
+        "rust",
+        "swift",
+    }
+)
 # What templates call that depends on no request.
 TEMPLATE_HELPERS: dict[str, Any] = {
     "action_label": action_label,
@@ -131,13 +155,19 @@ TEMPLATE_HELPERS: dict[str, Any] = {
     "fix_version": fix_version,
     "group_href": group_href,
     "groupings": list(Grouping),
+    "installed": installed,
+    "likely": likely,
+    "logos": LOGOS,
     "new_href": new_href,
     "next_action": next_action,
+    "odds": odds,
     "repo_url": safe_repo_url,
+    "section_title": section_title,
     "settings_url": safe_repo_settings_url,
     "severity_href": severity_href,
     "sort_href": sort_href,
     "sort_keys": list(SortKey),
+    "step": step,
     "step_href": step_href,
     "step_label": step_label,
 }

@@ -10,11 +10,12 @@ from fastapi.testclient import TestClient
 import dependaboard
 from dependaboard.app import Settings, create_app
 from dependaboard.models import Alert, RepoResult, RepoStatus, Severity, Snapshot
+from tests.page import parse
 from tests.test_style import contrast, dark, light
 
-LOGOS = (
-    Path(dependaboard.__file__).parent / "static" / "vendor" / "logos.svg"
-).read_text("utf-8")
+STATIC = Path(dependaboard.__file__).parent / "static"
+LOGOS = (STATIC / "vendor" / "logos.svg").read_text("utf-8")
+ICONS = (STATIC / "icons.svg").read_text("utf-8")
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 # Every ecosystem GitHub's advisory database has, by its name in alerts.
 ECOSYSTEMS = (
@@ -57,27 +58,26 @@ def _page(ecosystem: str, group: str) -> str:
         return client.get(f"/?group={group}").text
 
 
-@pytest.mark.parametrize("group", ["alerts", "package"])
 @pytest.mark.parametrize("ecosystem", ECOSYSTEMS)
-def test_logo_comes_right_before_the_ecosystem_name(ecosystem: str, group: str) -> None:
-    assert re.search(
-        rf'<svg class="logo"[^>]*aria-hidden="true"[^>]*>'
-        rf'<use href="/static/vendor/logos\.svg#{ecosystem}"/></svg> {ecosystem}</',
-        _page(ecosystem, group),
-    )
+def test_logo_names_the_ecosystem(ecosystem: str) -> None:
+    summary = parse(_page(ecosystem, "alerts")).one("#alerts").one("summary")
+    logo = summary.one("svg.logo")
+    assert logo.attrs["role"] == "img"
+    assert logo.one("title").text() == ecosystem
+    assert logo.one("use").attrs["href"] == f"/static/vendor/logos.svg#{ecosystem}"
     assert LOGOS.count(f'<symbol id="{ecosystem}" viewBox="0 0 24 24">') == 1
 
 
-@pytest.mark.parametrize("group", ["alerts", "package"])
-def test_unknown_ecosystem_has_no_logo(group: str) -> None:
-    body = _page('new"#x', group)
-    assert "new&#34;#x</" in body
-    assert 'class="logo"' not in body
+def test_unknown_ecosystem_shows_its_name() -> None:
+    summary = parse(_page('new"#x', "alerts")).one("#alerts").one("summary")
+    assert summary.all("svg.logo") == []
+    assert summary.shown().startswith('new"#x thing')
 
 
-def test_logo_file_only_draws_shapes() -> None:
-    assert set(re.findall(r"<([a-z]+)", LOGOS)) == {"svg", "symbol", "path"}
-    assert "http" not in LOGOS.replace("http://www.w3.org/2000/svg", "")
+@pytest.mark.parametrize("drawing", [LOGOS, ICONS])
+def test_drawings_only_draw_shapes(drawing: str) -> None:
+    assert set(re.findall(r"<([a-z]+)", drawing)) == {"svg", "symbol", "path"}
+    assert "http" not in drawing.replace("http://www.w3.org/2000/svg", "")
 
 
 @pytest.mark.parametrize("ecosystem", ECOSYSTEMS)

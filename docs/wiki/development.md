@@ -25,7 +25,7 @@ See ADR 0005 and the [quality checklist](../quality-checklist.md). Pre-commit ru
 
 ## Ecosystem logos
 
-`static/vendor/logos.svg` holds one `<symbol>` per ecosystem, named as in Dependabot alerts. The shapes are from [Simple Icons](https://simpleicons.org/) 16.42.0 (CC0; the logos are their owners' trademarks), with `pip` using Python's, `pub` Dart's and `erlang` Erlang's. The colors are close to each brand's own, adjusted to a contrast of at least 3:1 on both themes (`tests/test_logos.py`). To add one, copy its path into a new symbol, set its `fill` and add the name to the `eco` macro in `index.html`; other ecosystems show only their name. In the ecosystem filter the logos need a browser with stylable selects (`appearance: base-select`, Chrome and Edge 135+); elsewhere the list is plain text.
+`static/vendor/logos.svg` holds one `<symbol>` per ecosystem, named as in Dependabot alerts. The shapes are from [Simple Icons](https://simpleicons.org/) 16.42.0 (CC0; the logos are their owners' trademarks), with `pip` using Python's, `pub` Dart's and `erlang` Erlang's. The colors are close to each brand's own, adjusted to a contrast of at least 3:1 on both themes (`tests/test_logos.py`). To add one, copy its path into a new symbol, set its `fill` and add the name to `LOGOS` in `app.py`; other ecosystems show only their name. In the ecosystem filter the logos need a browser with stylable selects (`appearance: base-select`, Chrome and Edge 135+); elsewhere the list is plain text.
 
 ## Updating Chart.js
 

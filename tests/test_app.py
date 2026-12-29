@@ -302,12 +302,7 @@ def test_index_age_uses_injected_clock(snapshot: Snapshot, stub: Stub) -> None:
     fixed = datetime(2026, 12, 1, tzinfo=UTC)
     app = create_app(stub, Settings(port=8000), clock=lambda: fixed)
     body = TestClient(app, base_url=BASE_URL).get("/").text
-    assert "<td>30</td>" in body
-
-
-def test_github_link_label_starts_with_visible_text(client: TestClient) -> None:
-    body = client.get("/").text
-    assert 'aria-label="View on GitHub: alert 1 for requests in me/app"' in body
+    assert ">30 d</td>" in body
 
 
 def test_bad_host_rejected(client: TestClient) -> None:
@@ -790,14 +785,6 @@ def test_empty_filtered_state_offers_clear_link(client: TestClient) -> None:
     assert re.search(
         r'class="empty"[^>]*>[^<]*<a [^>]*href="/">Clear filters</a>', body
     )
-
-
-def test_long_summary_has_escaped_title() -> None:
-    summary = '<b>x</b>"' + "y" * 300
-    client, _ = build_client(snapshot_with(make_alert(summary=summary)))
-    body = client.get("/").text
-    assert 'title="&lt;b&gt;x&lt;/b&gt;&#34;' in body
-    assert "<b>x</b>" not in body
 
 
 def test_hostile_repo_name_escaped_in_hrefs() -> None:
@@ -1610,81 +1597,10 @@ def _failed(title: str = "Could not update") -> Alert:
     return make_alert(fix_status=FixStatus.FAILED, fix_failure=FixFailure(title=title))
 
 
-def test_failed_fix_shows_symbol_and_title() -> None:
-    body = _page(_failed())
-    assert "⚠" in body
-    assert "Dependabot fix failed: Could not update" in body
-
-
-def test_ok_fix_shows_no_marker() -> None:
-    body = _page(make_alert(fix_status=FixStatus.OK))
-    assert "⚠" not in body
-    assert "Fix status unavailable" not in body
-
-
-def test_unknown_fix_shows_question_mark_and_notice() -> None:
-    body = _page(make_alert(fix_status=FixStatus.UNKNOWN))
-    assert 'title="Fix status unavailable"' in body
-    assert "Fix status unavailable for 1 repo<" in body
-
-
 def test_hostile_fix_title_is_escaped() -> None:
     body = _page(_failed('"><script>alert(1)</script>'))
     assert "<script>alert(1)" not in body
     assert "&#34;&gt;&lt;script&gt;" in body
-
-
-def test_tag_shown_only_for_transitive() -> None:
-    """The splitter already marks dev dependencies."""
-    both = _page(make_alert(scope="development", relationship="transitive"))
-    assert ">dev</span>" not in both
-    assert '<span class="tag">transitive</span>' in both
-    plain = _page(make_alert(scope="runtime", relationship="direct"))
-    assert 'class="tag"' not in plain
-
-
-def test_no_fix_label_when_unpatched() -> None:
-    assert "no fix" in _page(make_alert(patched_version=None))
-    assert "no fix" not in _page(make_alert(patched_version="1.2.3"))
-
-
-def test_epss_cell_shows_value() -> None:
-    assert "<td>0.25%</td>" in _page(make_alert(epss=0.25))
-
-
-def test_epss_missing_renders_dash() -> None:
-    body = _page(make_alert(epss=None))
-    assert "%" not in body.split("<tbody>")[1].split("</tbody>")[0]
-
-
-@pytest.mark.parametrize("group", ["alerts", "package"])
-@pytest.mark.parametrize(("cvss", "text"), [(7.5, "7.5"), (10.0, "10.0"), (None, "—")])
-def test_cvss_column_sits_next_to_severity(
-    group: str, cvss: float | None, text: str
-) -> None:
-    alert = make_alert(cvss=cvss)
-    client, _ = build_client(
-        make_snapshot(RepoResult("me/app", RepoStatus.OK, (alert,)))
-    )
-    # The last table: in the package view, the one listing a package's alerts.
-    table = client.get(f"/?group={group}").text.split('<table class="table')[-1]
-    headers = [
-        re.sub(r"<[^>]+>", "", cell)
-        for cell in re.findall(r"<th .*?</th>", table, flags=re.S)
-    ]
-    assert headers[:3] == ["Severity", "CVSS", "Repository"]
-    cells = re.findall(r"<td.*?</td>", table, flags=re.S)
-    assert "badge sev-" in cells[0]
-    assert cells[1] == f"<td>{text}</td>"
-
-
-@pytest.mark.parametrize("group", ["alerts", "package"])
-def test_repository_cell_links_to_the_repository(group: str) -> None:
-    client, _ = build_client(snapshot_with(make_alert(repo="me/app")))
-    table = client.get(f"/?group={group}").text.split('<table class="table')[-1]
-    cell = re.findall(r"<td.*?</td>", table, flags=re.S)[2]
-    assert '<a href="https://github.com/me/app" target="_blank"' in cell
-    assert ">me/app</a>" in cell
 
 
 def test_repository_lists_link_to_the_repository() -> None:
@@ -1705,20 +1621,8 @@ def test_repository_lists_link_to_the_repository() -> None:
 def test_malformed_repository_name_is_plain_text() -> None:
     client, _ = build_client(snapshot_with(make_alert(repo="me/a/b")))
     body = client.get("/").text
-    assert "<td>me/a/b</td>" in body
+    assert re.search(r'<td class="c-repo wide">\s*a/b\s*</td>', body)
     assert 'href="https://github.com/me/a/b"' not in body
-
-
-@pytest.mark.parametrize("group", ["alerts", "package"])
-def test_severity_header_and_cells_are_centered(group: str) -> None:
-    client, _ = build_client(snapshot_with(make_alert()))
-    body = client.get(f"/?group={group}").text
-    badges = body.count('<span class="badge sev-')
-    assert badges
-    assert body.count('<td class="severity"><span class="badge sev-') == badges
-    headers = re.findall(r"<th [^>]*>(?:<a [^>]*>)?Severity<", body)
-    assert headers
-    assert all('class="severity"' in header for header in headers)
 
 
 def test_sort_epss_orders_rows_highest_first_none_last() -> None:
@@ -1732,7 +1636,7 @@ def test_sort_epss_orders_rows_highest_first_none_last() -> None:
     order = [body.index(name) for name in ("pkg-high", "pkg-low", "pkg-none")]
     assert order == sorted(order)
     assert re.search(
-        r'<th scope="col" aria-sort="descending"><a id="sort-epss"',
+        r'aria-sort="descending">\s*<a id="sort-run-epss"',
         body,
     )
 
@@ -1758,10 +1662,6 @@ def test_new_columns_add_no_inline_style() -> None:
         _failed(), make_alert(number=2, scope="development", epss=1.0, cvss=5.0)
     )
     assert "style=" not in body
-
-
-def test_epss_zero_is_shown_not_treated_as_missing() -> None:
-    assert "0.00%" in _page(make_alert(epss=0.0))
 
 
 def _filter_form(body: str) -> str:
@@ -1817,13 +1717,6 @@ def test_applying_filters_keeps_sort_and_direction() -> None:
     assert 'aria-sort="ascending"' in body
 
 
-def test_every_sort_key_has_a_header_link() -> None:
-    body = _page(make_alert())
-    for key in ("severity", "repo", "package", "ecosystem", "age", "epss", "cvss"):
-        href = "/?dir=asc" if key == "severity" else f"/?sort={key}"
-        assert f'<a id="sort-{key}" class="swap sort" href="{href}' in body
-
-
 def _dep_client() -> TestClient:
     alerts = (
         make_alert(number=1, package="pkg-dev", scope="development"),
@@ -1838,62 +1731,6 @@ def _dep_client() -> TestClient:
     )
     client, _ = build_client(make_snapshot(RepoResult("me/app", RepoStatus.OK, alerts)))
     return client
-
-
-def _table_order(body: str, *names: str) -> list[str]:
-    """The given texts in the order they appear in the first table."""
-    table = body.split('<table class="table', 1)[1]
-    return sorted(names, key=table.index)
-
-
-_SPLITTER = "Development dependencies"
-
-
-@pytest.mark.parametrize("group", ["alerts", "package"])
-def test_dev_dependencies_are_listed_below_a_splitter(group: str) -> None:
-    alerts = (
-        make_alert(
-            number=1, package="dev-a", scope="development", severity=Severity.CRITICAL
-        ),
-        make_alert(number=2, package="dev-b", scope="development"),
-        make_alert(number=3, package="run-c", scope="runtime", severity=Severity.LOW),
-        make_alert(number=4, package="odd-d", scope=None, severity=Severity.MEDIUM),
-    )
-    client, _ = build_client(make_snapshot(RepoResult("me/app", RepoStatus.OK, alerts)))
-    body = client.get(f"/?group={group}").text
-    expected = ["odd-d", "run-c", _SPLITTER, "dev-a", "dev-b"]
-    assert _table_order(body, *sorted(expected)) == expected
-    assert re.search(
-        rf'<th scope="rowgroup" colspan="\d+">{_SPLITTER} \(2\)</th>', body
-    )
-
-
-@pytest.mark.parametrize("query", ["/", "/?group=package"])
-def test_no_splitter_without_dev_dependencies(query: str) -> None:
-    client, _ = build_client(
-        make_snapshot(RepoResult("me/app", RepoStatus.OK, (make_alert(),)))
-    )
-    assert _SPLITTER not in client.get(query).text
-
-
-@pytest.mark.parametrize("query", ["/", "/?group=package"])
-def test_splitter_spans_every_column(query: str) -> None:
-    alert = make_alert(scope="development")
-    client, _ = build_client(
-        make_snapshot(RepoResult("me/app", RepoStatus.OK, (alert,)))
-    )
-    table = client.get(query).text.split('<table class="table', 1)[1]
-    columns = table.split("</thead>")[0].count('<th scope="col"')
-    assert f'<th scope="rowgroup" colspan="{columns}">' in table
-
-
-def test_package_used_outside_dev_stays_above_the_splitter() -> None:
-    alerts = (
-        make_alert(number=1, package="mixed", scope="development"),
-        make_alert(number=2, package="mixed", scope="runtime"),
-    )
-    client, _ = build_client(make_snapshot(RepoResult("me/app", RepoStatus.OK, alerts)))
-    assert _SPLITTER not in client.get("/?group=package").text
 
 
 def test_runtime_only_hides_dev_rows() -> None:
@@ -2212,7 +2049,7 @@ def test_banner_keeps_problem_rows() -> None:
         .text
     )
     assert "rate-limit-banner" in body
-    assert "me/slow</a>: rate limited" in body
+    assert "slow</a>: rate limited" in body
 
 
 def test_trend_card_sits_outside_the_auto_fit_chart_grid(client: TestClient) -> None:
@@ -2352,29 +2189,6 @@ def test_index_no_warnings_when_everything_configured() -> None:
     assert "No dependabot.yml" not in body
 
 
-def test_open_pr_shows_link_in_fix_column() -> None:
-    client, _ = build_client(
-        make_snapshot(
-            RepoResult(
-                "me/app",
-                RepoStatus.OK,
-                (make_alert(pr_url="https://github.com/me/app/pull/9"),),
-            )
-        )
-    )
-    body = client.get("/").text
-    assert 'class="fix-pr" href="https://github.com/me/app/pull/9"' in body
-
-
-def test_no_pr_link_without_open_pr(client: TestClient) -> None:
-    assert "fix-pr" not in client.get("/").text
-
-
-def test_no_patched_version_shows_red_cross_in_fix_column() -> None:
-    assert 'class="fix-none"' in _page(make_alert(patched_version=None))
-    assert "fix-none" not in _page(make_alert(patched_version="1.2.3"))
-
-
 def test_archived_repos_left_out_of_warnings() -> None:
     client, _ = build_client(
         make_snapshot(
@@ -2386,103 +2200,6 @@ def test_archived_repos_left_out_of_warnings() -> None:
     assert "Dependabot alerts are off for" not in body
     assert "No dependabot.yml" not in body
     assert "1 off" in body
-
-
-@pytest.mark.parametrize(
-    ("checks", "label", "css"),
-    [
-        (PrChecks.READY, "Ready to merge", "checks-ready"),
-        (PrChecks.FAILING, "Checks failing", "checks-bad"),
-        (PrChecks.CONFLICT, "Merge conflicts", "checks-bad"),
-        (PrChecks.PENDING, "Checks running", "checks-wait"),
-        (PrChecks.BLOCKED, "Blocked", "checks-warn"),
-    ],
-)
-def test_fix_column_shows_pr_state(checks, label, css) -> None:
-    alert = make_alert(pr_url="https://github.com/me/app/pull/9", pr_checks=checks)
-    body = _page(alert)
-    assert ">Checks</th>" not in body
-    # Icon and state share one cell.
-    assert re.search(
-        r'<td>\s*<span class="fix-icon">\s*<a class="fix-pr"(?:(?!</td>).)*'
-        rf'<span class="{css}">{label}</span>',
-        body,
-        flags=re.S,
-    )
-
-
-def test_fix_column_has_no_pr_state_without_open_pr() -> None:
-    body = _page(make_alert())
-    assert 'class="checks-' not in body
-
-
-def test_fix_column_says_missing_permission() -> None:
-    alert = make_alert(
-        pr_url="https://github.com/me/app/pull/9", pr_checks=PrChecks.NO_ACCESS
-    )
-    body = _page(alert)
-    assert '<span class="checks-warn">Missing permission</span>' in body
-    assert 'class="fix-pr"' in body
-
-
-@pytest.mark.parametrize("group", ["alerts", "package"])
-def test_alert_without_pr_offers_its_fix_command(group: str) -> None:
-    alert = make_alert(
-        package="lodash", manifest_path="package-lock.json", patched_version="4.17.21"
-    )
-    body = build_client(snapshot_with(alert))[0].get(f"/?group={group}").text
-    assert body.count('class="copy-fix"') == 1
-    assert 'data-copy="npm update &#34;lodash&#34;"' in body
-    button = body.split('class="copy-fix"')[1].split("</button>")[0]
-    # Outside the label, so it stays when copy.js changes the text.
-    assert button.index("<svg") < button.index('class="copy-label"')
-    assert 'aria-hidden="true"' in button.split("<svg")[1].split(">")[0]
-    assert '<script src="/static/copy.js" defer></script>' in body
-
-
-def test_copy_button_lines_up_with_and_without_an_icon() -> None:
-    fixable = {"manifest_path": "package-lock.json", "patched_version": "4.17.21"}
-    for status in (FixStatus.OK, FixStatus.FAILED, FixStatus.UNKNOWN):
-        body = _page(make_alert(fix_status=status, **fixable))
-        cell = body.split('class="copy-fix"')[0].rsplit("<td>", 1)[1]
-        # The icon's slot has a fixed width and is there even when empty.
-        assert cell.strip().startswith('<span class="fix-icon">'), status
-        assert ("fix-" in cell.replace("fix-icon", "")) == (status != FixStatus.OK)
-
-
-@pytest.mark.parametrize("group", ["alerts", "package"])
-def test_alert_without_a_known_command_offers_its_version(group: str) -> None:
-    alert = make_alert(
-        ecosystem="npm",
-        package="lodash",
-        manifest_path="package.json",
-        patched_version="4.17.21",
-    )
-    body = build_client(snapshot_with(alert))[0].get(f"/?group={group}").text
-    assert body.count('class="copy-fix"') == 1
-    assert 'data-copy="lodash@4.17.21"' in body
-    assert '<span class="copy-label" aria-live="polite">Copy version</span>' in body
-
-
-def test_requirements_file_offers_both_and_says_what_to_check() -> None:
-    body = _page(
-        make_alert(
-            ecosystem="pip",
-            package="jinja2",
-            manifest_path="requirements.txt",
-            patched_version="3.1.6",
-        )
-    )
-    assert body.count('class="copy-fix"') == 2
-    title = body.split('data-copy="uvx pur')[1].split('title="')[1].split('"')[0]
-    assert "latest version" in title
-
-
-@pytest.mark.parametrize("group", ["alerts", "package"])
-def test_no_copy_button_without_a_fixed_version(group: str) -> None:
-    alert = make_alert(manifest_path="package-lock.json", patched_version=None)
-    body = build_client(snapshot_with(alert))[0].get(f"/?group={group}").text
-    assert "copy-fix" not in body
 
 
 def _action_client() -> TestClient:
@@ -2639,15 +2356,6 @@ def test_same_package_in_two_ecosystems_has_distinct_expander_names() -> None:
     }
 
 
-def test_alerts_table_marks_an_unreadable_pull_request() -> None:
-    text = "Token cannot read pull requests in this repo"
-    denied = make_alert(fix_status=FixStatus.OK, pr_denied=True)
-    body = build_client(snapshot_with(denied))[0].get("/").text
-    assert f'<span class="fix-unknown" title="{text}">' in body
-    readable = make_alert(fix_status=FixStatus.OK)
-    assert text not in build_client(snapshot_with(readable))[0].get("/").text
-
-
 def test_search_filters_the_list_and_charts_but_not_the_trend() -> None:
     client = _action_client()
     plain, found = client.get("/").text, client.get("/?q=TODO-pkg").text
@@ -2717,7 +2425,7 @@ def test_page_counts_and_tags_what_changed() -> None:
     client, _ = _changed_client()
     body = client.get("/").text
     assert "2 new, 1 closed since 1 Dec" in body
-    assert body.count('<span class="tag tag-new">new</span>') == 2
+    assert body.count('<span class="tag tag-new">New</span>') == 2
     grouped = client.get("/?group=package").text
     assert grouped.count('<span class="tag tag-new">2 new</span>') == 1
     assert grouped.count('<span class="tag tag-new">new</span>') == 2
@@ -2801,7 +2509,7 @@ def test_search_also_lists_packages_from_sboms() -> None:
     assert "<td>none</td>" in section
     assert "The SBOM for 1 repo is still loading" in section
     assert "SBOM unavailable for 1 repo: the package may be used there" in section
-    assert "me/off</a>: &lt;no access&gt;" in section
+    assert "off</a>: &lt;no access&gt;" in section
     assert "Not found in the 1 SBOM loaded." in missing
 
 

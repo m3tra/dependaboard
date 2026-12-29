@@ -161,16 +161,6 @@ def tint_pct(sev: str) -> int:
 
 
 @pytest.mark.parametrize("scheme", [dark, light])
-@pytest.mark.parametrize("sev", SEVERITIES)
-def test_badge_text_on_own_tint(scheme, sev):
-    t = scheme()
-    for surface in ("--panel", "--bg"):
-        tint = mix(t[f"--sev-{sev}"], t[surface], tint_pct(sev))
-        # AA is 4.5; keep a small margin so a palette tweak cannot sit on the line.
-        assert contrast(t[f"--sev-{sev}"], tint) >= 4.55, (sev, surface)
-
-
-@pytest.mark.parametrize("scheme", [dark, light])
 @pytest.mark.parametrize("token", ["--accent", "--sev-high", "--sev-unknown"])
 def test_bar_cell_colours_nontext_contrast(scheme, token):
     t = scheme()
@@ -191,6 +181,15 @@ def test_bar_cell_classes_use_expected_tokens(cls, token):
 
 def test_coverage_panel_has_its_own_rule():
     assert re.search(r"^\.coverage\s*\{", CSS, flags=re.MULTILINE)
+
+
+@pytest.mark.parametrize("scheme", [dark, light])
+def test_high_badge_text_on_its_tint(scheme):
+    t = scheme()
+    for surface in ("--panel", "--bg"):
+        tint = mix(t["--sev-high"], t[surface], tint_pct("high"))
+        # AA is 4.5; keep a small margin so a palette tweak cannot sit on the line.
+        assert contrast(t["--sev-high"], tint) >= 4.55, surface
 
 
 def _rule(selector_block: str) -> str:
@@ -245,22 +244,11 @@ def test_narrow_header_reserves_two_lines_for_the_refresh_text():
 
 def test_table_box_contains_its_hidden_labels() -> None:
     # Absolutely placed labels in off-screen columns would widen the whole page.
-    assert "position: relative" in _rule(".table-wrap")
+    assert "position: relative" in _rule(".box")
 
 
-def test_severity_column_is_centered() -> None:
-    rule = re.search(r"\.table \.severity \{([^}]*)\}", CSS)
-    assert rule
-    assert "text-align: center" in rule.group(1)
-
-
-def test_long_package_names_wrap_instead_of_widening_the_table() -> None:
-    rule = _rule(".pkg-text")
-    assert "width: max-content" in rule
-    assert "max-width:" in rule
-    assert "white-space: normal" in rule
-    assert "overflow-wrap: anywhere" in rule
-    cells = re.findall(r'<td class="pkg">(.*)</td>', TEMPLATE)
-    assert len(cells) == 3
-    for cell in cells:
-        assert cell.startswith('<span class="pkg-text">')
+def test_stuck_headings_never_cover_the_focus() -> None:
+    assert "position: sticky" in _rule(".list th")
+    # `hidden` or `auto` would make the box a scroller and unstick the headings.
+    assert "overflow: clip" in _rule(".box")
+    assert "scroll-padding-top" in _rule("html")

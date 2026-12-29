@@ -24,28 +24,35 @@ def run(scenario: str) -> dict:
     return json.loads(result.stdout)
 
 
-def test_click_copies_the_command_and_says_so_for_a_moment() -> None:
+NOTHING = [False, False, ""]
+
+
+def test_click_copies_the_text_and_marks_the_button_for_a_moment() -> None:
     out = run("ok")
     assert out["copied"] == [COMMAND]
-    assert out["labels"] == ["Copied", "Copy fix"]
+    assert out["states"] == [[True, False, "Copied"], NOTHING]
     assert out["prompts"] == []
 
 
-@pytest.mark.parametrize(
-    ("scenario", "label"), [("version", "Copy version"), ("twice", "Copy fix")]
-)
-def test_button_gets_its_own_label_back(scenario: str, label: str) -> None:
-    labels = run(scenario)["labels"]
-    assert labels[0] == "Copied"
-    assert labels[-1] == label
+def test_second_click_restarts_the_moment() -> None:
+    marked = [True, False, "Copied"]
+    assert run("twice")["states"] == [marked, marked, marked, NOTHING]
+
+
+def test_only_the_last_button_is_marked() -> None:
+    out = run("two-buttons")
+    assert out["copied"] == [COMMAND, "lodash@4.17.21"]
+    last = [False, True, "Copied"]
+    assert out["states"] == [[True, False, "Copied"], last, last, NOTHING]
 
 
 @pytest.mark.parametrize("scenario", ["denied", "no-clipboard"])
 def test_command_is_shown_when_it_cannot_be_copied(scenario: str) -> None:
     out = run(scenario)
     assert out["prompts"] == [COMMAND]
-    assert out["labels"] == []
+    assert out["states"] == [NOTHING, NOTHING]
 
 
 def test_other_clicks_do_nothing() -> None:
-    assert run("other") == {"copied": [], "prompts": [], "labels": []}
+    out = run("other")
+    assert out == {"copied": [], "prompts": [], "states": [NOTHING, NOTHING]}

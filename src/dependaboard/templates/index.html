@@ -14,23 +14,98 @@
   </form>
 </div>
 {% endblock %}
-{% macro sort_th(name, label) %}
+{% macro sort_th(name, label, part, classes, title="") %}
 {% set key = sort_keys|selectattr("value", "equalto", name)|first %}
-<th scope="col"{% if name == "severity" %} class="severity"{% endif %}{% if params.sort == key %} aria-sort="{{ 'descending' if params.desc else 'ascending' }}"{% endif %}><a id="sort-{{ name }}" class="swap sort" href="{{ sort_href(params, key) }}">{{ label }}</a></th>
+<th scope="col" class="{{ classes }}"{% if params.sort == key %} aria-sort="{{ 'descending' if params.desc else 'ascending' }}"{% endif %}>
+  <a id="sort-{{ part }}-{{ name }}" class="swap sort" href="{{ sort_href(params, key) }}"{% if title %} title="{{ title }}"{% endif %}>{{ label }}</a>
+</th>
 {% endmacro %}
-{% macro repo_link(name) -%}
-{% set url = repo_url(name) %}{% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ name }}</a>{% else %}{{ name }}{% endif %}
+{% macro repo_link(full, classes="") -%}
+{% set url = repo_url(full) %}{% set name = names.get(full, full) %}{% if url %}<a{% if classes %} class="{{ classes }}"{% endif %} href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ name }}</a>{% else %}{{ name }}{% endif %}
 {%- endmacro %}
 {% macro eco(name) -%}
-{% if name in ("actions", "composer", "erlang", "go", "maven", "npm", "nuget", "pip", "pub", "rubygems", "rust", "swift") %}<svg class="logo" width="16" height="16" aria-hidden="true" focusable="false"><use href="/static/vendor/logos.svg#{{ name }}"/></svg> {% endif %}{{ name }}
+{% if name in logos %}<svg class="logo" width="16" height="16" aria-hidden="true" focusable="false"><use href="/static/vendor/logos.svg#{{ name }}"/></svg> {% endif %}{{ name }}
 {%- endmacro %}
-{% macro copy_button(a, text, title, label, what) %}
- <button type="button" class="copy-fix" data-copy="{{ text }}" title="{{ title }}"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false"><path fill="currentColor" d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path fill="currentColor" d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg> <span class="copy-label" aria-live="polite">{{ label }}</span><span class="visually-hidden"> {{ what }} {{ a.package }} in {{ a.repo }}</span></button>
+{% macro eco_mark(name) -%}
+{% if name in logos %}<svg class="logo" width="16" height="16" role="img"><title>{{ name }}</title><use href="/static/vendor/logos.svg#{{ name }}"/></svg>{% else %}<span class="tag">{{ name }}</span>{% endif %}
 {%- endmacro %}
+{% macro copy_box(text, kind) %}
+<button type="button" class="copy" data-copy="{{ text }}" aria-label="Copy {{ kind }}: {{ text }}">
+  <code>{% for word in text.split(" ") %}<span>{{ word }}</span>{% if not loop.last %} {% endif %}{% endfor %}</code>
+  <svg class="icon-copy" width="14" height="14" aria-hidden="true" focusable="false"><use href="/static/icons.svg#copy"/></svg>
+  <svg class="icon-check" width="14" height="14" aria-hidden="true" focusable="false"><use href="/static/icons.svg#check"/></svg>
+</button>
+{% endmacro %}
 {% macro copy_fix(a) %}
-{% set command = fix_command(a) %}{% set version = fix_version(a) %}{% set note = fix_note(a) %}
-{% if command or version %} <span class="copy-group">{% if command %}{{ copy_button(a, command, "Run in the repository folder: " ~ command ~ (". " ~ note if note else ""), "Copy fix", "command for") }}{% endif %}
-{% if version %}{{ copy_button(a, version, "Fixed version, to set by hand: " ~ version, "Copy version", "for") }}{% endif %}</span>{% endif %}
+{% set command = fix_command(a) %}{% set version = fix_version(a) %}
+{% if command %}{{ copy_box(command, "command") }}{% elif version %}{{ copy_box(version, "version") }}{% endif %}
+{% endmacro %}
+{% macro next_step(a) %}
+{% set todo = step(a).value %}{% set action = next_action(a).value %}
+{% set command = fix_command(a) %}{% set version = fix_version(a) %}
+{% if action in ("merge", "fix_pr", "wait_pr") %}
+{% set label, look = checks_view(a.pr_checks) if a.pr_checks else (step_label(step(a)), "checks-wait") %}
+<p class="{{ look }}">{{ label }}</p>
+<p><a href="{{ a.pr_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open pull request for {{ a.package }} in {{ names.get(a.repo, a.repo) }}">Open pull request</a></p>
+{% elif todo == "no_fix" %}
+<p class="checks-wait">{{ step_label(step(a)) }}</p>
+{% else %}
+<p>{{ step_label(step(a)) }}</p>
+{% if todo == "unknown" %}
+<p class="sub">{{ "The token cannot read pull requests here." if a.pr_denied else "Fix status unavailable." }}</p>
+{% endif %}
+{{ copy_fix(a) }}
+{% if action == "fix_failed" %}
+<p class="sub when-open">Dependabot could not update it{% if a.fix_failure %}: {{ a.fix_failure.title }}{% endif %}</p>
+{% elif action == "no_pr" %}
+<p class="sub when-open">Dependabot has not opened a pull request.</p>
+{% endif %}
+{% if command and fix_note(a) %}
+<p class="sub when-open">{{ fix_note(a) }}</p>
+{% endif %}
+{% if command and version %}
+<div class="when-open"><p class="sub">Or set the version yourself:</p>{{ copy_box(version, "version") }}</div>
+{% endif %}
+{% endif %}
+{% endmacro %}
+{% macro version(have) -%}
+{% if have %}{% if have.is_range %}Allows {% endif %}<span class="ver">{{ have.text }}</span>{% else %}<span class="sub">Unknown</span>{% endif %}
+{%- endmacro %}
+{% macro alert_row(a, child=false) %}
+{% set repo = names.get(a.repo, a.repo) %}{% set have = installed(a) %}
+<tr{% if child %} class="child"{% endif %}>
+  <td class="c-sev">
+    <span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span>
+    <p class="sub">CVSS {{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</p>
+    <p class="narrow{% if likely(a.epss) %} likely{% endif %}">Odds {{ odds(a.epss) }}</p>
+  </td>
+  <td class="c-pkg">
+    <details>
+      <summary>
+        {{ eco_mark(a.ecosystem) }}
+        <span class="name">{{ a.package }}</span>
+        {% if new_count([a]) %} <span class="tag tag-new">New</span>{% endif %}
+        {% if a.relationship == "transitive" %} <span class="tag">Transitive</span>{% endif %}
+        <span class="visually-hidden">in {{ repo }}, alert {{ a.number }}</span>
+        <span class="narrow">{% if have %}{% if have.is_range %}Allows {% endif %}<b>{{ have.text }}</b>{% else %}Unknown version{% endif %} in {{ repo }}{% if a.patched_version %}, fixed in {{ a.patched_version }}{% endif %}</span>
+      </summary>
+      <p>{{ a.summary }}</p>
+      <p class="sub">{{ [a.manifest_path, a.cve_id or a.ghsa_id]|select|join(", ") }}</p>
+      {% if a.html_url %}
+      <p><a href="{{ a.html_url }}" target="_blank" rel="noopener noreferrer" aria-label="View alert on GitHub: alert {{ a.number }} for {{ a.package }} in {{ repo }}">View alert on GitHub</a></p>
+      {% endif %}
+    </details>
+    <p class="one">{{ a.summary }}</p>
+  </td>
+  <td class="c-repo wide">{{ repo_link(a.repo, "plain") }}</td>
+  <td class="c-have wide">
+    <p>{{ version(have) }}</p>
+    {% if a.patched_version %}<p class="sub">Fixed in {{ a.patched_version }}</p>{% endif %}
+  </td>
+  <td class="c-next">{{ next_step(a) }}</td>
+  <td class="c-odds wide num"><span{% if likely(a.epss) %} class="likely"{% endif %}>{{ odds(a.epss) }}</span></td>
+  <td class="c-age num">{{ age_days(a, now) }} d</td>
+</tr>
 {% endmacro %}
 {% macro dev_splitter(count, columns) %}
 <tr class="split-row"><th scope="rowgroup" colspan="{{ columns }}">Development dependencies ({{ count }})</th></tr>
@@ -299,69 +374,31 @@
 </table>
 </div>
 {% elif alerts %}
-<div class="table-wrap">
-<table class="table">
-  <caption class="visually-hidden">Open Dependabot alerts</caption>
-  <thead>
-    <tr>
-      {{ sort_th("severity", "Severity") }}
-      {{ sort_th("cvss", "CVSS") }}
-      {{ sort_th("repo", "Repository") }}
-      {{ sort_th("package", "Package") }}
-      {{ sort_th("ecosystem", "Ecosystem") }}
-      <th scope="col">Summary</th>
-      <th scope="col">Patched in</th>
-      <th scope="col">Fix</th>
-      {{ sort_th("age", "Age (days)") }}
-      {{ sort_th("epss", "EPSS") }}
-      <th scope="col">Alert</th>
-    </tr>
-  </thead>
-  {% for dev, section in dev_sections(alerts) %}
-  <tbody>
-    {% if dev %}{{ dev_splitter(section|length, 11) }}{% endif %}
-    {% for a in section %}
-    <tr>
-      <td class="severity"><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
-      <td>{{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</td>
-      <td>{{ repo_link(a.repo) }}</td>
-      <td class="pkg"><span class="pkg-text">{{ a.package }}{% if new_count([a]) %} <span class="tag tag-new">new</span>{% endif %}{% if a.relationship == "transitive" %} <span class="tag">transitive</span>{% endif %}</span></td>
-      <td>{{ eco(a.ecosystem) }}</td>
-      <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
-      <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
-      <td>
-        <span class="fix-icon">
-        {%- if not a.patched_version %}
-        <span class="fix-none" title="No fixed version available yet"><span aria-hidden="true">&#10006;</span><span class="visually-hidden">No fixed version available yet</span></span>
-        {%- elif a.fix_status.value == "failed" %}
-        <span class="fix-failed" title="Dependabot fix failed: {{ a.fix_failure.title if a.fix_failure else "" }}"><span aria-hidden="true">⚠</span><span class="visually-hidden">Dependabot fix failed: {{ a.fix_failure.title if a.fix_failure else "" }}</span></span>
-        {%- elif a.pr_url %}
-        <a class="fix-pr" href="{{ a.pr_url }}" target="_blank" rel="noopener noreferrer" title="Open Dependabot pull request" aria-label="Open Dependabot pull request for {{ a.package }} in {{ a.repo }}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z"/></svg></a>
-        {%- elif a.pr_denied %}
-        <span class="fix-unknown" title="Token cannot read pull requests in this repo"><span aria-hidden="true">?</span><span class="visually-hidden">Token cannot read pull requests in this repo</span></span>
-        {%- elif a.fix_status.value == "unknown" %}
-        <span class="fix-unknown" title="Fix status unavailable"><span aria-hidden="true">?</span><span class="visually-hidden">Fix status unavailable</span></span>
-        {%- endif %}</span>
-        {%- if a.pr_checks %}{% set checks = checks_view(a.pr_checks) %}
-        <span class="{{ checks[1] }}">{{ checks[0] }}</span>
-        {%- endif %}
-        {{ copy_fix(a) }}
-      </td>
-      <td>{{ age_days(a, now) }}</td>
-      <td>{{ ("%.2f"|format(a.epss) ~ "%") if a.epss is not none else "—" }}</td>
-      <td>
-        {% if a.html_url %}
-        <a href="{{ a.html_url }}" rel="noopener noreferrer" title="View on GitHub" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View</a>
-        {% else %}
-        —
-        {% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-  </tbody>
-  {% endfor %}
-</table>
-</div>
+{% for dev, section in dev_sections(alerts) %}
+{% set part = "dev" if dev else "run" %}{% set heading = section_title(section, section|length, "alert") %}
+<section class="box" aria-labelledby="{{ part }}-heading">
+  <h2 id="{{ part }}-heading">{{ heading }}</h2>
+  <table class="list">
+    <caption class="visually-hidden">{{ heading }}</caption>
+    <thead>
+      <tr>
+        {{ sort_th("severity", "Severity", part, "c-sev") }}
+        {{ sort_th("package", "Package", part, "c-pkg") }}
+        {{ sort_th("repo", "Repository", part, "c-repo wide") }}
+        <th scope="col" class="c-have wide">Installed</th>
+        <th scope="col" class="c-next">Next step</th>
+        {{ sort_th("epss", "Exploit odds", part, "c-odds wide num", "EPSS: chance of being exploited in the next 30 days") }}
+        {{ sort_th("age", "Age", part, "c-age num") }}
+      </tr>
+    </thead>
+    <tbody>
+      {% for a in section %}
+      {{ alert_row(a) }}
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endfor %}
 {% elif filtered %}
 <p class="empty">No alerts match these filters. <a id="clear-empty" class="swap" href="{{ clear_href(params) }}">Clear filters</a></p>
 {% else %}
