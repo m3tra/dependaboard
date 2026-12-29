@@ -37,6 +37,7 @@ from dependaboard.view import (
     severity_counts,
     sort_alerts,
 )
+from dependaboard.wording import installed
 
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
@@ -101,6 +102,7 @@ class AlertRow(TypedDict):
     cve_id: str | None
     manifest_path: str
     patched_version: str | None
+    installed_version: str | None
     next_action: str
     fix_command: str | None
     fix_note: str | None
@@ -174,6 +176,7 @@ def _summary(cache: SnapshotCache, snapshot: Snapshot) -> AlertSummary:
 def _alert_row(alert: Alert, now: datetime, advisory_text: bool) -> AlertRow:
     patched, failure = alert.patched_version, alert.fix_failure
     checks, command = alert.pr_checks, _uncut(fix_command(alert))
+    current = installed(alert)
     return {
         "repo": alert.repo,
         "number": alert.number,
@@ -185,6 +188,7 @@ def _alert_row(alert: Alert, now: datetime, advisory_text: bool) -> AlertRow:
         "cve_id": _text(alert.cve_id) or None,
         "manifest_path": _text(alert.manifest_path),
         "patched_version": None if patched is None else _text(patched),
+        "installed_version": None if current is None else _text(current.text),
         "next_action": next_action(alert).value,
         "fix_command": command,
         "fix_note": (fix_note(alert) or None) if command else None,
@@ -300,6 +304,10 @@ def create_mcp_server(
         advisory's author; it is null unless `include_advisory_text` is true. Ask for it
         only when the package, severity and `ghsa_id` are not enough. `search` looks in
         it either way.
+
+        `installed_version` is the version in use, or the range a manifest allows when
+        there is no lock file (`>= 0.4.5, < 0.5.0`). It is null when GitHub did not say.
+        There is one version per alert, even when a lock file holds several.
 
         `fix_command` runs in the repo root; read `fix_note` first. It is null when no
         command is known, or when a pull request is open: then merging that is the fix.

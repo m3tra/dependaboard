@@ -19,11 +19,12 @@
 | `sbom_cache.py` | `SbomCache`: background loading, 24 h expiry, hourly retry |
 | `seen.py` | Pure logic for new and gone alerts since the last mark |
 | `fix_command.py` | Pure logic for the text behind the "Copy fix" and "Copy version" buttons and the MCP fix fields |
+| `wording.py` | Pure texts: `installed` tells an installed version from a range |
 | `mcp_server.py` | `create_mcp_server`: read-only MCP tools ([MCP server](mcp-server.md)) |
 | `app.py` | `create_app`, CSRF check, middleware, routes |
 | `templates/`, `static/` | `index.html`, `error.html`, `base.html`; `style.css`, `charts.js`, `filters.js`, `refresh.js`, vendored Chart.js |
 
-Dependency direction: `cli` to `app`, `mcp_server`, `cache` and `github`; `app` and `mcp_server` to `cache`, `view`, `models`, `fix_command`, `github` (neither imports the other); `cache` to `github`, `models` and `store`; `store` to `models`. `view` and `models` import nothing from the rest.
+Dependency direction: `cli` to `app`, `mcp_server`, `cache` and `github`; `app` and `mcp_server` to `cache`, `view`, `models`, `fix_command`, `wording`, `github` (neither imports the other); `cache` to `github`, `models` and `store`; `store` to `models`. `view` and `models` import nothing from the rest.
 
 ## Startup
 

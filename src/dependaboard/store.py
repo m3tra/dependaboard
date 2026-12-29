@@ -14,7 +14,7 @@ from dependaboard.sbom import RepoSbom
 from dependaboard.seen import Seen, mark_seen
 
 # Raise when the saved data changes shape, so older files are ignored.
-_FORMAT = 5
+_FORMAT = 6
 log = logging.getLogger(__name__)
 
 

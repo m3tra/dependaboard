@@ -48,6 +48,7 @@ def full_snapshot(
         fix_status=FixStatus.FAILED,
         fix_failure=FixFailure("No fix"),
         pr_url=pr_url,
+        installed="2.31.0",
     )
     closed = ClosedAlert("me/app", Severity.LOW, "npm", NOW - timedelta(days=9), NOW)
     return Snapshot(
@@ -100,8 +101,8 @@ def test_key_depends_on_token_and_flags_and_hides_the_token() -> None:
 
 
 def test_snapshot_from_the_previous_format_is_ignored(path: Path) -> None:
-    """Format 3 did not record unreadable pull requests."""
-    old_key = hashlib.sha256(b"3:False:False:tok").hexdigest()
+    """Format 5 did not record installed versions."""
+    old_key = hashlib.sha256(b"5:False:False:tok").hexdigest()
     SnapshotStore(path, old_key).save(full_snapshot())
     assert SnapshotStore(path, store_key("tok", False, False)).load() is None
 

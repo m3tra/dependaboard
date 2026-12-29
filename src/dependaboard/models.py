@@ -16,6 +16,7 @@ _DOT_SEGMENTS = {".", ".."}
 _DEPENDENCY = "dependency"
 _ADVISORY = "security_advisory"
 FIX_TITLE_MAX = 200
+INSTALLED_MAX = 100
 _FIX_TITLE_FALLBACK = "Dependabot update failed"
 _SCOPES = frozenset({"runtime", "development"})
 _RELATIONSHIPS = frozenset({"direct", "transitive", "inconclusive"})
@@ -168,6 +169,7 @@ class Alert:
     pr_checks: PrChecks | None = None
     pr_denied: bool = False  # the token may not read whether a PR exists
     cve_id: str = ""  # empty when the advisory has no CVE
+    installed: str = ""  # version or range as GitHub sent it; empty when unknown
 
 
 @dataclass(frozen=True)
@@ -386,6 +388,11 @@ def parse_closed_alert(raw: object, repo: str) -> ClosedAlert | None:
     )
 
 
+def _installed(raw: object) -> str:
+    sent = _str_or(_dig(raw, _DEPENDENCY, "version_requirement"))
+    return clean_text(sent)[:INSTALLED_MAX].rstrip()
+
+
 def parse_alert(raw: object, repo: str) -> Alert | None:
     number = _dig(raw, "number")
     package = _dig(raw, _DEPENDENCY, "package", "name")
@@ -424,4 +431,5 @@ def parse_alert(raw: object, repo: str) -> Alert | None:
         epss=_epss_percent(_dig(raw, _ADVISORY, "epss", "percentage")),
         cve_id=_str_or(_dig(raw, _ADVISORY, "cve_id")),
         cvss=_cvss_score(raw),
+        installed=_installed(raw),
     )

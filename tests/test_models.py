@@ -275,6 +275,32 @@ def test_parse_alert_accepts_known_relationships(rel):
     assert a.relationship == rel
 
 
+@pytest.mark.parametrize(
+    ("sent", "kept"),
+    [
+        ("4.0.3", "4.0.3"),
+        (">= 0.4.5,< 0.5.0", ">= 0.4.5,< 0.5.0"),
+        ("  4.0.3\n", "4.0.3"),
+        ("4.0\u202e.3\x00", "4.0.3"),
+        ("9" * 150, "9" * 100),
+        ("", ""),
+        (None, ""),
+        (5, ""),
+        (["4.0.3"], ""),
+    ],
+)
+def test_installed_version_is_kept_as_sent_but_clean(sent, kept):
+    parsed = parse_alert(_with_dependency(version_requirement=sent), "me/app")
+    assert parsed is not None
+    assert parsed.installed == kept
+
+
+def test_alert_without_an_installed_version():
+    parsed = parse_alert(alert_json(), "me/app")
+    assert parsed is not None
+    assert parsed.installed == ""
+
+
 def _with_advisory(**extra):
     adv = {"ghsa_id": "G", "summary": "s", "severity": "high", **extra}
     return alert_json(security_advisory=adv)

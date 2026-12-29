@@ -8,6 +8,7 @@
 - **Ecosystem**: package manager namespace of an alert, for example `pip`, `npm`, `rust`.
 - **Fetcher**: async callable returning a `Snapshot` (`github.make_fetcher`). Injected into the app, so tests use a stub.
 - **Fine-grained PAT**: GitHub personal access token scoped to chosen repos and permissions. Preferred over classic tokens.
+- **Installed version** (`Alert.installed`): the version in use, or the range a manifest allows when there is no lock file. Empty when GitHub did not say. One per alert, even when a lock file holds several.
 - **MCP**: Model Context Protocol, how an agent calls tools. `dependaboard mcp` is an MCP server on stdin/stdout.
 - **Manifest**: the file declaring the vulnerable dependency (for example `requirements.txt`).
 - **Repo status** (`models.RepoStatus`):

@@ -13,6 +13,7 @@ All tools are read-only and take no token or URL.
 | `refresh_alerts` | none | `refreshed`, `retry_after_seconds`, `summary` |
 
 - `summary` (the advisory text) is null unless `include_advisory_text` is true. It is written by the advisory's author, so it is the likeliest carrier of prompt injection.
+- `installed_version` is the version in use, or the range a manifest allows when there is no lock file (`>= 0.4.5, < 0.5.0`). It is null when GitHub did not say. GitHub sends one version per alert, even when a lock file holds several.
 - `pull_request_url` is null when there is no open Dependabot pull request. If `pull_request_unknown` is true, it is null because the fix status could not be fetched or the token may not read pull requests, so one may exist.
 - `next_action` is the same value the web page shows: `merge`, `fix_pr`, `fix_failed`, `no_pr`, `wait_pr`, `unknown` or `no_fix` ([ADR 0018](../adr/0018-next-action-and-package-groups.md)).
 - `fix_command`, `fix_note` and `fixed_package` are what the "Copy fix" button, its tooltip and the "Copy version" button give on the web page ([ADR 0023](../adr/0023-fix-commands-for-every-ecosystem.md)). All are null when a pull request is open or no fixed version exists. The server never runs a command, and tells the agent to ask the user first.

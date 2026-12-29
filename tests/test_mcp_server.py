@@ -152,6 +152,7 @@ async def test_list_returns_alert_fields_worst_first() -> None:
         "cve_id": None,
         "manifest_path": "requirements.txt",
         "patched_version": "2.32.0",
+        "installed_version": None,
         "next_action": "no_pr",
         "fix_command": 'uvx pur -r "requirements.txt" --only "requests"',
         "fix_note": "Moves to the latest version, which can be a new major one, and"
@@ -170,6 +171,17 @@ async def test_list_returns_alert_fields_worst_first() -> None:
         "pull_request_unknown": False,
         "url": "https://github.com/me/app/security/dependabot/1",
     }
+
+
+@pytest.mark.parametrize(
+    ("sent", "returned"),
+    [("4.0.3", "4.0.3"), (">= 2.31,< 3", ">= 2.31, < 3"), ("", None)],
+)
+async def test_installed_version_reads_like_on_the_page(sent, returned) -> None:
+    alerts = (alert(installed=sent),)
+    snapshot = Snapshot((RepoResult("me/app", RepoStatus.OK, alerts),), NOW)
+    out = await Harness(snapshot).ok("list_alerts")
+    assert out["alerts"][0]["installed_version"] == returned
 
 
 @pytest.mark.parametrize(
