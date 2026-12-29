@@ -1,6 +1,6 @@
 # Table-first page with installed versions: design
 
-Status: approved 2026-12-28, not built yet.
+Status: Implemented (approved 2026-12-28). Decision record: [ADR 0025](../../adr/0025-table-first-page.md).
 
 Mock: board "A. Table first" on the [design canvas](https://claude.ai/artifact/Eh8AH2HJWWRkNiC3yEYzTZ#artboard-TableFirst) (private, clickable, made-up data). Where the mock and this document differ, this document wins.
 

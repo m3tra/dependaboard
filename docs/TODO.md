@@ -8,6 +8,9 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 ## Static assets
 - `static/vendor/chart.umd.min.js` (last line): the `sourceMappingURL` comment causes a 404 in devtools. The vendored file is kept unmodified on purpose.
 
+## Fix commands
+- The `requirements.txt` command does nothing for some ranges: `pur` 7.4.0 moves `==2.32.3` and `>=2.31`, but leaves `~=2.31.0`, `<=2.31` and `>=2.31,<2.32.4` alone, while ADR 0023 says it leaves all ranges alone. `Alert.installed` now holds the range, so the command can be hidden there.
+
 ## Misc
 - Starlette's TestClient emits a deprecation warning ("install `httpx2` instead"), so test output isn't pristine.
 

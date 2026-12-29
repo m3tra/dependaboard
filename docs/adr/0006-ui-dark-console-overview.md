@@ -1,7 +1,7 @@
 # 0006. Dark console UI with overview layout
 
 ## Status
-Accepted
+Accepted. The layout is replaced by [0025](0025-table-first-page.md).
 
 ## Context
 The first dashboard was a plain light page. We redesigned it and compared three mockups: A (clean SaaS, light), B (dark "security console") and C (editorial). We also compared three layouts: 1 (overview stack), a sidebar, and table-first. Filtering could run in the browser or on the server. See the design spec in `docs/superpowers/specs/2026-12-08-dashboard-ui-redesign-design.md`.

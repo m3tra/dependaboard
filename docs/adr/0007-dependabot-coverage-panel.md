@@ -1,7 +1,7 @@
 # 0007. Dependabot coverage panel
 
 ## Status
-Accepted
+Accepted. Amended by [0025](0025-table-first-page.md): a card names the repos that are not watched, without tile and bar.
 
 ## Context
 The dashboard showed repos with alerts off only as names in a collapsed line. Repos with alerts on and nothing open appeared nowhere. The user wanted both an at-a-glance coverage number and a way to work through the repos with alerts off. See `docs/superpowers/specs/2026-12-08-dependabot-coverage-design.md`.
