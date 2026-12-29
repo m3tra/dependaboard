@@ -30,7 +30,6 @@ from dependaboard.models import (
     ClosedAlert,
     FixFailure,
     FixStatus,
-    PrChecks,
     RateLimit,
     RateLimitSource,
     RepoResult,
@@ -2085,7 +2084,7 @@ def test_index_live_region_wraps_everything_filters_change(client: TestClient) -
         assert marker in live, marker
     assert 'aria-label="View"' in live
     grouped = client.get("/?group=package").text
-    assert 'class="group-alerts"' in grouped[grouped.index('id="live"') :]
+    assert 'id="view-package"' in grouped[grouped.index('id="live"') :]
 
 
 def test_view_switch_keeps_the_chart_section_identical(client: TestClient) -> None:
@@ -2233,58 +2232,10 @@ def test_trend_ignores_the_action_filter_and_says_so() -> None:
     assert chart_json(filtered)["severity"] != chart_json(plain)["severity"]
 
 
-def test_package_view_replaces_the_sortable_list() -> None:
-    client = _action_client()
-    grouped, flat = client.get("/?group=package").text, client.get("/").text
-    assert grouped.count('<details class="group-alerts">') == 2
-    assert 'class="swap sort"' not in grouped
-    assert "group-alerts" not in flat
-    assert 'class="swap sort"' in flat
-
-
-def test_package_view_row_sums_up_the_package() -> None:
-    alerts = [
-        make_alert(number=1, repo="me/a", fix_status=FixStatus.FAILED),
-        make_alert(number=2, repo="me/b", fix_status=FixStatus.FAILED),
-        make_alert(
-            number=3,
-            repo="me/b",
-            patched_version="3.0",
-            pr_url="https://github.com/me/b/pull/1",
-            pr_checks=PrChecks.FAILING,
-        ),
-    ]
-    body = build_client(snapshot_with(*alerts))[0].get("/?group=package").text
-    cells = [
-        " ".join(re.sub(r"<[^>]+>", " ", cell).split())
-        for cell in re.findall(r"<td[^>]*>(.*?)</td>", body, re.DOTALL)[:6]
-    ]
-    assert cells == [
-        "High",
-        "requests pip",
-        "3",
-        "2",
-        "2.32.0, 3.0",
-        "1 PR needs work, 2 fixes failed",
-    ]
-    assert "Show 3 alerts" in body
-
-
 def test_package_view_applies_filters() -> None:
     body = _action_client().get("/?group=package&severity=low").text
     assert "todo-pkg" in body
     assert "failed-pkg" not in body
-    assert "Show 1 alert<" in body
-
-
-def test_package_view_escapes_github_text() -> None:
-    alert = make_alert(
-        package="<img src=x>", patched_version="<b>1</b>", manifest_path="<i>m</i>"
-    )
-    body = build_client(snapshot_with(alert))[0].get("/?group=package").text
-    for raw in ("<img src=x>", "<b>1</b>", "<i>m</i>"):
-        assert raw not in body
-    assert "&lt;img src=x&gt;" in body
 
 
 def test_package_view_without_matches_clears_to_the_package_view() -> None:
@@ -2313,49 +2264,6 @@ def test_view_switch_keeps_filters() -> None:
     assert re.search(r'<a [^>]*aria-current="true"[^>]*>Alerts</a>', nav[1])
 
 
-def _expanded_rows(body: str) -> list[str]:
-    details = re.search(r'<details class="group-alerts">(.*?)</details>', body, re.S)
-    assert details
-    return re.findall(r"<tr>(.*?)</tr>", details[1].split("<tbody>")[1], re.DOTALL)
-
-
-def test_expanded_alerts_of_one_repo_can_be_told_apart() -> None:
-    alerts = (
-        make_alert(number=1, severity=Severity.LOW, summary="Slow <b>regex</b>"),
-        make_alert(number=2, severity=Severity.CRITICAL, summary="Code execution"),
-    )
-    body = build_client(snapshot_with(*alerts))[0].get("/?group=package").text
-    first, second = _expanded_rows(body)
-    assert "sev-critical" in first
-    assert "Code execution" in first
-    assert "sev-low" in second
-    assert "Slow &lt;b&gt;regex&lt;/b&gt;" in second
-
-
-def test_expanded_alert_links_to_its_pull_request() -> None:
-    url = "https://github.com/me/app/pull/7"
-    alerts = (
-        make_alert(number=1, pr_url=url, pr_checks=PrChecks.READY),
-        make_alert(number=2, severity=Severity.LOW, fix_status=FixStatus.OK),
-    )
-    body = build_client(snapshot_with(*alerts))[0].get("/?group=package").text
-    first, second = _expanded_rows(body)
-    assert re.search(rf'<a href="{url}"[^>]*>Ready to merge</a>', first)
-    assert "/pull/" not in second
-    assert "No PR" in second
-
-
-def test_same_package_in_two_ecosystems_has_distinct_expander_names() -> None:
-    alerts = (make_alert(), make_alert(number=2, ecosystem="npm"))
-    body = build_client(snapshot_with(*alerts))[0].get("/?group=package").text
-    summaries = re.findall(r"<summary>(Show.*?)</summary>", body)
-    names = {re.sub(r"<[^>]+>", "", text) for text in summaries}
-    assert names == {
-        "Show 1 alert for requests (pip)",
-        "Show 1 alert for requests (npm)",
-    }
-
-
 def test_search_filters_the_list_and_charts_but_not_the_trend() -> None:
     client = _action_client()
     plain, found = client.get("/").text, client.get("/?q=TODO-pkg").text
@@ -2378,7 +2286,8 @@ def test_search_box_shows_the_search_escaped() -> None:
 
 def test_search_applies_in_the_package_view() -> None:
     body = _action_client().get("/?group=package&q=todo").text
-    assert body.count('<details class="group-alerts">') == 1
+    assert "todo-pkg" in body
+    assert "failed-pkg" not in body
 
 
 def test_pages_link_a_favicon_that_is_served(client: TestClient) -> None:
@@ -2426,9 +2335,6 @@ def test_page_counts_and_tags_what_changed() -> None:
     body = client.get("/").text
     assert "2 new, 1 closed since 1 Dec" in body
     assert body.count('<span class="tag tag-new">New</span>') == 2
-    grouped = client.get("/?group=package").text
-    assert grouped.count('<span class="tag tag-new">2 new</span>') == 1
-    assert grouped.count('<span class="tag tag-new">new</span>') == 2
 
 
 def test_new_filter_shows_only_new_alerts_and_keeps_other_filters() -> None:

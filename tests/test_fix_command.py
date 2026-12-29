@@ -3,7 +3,12 @@ from typing import Any
 
 import pytest
 
-from dependaboard.fix_command import fix_command, fix_note, fix_version
+from dependaboard.fix_command import (
+    fix_command,
+    fix_note,
+    fix_version,
+    shared_command,
+)
 from dependaboard.models import Alert, Severity
 
 
@@ -442,3 +447,22 @@ def test_limits_of_a_command_are_noted(changes: dict, words: str) -> None:
 )
 def test_other_commands_have_no_note(changes: dict) -> None:
     assert fix_note(_alert(**changes)) == ""
+
+
+@pytest.mark.parametrize(
+    ("other", "command"),
+    [
+        ({}, 'npm update "lodash"'),
+        ({"repo": "me/other"}, None),
+        ({"relationship": "direct"}, None),
+        ({"patched_version": None}, None),
+    ],
+)
+def test_shared_command_fixes_every_alert_in_one_repository(other, command) -> None:
+    assert shared_command([_alert(), _alert(number=2, **other)]) == command
+    assert shared_command([_alert(number=2, **other), _alert()]) == command
+
+
+def test_no_shared_command_without_a_known_one() -> None:
+    alerts = [_alert(number=n, manifest_path="package.json") for n in (1, 2)]
+    assert shared_command(alerts) is None

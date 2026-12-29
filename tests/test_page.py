@@ -1,5 +1,6 @@
 """What the page shows, read from its HTML as a tree."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from typing import cast
 
@@ -317,9 +318,13 @@ def test_clear_filters(url: str, href: str | None) -> None:
     assert [a.attrs["href"] for a in links] == ([href] if href else [])
 
 
+def _rows(root: Node) -> list[Node]:
+    return [row for body in root.one("#alerts").all("tbody") for row in body.all("tr")]
+
+
 def first_row(**changes: object) -> Node:
     """The only alert row of a page with this alert."""
-    (row,) = page(make_alert(**changes)).one("#alerts").one("tbody").all("tr")
+    (row,) = _rows(page(make_alert(**changes)))
     return row
 
 
@@ -440,7 +445,7 @@ def test_old_sort_link_still_sorts() -> None:
         make_alert(number=1, package="low", cvss=1.0),
         make_alert(number=2, package="top", cvss=9.0, severity=Severity.LOW),
     )
-    rows = page(*alerts, url="/?sort=cvss").one("#alerts").one("tbody").all("tr")
+    rows = _rows(page(*alerts, url="/?sort=cvss"))
     assert [row.one(".name").text() for row in rows] == ["top", "low"]
 
 
@@ -449,7 +454,7 @@ def test_row_in_short_and_in_full() -> None:
     new = make_alert(number=9, relationship="transitive", cvss=7.5, epss=1.94)
     now = snapshot_with(new)
     cast("FastAPI", client.app).state.cache._snapshot = now
-    (row,) = parse(client.get("/").text).one("#alerts").one("tbody").all("tr")
+    (row,) = _rows(parse(client.get("/").text))
     package = row.one(".c-pkg")
     assert package.shown() == "requests New Transitive Bad thing"
     opened = package.one("details").text()
@@ -484,6 +489,115 @@ def test_row_links_say_where_they_lead() -> None:
     assert (repo.text(), repo.attrs["href"]) == ("app", "https://github.com/me/app")
 
 
+REQUESTS = (
+    make_alert(
+        number=1,
+        repo="me/a",
+        installed="2.30.0",
+        cvss=9.1,
+        epss=0.5,
+        created_at=FIXED_NOW - timedelta(days=3),
+        fix_status=FixStatus.FAILED,
+    ),
+    make_alert(
+        number=2, repo="me/b", installed="2.31.0", epss=7.5, fix_status=FixStatus.FAILED
+    ),
+    make_alert(
+        number=3,
+        repo="me/b",
+        severity=Severity.LOW,
+        cvss=9.9,
+        patched_version="3.0",
+        pr_url="https://github.com/me/b/pull/1",
+        pr_checks=PrChecks.FAILING,
+    ),
+)
+
+
+def _package_rows(*alerts: Alert, query: str = "") -> list[Node]:
+    return _rows(page(*alerts, url=f"/?group=package{query}"))
+
+
+def test_package_row_sums_up_its_alerts() -> None:
+    first, *children = _package_rows(*REQUESTS)
+    assert [cell.shown() for cell in first.all("td")] == [
+        "High CVSS 9.1",
+        "requests 3 alerts",
+        "2 repos",
+        "2.30.0 2.31.0 Unknown Fixed in 2.32.0, 3.0",
+        "2 to update by hand, 1 PR needs work",
+        "7.5%",
+        "38 d",
+    ]
+    folded = first.one(".c-pkg").one(".narrow").text()
+    assert folded == "2.30.0, 2.31.0, Unknown in 2 repos, fixed in 2.32.0, 3.0"
+    assert all("child" in row.classes for row in children)
+    alone = _rows(page(*REQUESTS))
+    assert [row.text() for row in children] == [row.text() for row in alone]
+
+
+def test_package_shows_its_worst_severity_in_any_order() -> None:
+    row = _package_rows(*REQUESTS, query="&sort=severity&dir=asc")[0]
+    assert row.one(".c-sev").shown() == "High CVSS 9.1"
+
+
+def test_package_without_any_known_version_says_so() -> None:
+    row = _package_rows(REQUESTS[2], replace(REQUESTS[2], number=4))[0]
+    folded = row.one(".c-pkg").one(".narrow").text()
+    assert folded == "Unknown version in b, fixed in 3.0"
+
+
+def test_package_with_one_alert_is_that_alert() -> None:
+    (row,) = _package_rows(REQUESTS[0])
+    assert row.text() == _rows(page(REQUESTS[0]))[0].text()
+    assert "child" not in row.classes
+
+
+def test_package_in_one_repository_names_it() -> None:
+    row = _package_rows(*REQUESTS[1:])[0]
+    link = row.one(".c-repo").one("a")
+    assert (link.text(), link.attrs["href"]) == ("b", "https://github.com/me/b")
+
+
+def test_package_tags() -> None:
+    client, _ = _changed_client()
+    rows = _rows(parse(client.get("/?group=package").text))
+    fresh = [tag.text() for row in rows for tag in row.all(".tag-new")]
+    assert fresh == ["2 new", "New", "New"]
+    for second, tags in (("transitive", ["Transitive"]), ("direct", [])):
+        alerts = [
+            make_alert(number=n, relationship=kind)
+            for n, kind in ((1, "transitive"), (2, second))
+        ]
+        row = _package_rows(*alerts)[0]
+        assert [tag.text() for tag in row.all(".tag")] == tags
+
+
+def test_package_view_can_be_sorted() -> None:
+    old = make_alert(number=9, package="old", severity=Severity.LOW, repo="me/a")
+    alerts = (replace(REQUESTS[0], number=8), REQUESTS[0], old)
+    url = "/?group=package&sort=age"
+    root = page(*alerts, url=url)
+    names = [r.one(".name").text() for r in _rows(root) if "child" not in r.classes]
+    assert names == ["old", "requests"]
+    links = [a.attrs["href"] for a in root.one("thead").all("a")]
+    assert links
+    assert all("group=package" in href for href in links)
+
+
+def test_package_command_is_shown_once_for_one_repository() -> None:
+    def command(*repos: str) -> list[str]:
+        alerts = [
+            make_alert(number=n, repo=repo, **NPM, **NO_PR)
+            for n, repo in enumerate(repos)
+        ]
+        cell = _package_rows(*alerts)[0].one(".c-next")
+        return [button.attrs["data-copy"] for button in cell.all("button")]
+
+    assert command("me/a", "me/a") == [UPDATE]
+    assert command("me/a", "me/b") == []
+
+
 def _sections(*alerts: Alert, url: str = "/") -> list[str]:
     boxes = page(*alerts, url=url).one("#alerts").all("section")
     titles = [box.one("h2").text() for box in boxes]
@@ -500,6 +614,22 @@ def test_two_boxes() -> None:
     both = ["2 runtime or unmarked alerts", dev_title]
     assert _sections(*dev, runtime, unmarked) == both
     assert _sections(*dev) == [dev_title]
+
+
+def test_package_headings_count_packages() -> None:
+    mixed = [
+        make_alert(number=n, scope=scope)
+        for n, scope in enumerate(("development", "runtime"))
+    ]
+    other = make_alert(number=5, package="other", scope="runtime")
+    tool = [make_alert(number=n, package="tool", scope="development") for n in (6, 7)]
+    assert _sections(*mixed, other, *tool, url="/?group=package") == [
+        "2 runtime packages",
+        "1 development-only package",
+    ]
+    unmarked = make_alert(number=8, package="zz", severity=Severity.LOW)
+    titles = _sections(other, unmarked, url="/?group=package")
+    assert titles == ["2 runtime or unmarked packages"]
 
 
 @pytest.mark.parametrize(
@@ -532,6 +662,8 @@ def test_likely_odds_stand_out() -> None:
     ],
 )
 def test_text_from_github_is_escaped(changes: dict[str, object]) -> None:
-    row = first_row(**changes)
-    assert "<i>x" in row.text()
-    assert row.all("i") == []
+    alerts = [make_alert(number=n, **changes) for n in (1, 2)]
+    rows = _package_rows(*alerts)
+    assert len(rows) == 3
+    assert "<i>x" in rows[1].text()
+    assert [node for row in rows for node in row.all("i")] == []

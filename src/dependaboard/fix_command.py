@@ -5,7 +5,7 @@ match a strict pattern; otherwise there is nothing to copy.
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 from dependaboard.models import Alert
@@ -104,6 +104,14 @@ def fix_command(alert: Alert) -> str | None:
             scope=alert.scope,
         )
     )
+
+
+def shared_command(alerts: Collection[Alert]) -> str | None:
+    """The command that fixes all of them, when they are in one repository."""
+    commands = {fix_command(alert) for alert in alerts}
+    if len(commands) != 1 or len({alert.repo for alert in alerts}) != 1:
+        return None
+    return commands.pop()
 
 
 def fix_version(alert: Alert) -> str | None:

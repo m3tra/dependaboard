@@ -583,6 +583,31 @@ button:hover {
   display: block;
 }
 
+/* A package's alerts follow its row once that is open. */
+.list tbody:last-child:not(:has(details[open])) .group-row td {
+  border-bottom: 0;
+}
+
+.child {
+  display: none;
+}
+
+.list tbody:has(.group-row details[open]) > .child {
+  display: table-row;
+}
+
+.child td {
+  background: color-mix(in srgb, var(--panel) 55%, transparent);
+}
+
+.child td:first-child {
+  box-shadow: inset 4px 0 0 var(--border);
+}
+
+.line {
+  flex-basis: 100%;
+}
+
 .c-next > * + * {
   margin-top: 4px;
 }
@@ -711,7 +736,7 @@ main {
   }
 }
 
-/* Table of the package view and the search results */
+/* Table of the search results */
 .table-wrap {
   position: relative; /* keeps hidden labels inside the scroll box */
   overflow-x: auto;
@@ -734,10 +759,6 @@ main {
   border-bottom: 1px solid var(--border);
 }
 
-.table .severity {
-  text-align: center;
-}
-
 .table tbody tr:last-child td {
   border-bottom: 0;
 }
@@ -749,37 +770,13 @@ main {
   background: var(--panel);
 }
 
-.table .split-row th {
-  color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 600;
-  background: var(--panel);
-  border-top: 2px solid var(--border);
-}
-
 .table tbody tr:hover {
   background: var(--panel);
-}
-
-/* Package view: a summary row, then a row with the expandable alerts. */
-.group-table > tbody > .group-row > td {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.group-table > tbody:not(:last-child) > tr:last-child > td {
-  border-bottom: 1px solid var(--border);
 }
 
 .group-text {
   min-width: 10rem;
   white-space: normal;
-}
-
-.group-alerts > summary {
-  color: var(--muted);
-  font-size: 0.8rem;
-  cursor: pointer;
 }
 
 .sort {
@@ -817,16 +814,6 @@ th[aria-sort="descending"] .sort::after {
   max-width: 12.75rem;
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-/* Takes the width the other columns leave, and is cut short first. */
-.table .summary {
-  width: 100%;
-  min-width: 11rem;
-  max-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tag {

@@ -10,7 +10,7 @@
 | `logging_setup.py` | `configure_logging`, `RedactingFormatter` |
 | `github.py` | `GitHubClient`, pagination guard, error classification, `make_fetcher` |
 | `models.py` | `Alert`, `ClosedAlert`, `Repo`, `RepoResult`, `Snapshot`, `Severity`, `RepoStatus`, tolerant parsers |
-| `view.py` | Pure logic: allow-listed query params, filter, sort, counts, `chart_data`, `trend_data`; link helpers `to_query`, `severity_href`, `sort_href`; `affected_repo_count` |
+| `view.py` | Pure logic: allow-listed query params, filter, sort, counts, `chart_data`, `trend_data`; link helpers `to_query`, `severity_href`, `sort_href`; `package_groups` |
 | `server.py` | `GracefulServer`: cancels the running fetch when shutdown starts |
 | `cache.py` | `SnapshotCache`: one shared fetch, 5-minute expiry, one-minute refresh limit |
 | `store.py` | `SnapshotStore`, `make_store`: last snapshot on disk; `SeenStore`, `make_seen_store`: alerts marked as seen; `SbomStore`, `make_sbom_store`: SBOM packages |
@@ -19,7 +19,7 @@
 | `sbom_cache.py` | `SbomCache`: background loading, 24 h expiry, hourly retry |
 | `seen.py` | Pure logic for new and closed alerts since the last mark |
 | `fix_command.py` | Pure logic for the commands and versions to copy and the MCP fix fields |
-| `wording.py` | Pure texts: `installed` tells an installed version from a range; `when` writes a local time, with the date unless it is today; `counted`; `odds` and `likely` for EPSS; `section_title` for a table heading |
+| `wording.py` | Pure texts: `installed` tells an installed version from a range (`installed_all` for a package); `when` writes a local time, with the date unless it is today; `counted`; `odds` and `likely` for EPSS; `section_title` for a table heading |
 | `mcp_server.py` | `create_mcp_server`: read-only MCP tools ([MCP server](mcp-server.md)) |
 | `app.py` | `create_app`, CSRF check, middleware, routes |
 | `templates/`, `static/` | `index.html`, `error.html`, `base.html`; `style.css`, `charts.js`, `filters.js`, `refresh.js`, vendored Chart.js |
@@ -91,7 +91,7 @@ The changes line counts new and closed alerts since the user last pressed **Mark
 
 An alert with a patched version and no open pull request shows the command that updates it, when its manifest has a known one, otherwise the fixed version. The text itself is the button (`copy_box`). An opened row adds the limits of the command and, for a command, the version to set by hand. `static/copy.js` copies the text, shows a check mark for 2 seconds and says "Copied" to screen readers, or shows the text in a prompt when the clipboard is not available ([ADR 0022](../adr/0022-fix-command.md), commands per manifest in [ADR 0023](../adr/0023-fix-commands-for-every-ecosystem.md)).
 
-An Alerts / Packages switch sets `?group=package`. `view.package_groups` then builds one row per ecosystem and package from the filtered alerts (worst severity, alert and repo counts, every distinct patched version, next-action counts), and a native `<details>` lists the alerts. Order is fixed: worst severity, then most alerts. Column sorting exists only in the Alerts view; "Clear filters" keeps the view.
+An Alerts / Packages switch sets `?group=package`. The table stays the same, with one row per ecosystem and package (`view.package_groups`): the worst severity, the number of alerts, every installed and fixed version, how many alerts have which next step, the highest exploit odds and the oldest age. The row opens to its alerts, as normal rows; CSS shows them with `:has()`. A package with one alert is just that alert's row. The package row has a command only when all its alerts are in one repository and share it (`fix_command.shared_command`). A package stands where its first alert would, so the header links sort both views. It is in the development-only box only when all its shown alerts are. "Clear filters" keeps the view.
 
 `index.html` shows a "Dependabot coverage" panel (`coverage` and `bar` context keys: on/off/unknown counts, a 20-cell bar, collapsed lists with safe settings links via `settings_url`), a `panel-warn` for repo problems, and an empty state with a "Clear filters" link. Every repository name in the tables and lists links to the repository (`repo_url`); a malformed name stays plain text. `repo_names` leaves the owner out when all repositories have the same one.
 

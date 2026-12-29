@@ -33,7 +33,12 @@ from dependaboard.cache import (
     SnapshotCache,
     traceback_logged,
 )
-from dependaboard.fix_command import fix_command, fix_note, fix_version
+from dependaboard.fix_command import (
+    fix_command,
+    fix_note,
+    fix_version,
+    shared_command,
+)
 from dependaboard.github import Fetcher, FetchError, Progress
 from dependaboard.models import (
     Alert,
@@ -52,9 +57,8 @@ from dependaboard.view import (
     Grouping,
     SortKey,
     ViewParams,
-    action_label,
-    action_phrase,
     age_days,
+    alert_groups,
     alerts_off_warning,
     bar_cells,
     bar_shares,
@@ -84,12 +88,14 @@ from dependaboard.view import (
     step_counts,
     step_href,
     step_label,
+    step_phrase,
     to_query,
     trend_ignores,
 )
 from dependaboard.wording import (
     counted,
     installed,
+    installed_all,
     likely,
     odds,
     section_title,
@@ -143,8 +149,6 @@ LOGOS = frozenset(
 )
 # What templates call that depends on no request.
 TEMPLATE_HELPERS: dict[str, Any] = {
-    "action_label": action_label,
-    "action_phrase": action_phrase,
     "age_days": age_days,
     "checks_view": checks_view,
     "clear_href": clear_href,
@@ -156,6 +160,7 @@ TEMPLATE_HELPERS: dict[str, Any] = {
     "group_href": group_href,
     "groupings": list(Grouping),
     "installed": installed,
+    "installed_all": installed_all,
     "likely": likely,
     "logos": LOGOS,
     "new_href": new_href,
@@ -165,11 +170,13 @@ TEMPLATE_HELPERS: dict[str, Any] = {
     "section_title": section_title,
     "settings_url": safe_repo_settings_url,
     "severity_href": severity_href,
+    "shared_command": shared_command,
     "sort_href": sort_href,
     "sort_keys": list(SortKey),
     "step": step,
     "step_href": step_href,
     "step_label": step_label,
+    "step_phrase": step_phrase,
 }
 
 
@@ -268,7 +275,8 @@ def _filter_context(
         a.ecosystem for a in matching(pool, replace(params, ecosystem=None))
     )
     grouped = params.group is Grouping.PACKAGE
-    groups = package_groups(shown) if grouped else []
+    group = package_groups if grouped else alert_groups
+    groups = group(shown)
     return {
         "step_total": sum(counts.values()),
         "step_counts": {s: n for s, n in counts.items() if s in in_use},
@@ -276,8 +284,8 @@ def _filter_context(
         "ecosystems": {name: per_ecosystem[name] for name in ecosystems},
         "groups": groups,
         "noun": "package" if grouped else "alert",
-        "shown_count": len(groups) if grouped else len(shown),
-        "all_count": len(package_groups(alerts)) if grouped else len(alerts),
+        "shown_count": len(groups),
+        "all_count": len(group(alerts)),
         "filtered": is_filtered(params),
     }
 
@@ -319,7 +327,6 @@ def _index_context(
     pool = new_alerts(alerts, seen) if params.new_only else alerts
     shown = sort_alerts(matching(pool, params), params.sort, params.desc)
     page = {
-        "alerts": shown,
         "params": params,
         "max_search": MAX_SEARCH,
         "new_count": lambda some: len(new_alerts(some, seen)),

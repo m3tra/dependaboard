@@ -288,38 +288,7 @@ def checks_view(checks: PrChecks) -> tuple[str, str]:
     return _CHECKS_VIEW[checks]
 
 
-_ACTION_LABELS = {
-    NextAction.MERGE: "Ready to merge",
-    NextAction.FIX_PR: "PR needs work",
-    NextAction.FIX_FAILED: "Fix failed",
-    NextAction.NO_PR: "No PR",
-    NextAction.WAIT_PR: "PR waiting",
-    NextAction.UNKNOWN: "Unknown",
-    NextAction.NO_FIX: "No fix yet",
-}
 _PR_NEEDS_WORK = frozenset({PrChecks.FAILING, PrChecks.CONFLICT, PrChecks.BLOCKED})
-
-
-def action_label(action: NextAction) -> str:
-    return _ACTION_LABELS[action]
-
-
-# How each action reads after a count: one alert, several alerts.
-_ACTION_PHRASES = {
-    NextAction.MERGE: ("ready to merge", "ready to merge"),
-    NextAction.FIX_PR: ("PR needs work", "PRs need work"),
-    NextAction.FIX_FAILED: ("fix failed", "fixes failed"),
-    NextAction.NO_PR: ("without a PR", "without a PR"),
-    NextAction.WAIT_PR: ("PR waiting", "PRs waiting"),
-    NextAction.UNKNOWN: ("unknown", "unknown"),
-    NextAction.NO_FIX: ("without a fix", "without a fix"),
-}
-
-
-def action_phrase(action: NextAction, count: int) -> str:
-    """Count and action as text, e.g. "3 fixes failed"."""
-    one, many = _ACTION_PHRASES[action]
-    return f"{count} {one if count == 1 else many}"
 
 
 def _pr_action(checks: PrChecks | None) -> NextAction:
@@ -365,6 +334,23 @@ _STEP_LABELS = {
 
 def step_label(step: Step) -> str:
     return _STEP_LABELS[step]
+
+
+# How each step reads after a count: one alert, several alerts.
+_STEP_PHRASES = {
+    Step.MERGE: ("ready to merge", "ready to merge"),
+    Step.BY_HAND: ("to update by hand", "to update by hand"),
+    Step.FIX_PR: ("PR needs work", "PRs need work"),
+    Step.WAIT_PR: ("PR waiting", "PRs waiting"),
+    Step.NO_FIX: ("without a fix", "without a fix"),
+    Step.UNKNOWN: ("unknown", "unknown"),
+}
+
+
+def step_phrase(step: Step, count: int) -> str:
+    """Words to put after a count, e.g. "PRs need work"."""
+    one, many = _STEP_PHRASES[step]
+    return one if count == 1 else many
 
 
 def step_counts(alerts: Iterable[Alert]) -> dict[Step, int]:
@@ -460,10 +446,6 @@ def fix_unknown_repo_count(alerts: Iterable[Alert]) -> int:
     return len({a.repo for a in alerts if a.fix_status is FixStatus.UNKNOWN})
 
 
-def affected_repo_count(alerts: Iterable[Alert]) -> int:
-    return len({a.repo for a in alerts})
-
-
 @dataclass(frozen=True)
 class RateLimitBanner:
     sources: tuple[RateLimitSource, ...]
@@ -537,64 +519,56 @@ def _sort_none_last(
 
 @dataclass(frozen=True)
 class PackageGroup:
-    """All shown alerts of one package in one ecosystem."""
+    """Alerts of one package in one ecosystem that share a place in the table."""
 
-    package: str
-    ecosystem: str
-    severity: Severity
     alerts: tuple[Alert, ...]
-    repo_count: int
-    patched_versions: tuple[str, ...]
-    actions: tuple[tuple[NextAction, int], ...]
+    worst: Alert
+    oldest: Alert
+    repos: tuple[str, ...]
+    fixed_versions: tuple[str, ...]
+    steps: tuple[tuple[Step, int], ...]
+    epss: float | None
 
 
-def is_dev(item: Alert | PackageGroup) -> bool:
-    """A package counts as a dev dependency only if all its alerts are dev."""
-    alerts = item.alerts if isinstance(item, PackageGroup) else (item,)
-    return all(a.scope == _DEV_SCOPE for a in alerts)
+def dev_sections(
+    groups: Iterable[PackageGroup],
+) -> list[tuple[bool, list[PackageGroup]]]:
+    """(is dev, groups) per table: dev last, order kept, no empty table.
 
-
-def dev_sections[T: (Alert, PackageGroup)](
-    items: Iterable[T],
-) -> list[tuple[bool, list[T]]]:
-    """(is dev, items) per table section: dev last, order kept, no empty section."""
-    sections: dict[bool, list[T]] = {False: [], True: []}
-    for item in items:
-        sections[is_dev(item)].append(item)
+    A package counts as a dev dependency only if all its alerts are dev.
+    """
+    sections: dict[bool, list[PackageGroup]] = {False: [], True: []}
+    for group in groups:
+        sections[all(a.scope == _DEV_SCOPE for a in group.alerts)].append(group)
     return [(dev, section) for dev, section in sections.items() if section]
 
 
 def _package_group(alerts: Sequence[Alert]) -> PackageGroup:
-    ordered = sort_alerts(alerts, SortKey.SEVERITY, desc=True)
-    worst = ordered[0]
     return PackageGroup(
-        package=worst.package,
-        ecosystem=worst.ecosystem,
-        severity=worst.severity,
-        alerts=tuple(ordered),
-        repo_count=affected_repo_count(ordered),
+        alerts=tuple(alerts),
+        worst=sort_alerts(alerts, SortKey.SEVERITY, desc=True)[0],
+        oldest=min(alerts, key=lambda a: a.created_at),
+        repos=tuple(dict.fromkeys(a.repo for a in alerts)),
         # Text order, only to be stable: this is not a version ranking.
-        patched_versions=tuple(
-            sorted({a.patched_version for a in ordered if a.patched_version})
+        fixed_versions=tuple(
+            sorted({a.patched_version for a in alerts if a.patched_version})
         ),
-        actions=tuple((a, n) for a, n in action_counts(ordered).items() if n),
+        steps=tuple((s, n) for s, n in step_counts(alerts).items() if n),
+        epss=max((a.epss for a in alerts if a.epss is not None), default=None),
     )
 
 
 def package_groups(alerts: Iterable[Alert]) -> list[PackageGroup]:
-    """One group per ecosystem and package: worst first, then most alerts."""
+    """One group per ecosystem and package, where its first alert stands."""
     by_package: dict[tuple[str, str], list[Alert]] = {}
     for alert in alerts:
         by_package.setdefault((alert.ecosystem, alert.package), []).append(alert)
-    return sorted(
-        (_package_group(group) for group in by_package.values()),
-        key=lambda g: (
-            -g.severity.rank,
-            -len(g.alerts),
-            g.package.casefold(),
-            g.ecosystem.casefold(),
-        ),
-    )
+    return [_package_group(group) for group in by_package.values()]
+
+
+def alert_groups(alerts: Iterable[Alert]) -> list[PackageGroup]:
+    """One group per alert, so both views are the same kind of list."""
+    return [_package_group((alert,)) for alert in alerts]
 
 
 def severity_counts(alerts: Iterable[Alert]) -> dict[Severity, int]:

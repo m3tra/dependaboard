@@ -1,7 +1,7 @@
 """Pure texts for the page and the MCP tools: installed versions, times, scores."""
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 
@@ -29,6 +29,13 @@ def installed(alert: Alert) -> Installed | None:
     if version:
         return Installed(version.group(1), is_range=False)
     return Installed(_COMMA_RE.sub(", ", alert.installed), is_range=True)
+
+
+def installed_all(alerts: Iterable[Alert]) -> list[Installed | None]:
+    """Each distinct version or range once, in text order; unknown comes last."""
+    found = {installed(alert) for alert in alerts}
+    known = sorted((have for have in found if have), key=lambda have: have.text)
+    return [*known, None] if None in found else [*known]
 
 
 def counted(count: int, noun: str) -> str:

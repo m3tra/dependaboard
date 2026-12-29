@@ -30,10 +30,8 @@ from dependaboard.view import (
     Step,
     ViewParams,
     action_counts,
-    action_label,
-    action_phrase,
-    affected_repo_count,
     age_days,
+    alert_groups,
     alerts_off_warning,
     bar_cells,
     bar_shares,
@@ -61,6 +59,7 @@ from dependaboard.view import (
     step_counts,
     step_href,
     step_label,
+    step_phrase,
     to_query,
     trend_data,
 )
@@ -69,6 +68,7 @@ from dependaboard.view import (
 )
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
+DAY = timedelta(days=1)
 REPOS = {"o/a", "o/b"}
 ECOS = {"pip", "npm"}
 
@@ -284,16 +284,6 @@ def test_sort_href_new_column_default_direction(key, expected):
     assert sort_href(ViewParams(severity=Severity.LOW), key) == expected.replace(
         "/?", "/?severity=low&"
     )
-
-
-def test_affected_repo_count_distinct():
-    alerts = [
-        mk("o/a", Severity.LOW, T0),
-        mk("o/a", Severity.LOW, T0, n=2),
-        mk("o/b", Severity.LOW, T0, n=3),
-    ]
-    assert affected_repo_count(alerts) == 2
-    assert affected_repo_count([]) == 0
 
 
 def chart_data(alerts: list[Alert], now: datetime) -> dict[str, Any]:
@@ -927,18 +917,6 @@ def test_next_action(changes, expected):
     assert next_action(actionable(**changes)).value == expected
 
 
-def test_action_labels_in_display_order():
-    assert [action_label(a) for a in NextAction] == [
-        "Ready to merge",
-        "PR needs work",
-        "Fix failed",
-        "No PR",
-        "PR waiting",
-        "Unknown",
-        "No fix yet",
-    ]
-
-
 def test_action_counts_cover_every_action_in_order():
     counts = action_counts([actionable(), actionable(), actionable(pr_denied=True)])
     assert list(counts) == list(NextAction)
@@ -1032,61 +1010,62 @@ def test_chart_data_trend_can_use_other_alerts():
     }
 
 
-def test_package_groups_merge_repos():
-    low = replace(mk("o/a", Severity.LOW, T0), patched_version="2")
-    crit = replace(mk("o/b", Severity.CRITICAL, T0), patched_version="1")
-    high = replace(mk("o/b", Severity.HIGH, T0, n=2), patched_version="2")
-    (group,) = package_groups([low, crit, high])
-    assert (group.package, group.ecosystem) == ("p", "pip")
-    assert group.severity is Severity.CRITICAL
-    assert group.repo_count == 2
-    assert group.patched_versions == ("1", "2")
-    assert group.alerts == (crit, high, low)
-
-
-def test_same_name_in_two_ecosystems_stays_apart():
-    groups = package_groups(
-        [mk("o/a", Severity.LOW, T0, eco=eco) for eco in ("pip", "npm")]
+def test_package_group_sums_up_its_alerts():
+    old = replace(mk("o/a", Severity.LOW, T0), patched_version="2", epss=7.5)
+    worst = replace(
+        mk("o/b", Severity.HIGH, T0 + DAY, n=2), patched_version="1", cvss=9.1
     )
-    assert [(g.package, g.ecosystem) for g in groups] == [("p", "npm"), ("p", "pip")]
+    high = replace(
+        mk("o/b", Severity.HIGH, T0 + DAY, n=3), patched_version="2", cvss=8.0, epss=0.1
+    )
+    unscored = mk("o/b", Severity.HIGH, T0 + DAY, n=4)
+    (group,) = package_groups([unscored, high, old, worst])
+    assert group.alerts == (unscored, high, old, worst)
+    assert group.worst == worst
+    assert group.oldest == old
+    assert group.repos == ("o/b", "o/a")
+    assert group.fixed_versions == ("1", "2")
+    assert group.epss == 7.5
 
 
-def test_package_groups_order():
-    alerts = [
-        mk("o/a", Severity.HIGH, T0, pkg="b"),
-        mk("o/a", Severity.HIGH, T0, pkg="A"),
-        *[mk("o/a", Severity.HIGH, T0, pkg="z", n=n) for n in (1, 2)],
-        *[mk("o/a", Severity.LOW, T0, pkg="many", n=n) for n in (1, 2, 3)],
-        mk("o/a", Severity.CRITICAL, T0, pkg="y"),
-    ]
-    order = [g.package for g in package_groups(alerts)]
-    assert order == ["y", "z", "A", "b", "many"]
-
-
-def test_package_group_without_patch():
+def test_package_group_without_a_fix_or_score():
     (group,) = package_groups([mk("o/a", Severity.LOW, T0)])
-    assert group.patched_versions == ()
-    assert group.actions == ((NextAction.NO_FIX, 1),)
+    assert group.fixed_versions == ()
+    assert group.epss is None
+    assert group.steps == ((Step.NO_FIX, 1),)
 
 
-def test_package_group_actions_skip_zero_and_keep_display_order():
+def test_package_group_steps_skip_zero_and_keep_the_tab_order():
     (group,) = package_groups(
         [
             actionable(patched_version=None),
             actionable(),
             actionable(fix_status=FixStatus.FAILED),
-            actionable(),
         ]
     )
-    assert group.actions == (
-        (NextAction.FIX_FAILED, 1),
-        (NextAction.NO_PR, 2),
-        (NextAction.NO_FIX, 1),
-    )
+    assert group.steps == ((Step.BY_HAND, 2), (Step.NO_FIX, 1))
 
 
-def test_package_groups_of_nothing():
-    assert package_groups([]) == []
+def test_packages_take_the_place_of_their_first_alert():
+    alerts = [
+        mk("o/a", Severity.HIGH, T0 + 2 * DAY, pkg="b", n=1),
+        mk("o/a", Severity.LOW, T0, pkg="z", n=2),
+        mk("o/a", Severity.CRITICAL, T0 + DAY, pkg="a", n=3),
+        mk("o/a", Severity.LOW, T0 + DAY, pkg="b", n=4),
+    ]
+    groups = package_groups(sort_alerts(alerts, SortKey.AGE, desc=True))
+    assert [[a.number for a in g.alerts] for g in groups] == [[2], [3], [4, 1]]
+
+
+def test_same_name_in_two_ecosystems_stays_apart():
+    alerts = [mk("o/a", Severity.LOW, T0, eco=eco) for eco in ("pip", "npm")]
+    assert [g.worst.ecosystem for g in package_groups(alerts)] == ["pip", "npm"]
+
+
+def test_alert_groups_hold_one_alert_each():
+    alerts = [mk("o/a", Severity.LOW, T0, n=n) for n in (2, 1)]
+    assert [g.alerts for g in alert_groups(alerts)] == [(a,) for a in alerts]
+    assert alert_groups([]) == package_groups([]) == []
 
 
 def test_grouping_param():
@@ -1097,25 +1076,24 @@ def test_grouping_param():
     assert to_query(ViewParams(group=Grouping.ALERTS)) == "/"
 
 
+def test_step_phrases_read_well_after_a_count():
+    phrases = {s: (step_phrase(s, 1), step_phrase(s, 2)) for s in Step}
+    assert phrases == {
+        Step.MERGE: ("ready to merge", "ready to merge"),
+        Step.BY_HAND: ("to update by hand", "to update by hand"),
+        Step.FIX_PR: ("PR needs work", "PRs need work"),
+        Step.WAIT_PR: ("PR waiting", "PRs waiting"),
+        Step.NO_FIX: ("without a fix", "without a fix"),
+        Step.UNKNOWN: ("unknown", "unknown"),
+    }
+
+
 def test_links_keep_the_grouping():
     params = ViewParams(group=Grouping.PACKAGE, severity=Severity.LOW, repo="o/a")
     assert "group=package" in severity_href(params, Severity.HIGH)
     assert "group=package" in step_href(params, Step.MERGE)
     assert clear_href(params) == "/?group=package"
     assert group_href(params, Grouping.ALERTS) == "/?severity=low&repo=o%2Fa"
-
-
-def test_action_phrases_read_well_after_a_count():
-    phrases = {a: (action_phrase(a, 1), action_phrase(a, 2)) for a in NextAction}
-    assert phrases == {
-        NextAction.MERGE: ("1 ready to merge", "2 ready to merge"),
-        NextAction.FIX_PR: ("1 PR needs work", "2 PRs need work"),
-        NextAction.FIX_FAILED: ("1 fix failed", "2 fixes failed"),
-        NextAction.NO_PR: ("1 without a PR", "2 without a PR"),
-        NextAction.WAIT_PR: ("1 PR waiting", "2 PRs waiting"),
-        NextAction.UNKNOWN: ("1 unknown", "2 unknown"),
-        NextAction.NO_FIX: ("1 without a fix", "2 without a fix"),
-    }
 
 
 @pytest.mark.parametrize(

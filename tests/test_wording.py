@@ -8,6 +8,7 @@ from dependaboard.wording import (
     Installed,
     counted,
     installed,
+    installed_all,
     likely,
     odds,
     section_title,
@@ -40,6 +41,15 @@ def test_installed_tells_a_version_from_a_range(sent, text, is_range):
 
 def test_installed_is_none_when_github_did_not_say():
     assert installed(make_alert(installed="")) is None
+
+
+def test_installed_all_lists_each_once_and_unknown_last():
+    alerts = [make_alert(installed=v) for v in ("4.0.3", "", "4.0.1", "= 4.0.3", "")]
+    assert installed_all(alerts) == [
+        Installed("4.0.1", is_range=False),
+        Installed("4.0.3", is_range=False),
+        None,
+    ]
 
 
 @pytest.mark.parametrize(

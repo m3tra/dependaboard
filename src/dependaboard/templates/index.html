@@ -71,14 +71,24 @@
 {% macro version(have) -%}
 {% if have %}{% if have.is_range %}Allows {% endif %}<span class="ver">{{ have.text }}</span>{% else %}<span class="sub">Unknown</span>{% endif %}
 {%- endmacro %}
+{% macro folded(have, unknown="Unknown version") -%}
+{% if have %}{% if have.is_range %}Allows {% endif %}<b>{{ have.text }}</b>{% else %}{{ unknown }}{% endif %}
+{%- endmacro %}
+{% macro severity_cell(a, epss) %}
+<td class="c-sev">
+  <span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span>
+  <p class="sub">CVSS {{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</p>
+  <p class="narrow{% if likely(epss) %} likely{% endif %}">Odds {{ odds(epss) }}</p>
+</td>
+{% endmacro %}
+{% macro last_cells(epss, oldest) %}
+<td class="c-odds wide num"><span{% if likely(epss) %} class="likely"{% endif %}>{{ odds(epss) }}</span></td>
+<td class="c-age num">{{ age_days(oldest, now) }} d</td>
+{% endmacro %}
 {% macro alert_row(a, child=false) %}
 {% set repo = names.get(a.repo, a.repo) %}{% set have = installed(a) %}
 <tr{% if child %} class="child"{% endif %}>
-  <td class="c-sev">
-    <span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span>
-    <p class="sub">CVSS {{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</p>
-    <p class="narrow{% if likely(a.epss) %} likely{% endif %}">Odds {{ odds(a.epss) }}</p>
-  </td>
+  {{ severity_cell(a, a.epss) }}
   <td class="c-pkg">
     <details>
       <summary>
@@ -87,7 +97,7 @@
         {% if new_count([a]) %} <span class="tag tag-new">New</span>{% endif %}
         {% if a.relationship == "transitive" %} <span class="tag">Transitive</span>{% endif %}
         <span class="visually-hidden">in {{ repo }}, alert {{ a.number }}</span>
-        <span class="narrow">{% if have %}{% if have.is_range %}Allows {% endif %}<b>{{ have.text }}</b>{% else %}Unknown version{% endif %} in {{ repo }}{% if a.patched_version %}, fixed in {{ a.patched_version }}{% endif %}</span>
+        <span class="narrow">{{ folded(have) }} in {{ repo }}{% if a.patched_version %}, fixed in {{ a.patched_version }}{% endif %}</span>
       </summary>
       <p>{{ a.summary }}</p>
       <p class="sub">{{ [a.manifest_path, a.cve_id or a.ghsa_id]|select|join(", ") }}</p>
@@ -103,12 +113,39 @@
     {% if a.patched_version %}<p class="sub">Fixed in {{ a.patched_version }}</p>{% endif %}
   </td>
   <td class="c-next">{{ next_step(a) }}</td>
-  <td class="c-odds wide num"><span{% if likely(a.epss) %} class="likely"{% endif %}>{{ odds(a.epss) }}</span></td>
-  <td class="c-age num">{{ age_days(a, now) }} d</td>
+  {{ last_cells(a.epss, a) }}
 </tr>
 {% endmacro %}
-{% macro dev_splitter(count, columns) %}
-<tr class="split-row"><th scope="rowgroup" colspan="{{ columns }}">Development dependencies ({{ count }})</th></tr>
+{% macro package_row(g) %}
+{% set first = g.alerts[0] %}{% set count = g.alerts|length %}{% set fresh = new_count(g.alerts) %}
+{% set where = names.get(g.repos[0], g.repos[0]) if g.repos|length == 1 else counted(g.repos|length, "repo") %}
+{% set versions = installed_all(g.alerts) %}{% set fixed = g.fixed_versions|join(", ") %}
+{% set command = shared_command(g.alerts) %}
+<tr class="group-row">
+  {{ severity_cell(g.worst, g.epss) }}
+  <td class="c-pkg">
+    <details>
+      <summary>
+        {{ eco_mark(first.ecosystem) }}
+        <span class="name">{{ first.package }}</span>
+        {% if fresh %} <span class="tag tag-new">{{ fresh }} new</span>{% endif %}
+        {% if g.alerts|rejectattr("relationship", "equalto", "transitive")|first is not defined %} <span class="tag">Transitive</span>{% endif %}
+        <span class="line sub">{{ counted(count, "alert") }}</span>
+        <span class="narrow">{% for have in versions %}{{ folded(have, "Unknown" if versions|length > 1 else "Unknown version") }}{% if not loop.last %}, {% endif %}{% endfor %} in {{ where }}{% if fixed %}, fixed in {{ fixed }}{% endif %}</span>
+      </summary>
+    </details>
+  </td>
+  <td class="c-repo wide">{% if g.repos|length == 1 %}{{ repo_link(g.repos[0], "plain") }}{% else %}{{ where }}{% endif %}</td>
+  <td class="c-have wide">
+    {% for have in versions %}<p>{{ version(have) }}</p>{% endfor %}
+    {% if fixed %}<p class="sub">Fixed in {{ fixed }}</p>{% endif %}
+  </td>
+  <td class="c-next">
+    <p>{% for step, count in g.steps %}{{ count }} {{ step_phrase(step, count) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% if command %}{{ copy_box(command, "command") }}{% endif %}
+  </td>
+  {{ last_cells(g.epss, g.oldest) }}
+</tr>
 {% endmacro %}
 {% block content %}
 {% if refresh_error %}
@@ -308,74 +345,8 @@
 
 <div id="alerts" tabindex="-1">
 {% if groups %}
-<div class="table-wrap">
-<table class="table group-table">
-  <caption class="visually-hidden">Open Dependabot alerts by package</caption>
-  <thead>
-    <tr>
-      <th scope="col" class="severity">Severity</th>
-      <th scope="col">Package</th>
-      <th scope="col">Alerts</th>
-      <th scope="col">Repos</th>
-      <th scope="col">Patched in</th>
-      <th scope="col">Next action</th>
-    </tr>
-  </thead>
-  {% for dev, section in dev_sections(groups) %}
-  {% if dev %}<tbody>{{ dev_splitter(section|length, 6) }}</tbody>{% endif %}
-  {% for g in section %}
-  <tbody>
-    <tr class="group-row">
-      <td class="severity"><span class="badge sev-{{ g.severity.value }}">{{ g.severity.value|capitalize }}</span></td>
-      <td class="pkg"><span class="pkg-text">{{ g.package }} <span class="tag">{{ eco(g.ecosystem) }}</span>{% set fresh = new_count(g.alerts) %}{% if fresh %} <span class="tag tag-new">{{ fresh }} new</span>{% endif %}</span></td>
-      <td>{{ g.alerts|length }}</td>
-      <td>{{ g.repo_count }}</td>
-      <td class="group-text">{{ g.patched_versions|join(", ") if g.patched_versions else "no fix" }}</td>
-      <td class="group-text">{% for action, count in g.actions %}{{ action_phrase(action, count) }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
-    </tr>
-    <tr>
-      <td colspan="6">
-        <details class="group-alerts">
-          <summary>Show {{ g.alerts|length }} {{ "alert" if g.alerts|length == 1 else "alerts" }}<span class="visually-hidden"> for {{ g.package }} ({{ g.ecosystem }})</span></summary>
-          <table class="table">
-            <thead>
-              <tr>
-                <th scope="col" class="severity">Severity</th>
-                <th scope="col">CVSS</th>
-                <th scope="col">Repository</th>
-                <th scope="col">Summary</th>
-                <th scope="col">Manifest</th>
-                <th scope="col">Patched in</th>
-                <th scope="col">Next action</th>
-                <th scope="col">Alert</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for a in g.alerts %}
-              <tr>
-                <td class="severity"><span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span></td>
-                <td>{{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</td>
-                <td>{{ repo_link(a.repo) }}{% if new_count([a]) %} <span class="tag tag-new">new</span>{% endif %}</td>
-                <td class="summary" title="{{ a.summary }}">{{ a.summary }}</td>
-                <td>{{ a.manifest_path }}</td>
-                <td>{{ a.patched_version if a.patched_version else "no fix" }}</td>
-                <td>{% set label = action_label(next_action(a)) %}{% if a.pr_url %}<a href="{{ a.pr_url }}" target="_blank" rel="noopener noreferrer" aria-label="{{ label }}: Dependabot pull request for {{ a.package }} in {{ a.repo }}">{{ label }}</a>{% else %}{{ label }}{% endif %}{{ copy_fix(a) }}</td>
-                <td>{% if a.html_url %}<a href="{{ a.html_url }}" rel="noopener noreferrer" title="View on GitHub" aria-label="View on GitHub: alert {{ a.number }} for {{ a.package }} in {{ a.repo }}">View</a>{% else %}—{% endif %}</td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </details>
-      </td>
-    </tr>
-  </tbody>
-  {% endfor %}
-  {% endfor %}
-</table>
-</div>
-{% elif alerts %}
-{% for dev, section in dev_sections(alerts) %}
-{% set part = "dev" if dev else "run" %}{% set heading = section_title(section, section|length, "alert") %}
+{% for dev, section in dev_sections(groups) %}
+{% set part = "dev" if dev else "run" %}{% set heading = section_title(section|map(attribute="alerts")|sum(start=()), section|length, noun) %}
 <section class="box" aria-labelledby="{{ part }}-heading">
   <h2 id="{{ part }}-heading">{{ heading }}</h2>
   <table class="list">
@@ -391,11 +362,18 @@
         {{ sort_th("age", "Age", part, "c-age num") }}
       </tr>
     </thead>
+    {% for g in section %}
     <tbody>
-      {% for a in section %}
-      {{ alert_row(a) }}
+      {% if g.alerts|length == 1 %}
+      {{ alert_row(g.alerts[0]) }}
+      {% else %}
+      {{ package_row(g) }}
+      {% for a in g.alerts %}
+      {{ alert_row(a, child=true) }}
       {% endfor %}
+      {% endif %}
     </tbody>
+    {% endfor %}
   </table>
 </section>
 {% endfor %}
