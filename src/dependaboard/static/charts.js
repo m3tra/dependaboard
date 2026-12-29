@@ -1,25 +1,10 @@
 (function () {
   "use strict";
 
-  const SEVERITY_TOKENS = {
-    critical: "--sev-critical",
-    high: "--sev-high",
-    medium: "--sev-medium",
-    low: "--sev-low",
-    unknown: "--sev-unknown",
-  };
-
   // Empty string (tokens not loaded) becomes undefined so Chart.js uses its defaults.
   function token(name) {
     const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
     return value === "" ? undefined : value;
-  }
-
-  function severityColor(severity) {
-    if (!Object.prototype.hasOwnProperty.call(SEVERITY_TOKENS, severity)) {
-      return token("--accent");
-    }
-    return token(SEVERITY_TOKENS[severity]);
   }
 
   function applyTheme() {
@@ -28,10 +13,6 @@
     const border = token("--border");
     if (muted !== undefined) {
       defaults.color = muted;
-    }
-    const text = token("--text");
-    if (text !== undefined) {
-      defaults.plugins.legend.labels.color = text;
     }
     if (border !== undefined) {
       defaults.borderColor = border;
@@ -54,72 +35,12 @@
     return document.getElementById(id);
   }
 
-  function colorsFor(labels) {
-    return labels.map(function (label) {
-      return severityColor(label);
-    });
-  }
-
-  function barChart(id, labels, counts, colors) {
-    const target = canvas(id);
-    if (target === null) {
-      return;
-    }
-    new window.Chart(target, {
-      type: "bar",
-      data: {
-        labels: labels,
-        datasets: [{ label: "Alerts", data: counts, backgroundColor: colors }],
-      },
-      options: {
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
-      },
-    });
-  }
-
-  function capitalize(word) {
-    return word.charAt(0).toUpperCase() + word.slice(1);
-  }
-
-  // Object key order is not reliable (the server's JSON sorts keys), so stack in
-  // the fixed severity order: critical first.
-  function severitiesIn(series) {
-    return Object.keys(SEVERITY_TOKENS).filter(function (severity) {
-      return Array.isArray(series[severity]);
-    });
-  }
-
-  function repoChart(repos) {
-    const target = canvas("chart-repos");
-    if (target === null) {
-      return;
-    }
-    const datasets = severitiesIn(repos.series).map(function (severity) {
-      return {
-        label: capitalize(severity),
-        data: repos.series[severity],
-        backgroundColor: severityColor(severity),
-      };
-    });
-    new window.Chart(target, {
-      type: "bar",
-      data: { labels: repos.labels, datasets: datasets },
-      options: {
-        indexAxis: "y",
-        maintainAspectRatio: false,
-        scales: {
-          x: { stacked: true, beginAtZero: true, ticks: { precision: 0 } },
-          y: { stacked: true },
-        },
-      },
-    });
-  }
-
   const TREND_RANGES = [30, 90, 180, 365];
   const TREND_DEFAULT = 90;
-  const CHART_IDS = ["chart-severity", "chart-repos", "chart-ecosystems", "chart-age", "chart-trend"];
+  const TREND_ID = "chart-trend";
+  const LINE_WIDTH = 1.5;
+  // Appended to a #rrggbb color: about 30% opaque.
+  const FAINT = "4d";
   // The trend range survives the in-place swap that filters.js does.
   let rememberedRange = null;
 
@@ -132,65 +53,87 @@
     return values.slice(Math.max(0, values.length - days));
   }
 
-  function trendChart(trend) {
-    const target = canvas("chart-trend");
-    const select = canvas("trend-range");
-    if (trend === undefined || trend === null || target === null || select === null) {
-      return;
-    }
-    if (!Array.isArray(trend.labels) || typeof trend.series !== "object" || trend.series === null) {
-      return;
-    }
-    const severities = severitiesIn(trend.series);
-    const datasets = severities.map(function (severity) {
-      const color = severityColor(severity);
-      return {
-        label: capitalize(severity),
-        data: lastN(trend.series[severity], trendRange(select)),
-        fill: true,
-        backgroundColor: color,
-        borderColor: color,
-        borderWidth: 1,
-        pointRadius: 0,
-      };
+  // The server wrote one sentence per range.
+  function showNote(days) {
+    document.querySelectorAll(".trend-note").forEach(function (note) {
+      note.hidden = note.dataset.days !== String(days);
     });
-    if (rememberedRange !== null && TREND_RANGES.indexOf(rememberedRange) !== -1) {
+  }
+
+  function dataset(label, line, fill) {
+    return {
+      label: label,
+      data: [],
+      fill: "origin",
+      backgroundColor: fill,
+      borderColor: line,
+      borderWidth: LINE_WIDTH,
+      pointRadius: 0,
+    };
+  }
+
+  // The first dataset is drawn on top of the second.
+  function datasets() {
+    const serious = token("--sev-high");
+    const all = token("--accent");
+    return [
+      dataset("Critical and high", serious, serious),
+      dataset("All", all, all === undefined ? undefined : all + FAINT),
+    ];
+  }
+
+  function trendChart(trend) {
+    const target = canvas(TREND_ID);
+    const select = canvas("trend-range");
+    if (target === null || select === null) {
+      return;
+    }
+    if (![trend.labels, trend.serious, trend.all].every(Array.isArray)) {
+      return;
+    }
+    // Before any data is read, or the labels and the data show different days.
+    if (rememberedRange !== null) {
       select.value = String(rememberedRange);
     }
+    const data = { labels: [], datasets: datasets() };
+
+    function cut(days) {
+      data.labels = lastN(trend.labels, days);
+      data.datasets[0].data = lastN(trend.serious, days);
+      data.datasets[1].data = lastN(trend.all, days);
+      showNote(days);
+    }
+
+    cut(trendRange(select));
     const chart = new window.Chart(target, {
       type: "line",
-      data: { labels: lastN(trend.labels, trendRange(select)), datasets: datasets },
+      data: data,
       options: {
         maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
+        plugins: { legend: { display: false } },
         scales: {
-          x: { ticks: { autoSkip: true, maxTicksLimit: 8 } },
-          y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } },
+          x: { grid: { display: false }, ticks: { maxTicksLimit: 3, maxRotation: 0 } },
+          y: { beginAtZero: true, ticks: { precision: 0, maxTicksLimit: 4 } },
         },
       },
     });
     select.addEventListener("change", function () {
-      const days = trendRange(select);
-      rememberedRange = days;
-      chart.data.labels = lastN(trend.labels, days);
-      chart.data.datasets.forEach(function (dataset, index) {
-        dataset.data = lastN(trend.series[severities[index]], days);
-      });
+      rememberedRange = trendRange(select);
+      cut(rememberedRange);
       chart.update();
     });
   }
 
   // Chart.js keeps a registry per canvas; free it before filters.js replaces the DOM.
-  function destroyAll() {
+  function destroyChart() {
     if (typeof window.Chart !== "function" || typeof window.Chart.getChart !== "function") {
       return;
     }
-    CHART_IDS.forEach(function (id) {
-      const existing = window.Chart.getChart(id);
-      if (existing) {
-        existing.destroy();
-      }
-    });
+    const existing = window.Chart.getChart(TREND_ID);
+    if (existing) {
+      existing.destroy();
+    }
   }
 
   function init() {
@@ -202,19 +145,10 @@
       return;
     }
     applyTheme();
-    barChart(
-      "chart-severity",
-      data.severity.labels,
-      data.severity.counts,
-      colorsFor(data.severity.labels)
-    );
-    repoChart(data.repos);
-    barChart("chart-ecosystems", data.ecosystems.labels, data.ecosystems.counts, token("--accent"));
-    barChart("chart-age", data.age.labels, data.age.counts, token("--accent"));
-    trendChart(data.trend);
+    trendChart(data);
   }
 
-  document.addEventListener("dependaboard:before-swap", destroyAll);
+  document.addEventListener("dependaboard:before-swap", destroyChart);
   document.addEventListener("dependaboard:swapped", init);
   init();
 })();

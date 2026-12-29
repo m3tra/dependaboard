@@ -21,4 +21,5 @@
 - **Stale**: a snapshot older than 5 minutes. It is served only while, or because, a newer one could not be fetched.
 - **Severity**: `critical`, `high`, `medium`, `low` or `unknown` (anything unrecognized).
 - **Snapshot**: immutable result of one full fetch (`models.Snapshot`): per-repo results plus `fetched_at`. Cached in memory and on disk for 5 minutes or until Refresh.
+- **Watched**: a repo whose Dependabot alerts are on and could be read. The page says how many are not; archived repos are left out.
 - **Coverage**: how many repos have Dependabot alerts **on** (status `ok`), **off** (`alerts_disabled`) or **unknown** (`forbidden`, `error`, `rate_limited`). Unknown is never counted as off.

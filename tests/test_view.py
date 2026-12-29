@@ -18,14 +18,12 @@ from dependaboard.models import (
     Severity,
 )
 from dependaboard.view import (
-    AGE_BUCKETS,
-    BAR_CELLS,
     MAX_SEARCH,
-    TOP_REPOS,
     TREND_DAYS,
-    Coverage,
+    TREND_RANGES,
     Grouping,
     NextAction,
+    RepoBar,
     SortKey,
     Step,
     ViewParams,
@@ -33,7 +31,6 @@ from dependaboard.view import (
     age_days,
     alert_groups,
     alerts_off_warning,
-    bar_cells,
     bar_shares,
     clear_href,
     config_missing,
@@ -50,6 +47,8 @@ from dependaboard.view import (
     package_groups,
     parse_view_params,
     rate_limit_banner,
+    repo_bars,
+    repo_href,
     repo_names,
     severity_counts,
     severity_href,
@@ -62,9 +61,6 @@ from dependaboard.view import (
     step_phrase,
     to_query,
     trend_data,
-)
-from dependaboard.view import (
-    chart_data as _chart_data,
 )
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -286,84 +282,6 @@ def test_sort_href_new_column_default_direction(key, expected):
     )
 
 
-def chart_data(alerts: list[Alert], now: datetime) -> dict[str, Any]:
-    return cast("dict[str, Any]", _chart_data(alerts, now))
-
-
-SEV_ORDER = ["critical", "high", "medium", "low", "unknown"]
-
-
-def test_chart_data_severity_counts_all_levels():
-    alerts = [
-        mk("o/a", Severity.HIGH, T0, n=1),
-        mk("o/a", Severity.HIGH, T0, n=2),
-        mk("o/b", Severity.LOW, T0, n=3),
-    ]
-    data = chart_data(alerts, T0)["severity"]
-    assert data["labels"] == SEV_ORDER
-    assert data["counts"] == [0, 2, 0, 1, 0]
-
-
-def test_chart_data_repos_stacked_and_sorted():
-    alerts = [
-        mk("o/b", Severity.HIGH, T0, n=1),
-        mk("o/a", Severity.LOW, T0, n=2),
-        mk("o/a", Severity.HIGH, T0, n=3),
-        mk("o/c", Severity.LOW, T0, n=4),
-    ]
-    repos = chart_data(alerts, T0)["repos"]
-    assert repos["labels"] == ["o/a", "o/b", "o/c"]
-    assert list(repos["series"]) == SEV_ORDER
-    for values in repos["series"].values():
-        assert len(values) == len(repos["labels"])
-    totals = [sum(repos["series"][s][i] for s in SEV_ORDER) for i in range(3)]
-    assert totals == [2, 1, 1]
-    assert repos["series"]["high"] == [1, 1, 0]
-
-
-def test_chart_data_groups_repos_beyond_top_into_other():
-    alerts = [mk(f"o/r{i:02d}", Severity.HIGH, T0, n=i) for i in range(17)]
-    alerts.append(mk("o/r00", Severity.LOW, T0, n=99))
-    repos = chart_data(alerts, T0)["repos"]
-    assert len(repos["labels"]) == TOP_REPOS + 1
-    assert repos["labels"][-1] == "Other"
-    assert repos["labels"][0] == "o/r00"
-    assert sum(sum(v) for v in repos["series"].values()) == len(alerts)
-    assert repos["series"]["high"][-1] == 2
-    assert all(len(v) == TOP_REPOS + 1 for v in repos["series"].values())
-
-
-def test_chart_data_ecosystems_sorted():
-    alerts = [
-        mk("o/a", Severity.HIGH, T0, eco="pip", n=1),
-        mk("o/a", Severity.HIGH, T0, eco="npm", n=2),
-        mk("o/a", Severity.HIGH, T0, eco="npm", n=3),
-        mk("o/a", Severity.HIGH, T0, eco="go", n=4),
-    ]
-    data = chart_data(alerts, T0)["ecosystems"]
-    assert data["labels"] == ["npm", "go", "pip"]
-    assert data["counts"] == [2, 1, 1]
-
-
-def test_chart_data_age_buckets_boundaries():
-    days = [0, 6, 7, 29, 30, 89, 90, 400]
-    alerts = [
-        mk("o/a", Severity.LOW, T0 - timedelta(days=d), n=i) for i, d in enumerate(days)
-    ]
-    data = chart_data(alerts, T0)["age"]
-    assert data["labels"] == [label for label, _ in AGE_BUCKETS]
-    assert data["counts"] == [2, 2, 2, 2]
-
-
-def test_chart_data_empty():
-    data = chart_data([], T0)
-    assert data["severity"]["counts"] == [0, 0, 0, 0, 0]
-    assert data["repos"]["labels"] == []
-    assert data["ecosystems"] == {"labels": [], "counts": []}
-    assert data["age"]["counts"] == [0, 0, 0, 0]
-    assert json.dumps(data)
-
-
 def _res(repo: str, status: RepoStatus, n_alerts: int = 0) -> RepoResult:
     alerts = tuple(
         Alert(
@@ -382,15 +300,6 @@ def _res(repo: str, status: RepoStatus, n_alerts: int = 0) -> RepoResult:
         for i in range(n_alerts)
     )
     return RepoResult(repo, status, alerts)
-
-
-def _cov(on: int, off: int, unknown: int) -> Coverage:
-    results = (
-        [_res(f"o/on{i}", RepoStatus.OK) for i in range(on)]
-        + [_res(f"o/off{i}", RepoStatus.ALERTS_DISABLED) for i in range(off)]
-        + [_res(f"o/unk{i}", RepoStatus.ERROR) for i in range(unknown)]
-    )
-    return coverage(results)
 
 
 def test_coverage_partitions_by_status():
@@ -427,58 +336,6 @@ def test_coverage_empty():
     cov = coverage([])
     assert (cov.on, cov.off, cov.unknown) == ((), (), ())
     assert cov.total == 0
-
-
-def test_bar_cells_length_and_grouping():
-    cells = bar_cells(_cov(14, 26, 0))
-    assert len(cells) == BAR_CELLS == 20
-    assert cells == ["on"] * 7 + ["off"] * 13
-
-
-def test_bar_cells_single_state():
-    assert bar_cells(_cov(0, 5, 0)) == ["off"] * 20
-
-
-def test_bar_cells_minimum_one_cell():
-    cells = bar_cells(_cov(1, 39, 0))
-    assert len(cells) == 20
-    assert cells.count("on") >= 1
-    assert cells.count("off") >= 1
-
-
-def test_bar_cells_empty():
-    assert bar_cells(_cov(0, 0, 0)) == []
-
-
-@pytest.mark.parametrize("triple", [(1, 1, 38), (3, 0, 17), (14, 26, 0), (7, 7, 7)])
-def test_bar_cells_always_sums(triple):
-    on, off, unknown = triple
-    cells = bar_cells(_cov(on, off, unknown))
-    assert len(cells) == 20
-    for state, n in (("on", on), ("off", off), ("unknown", unknown)):
-        assert (cells.count(state) >= 1) == (n > 0)
-    assert cells == sorted(cells, key=["on", "off", "unknown"].index)
-
-
-@pytest.mark.parametrize("cells", [0, 1, 2])
-def test_bar_cells_rejects_too_few_cells(cells):
-    with pytest.raises(ValueError, match="at least 3"):
-        bar_cells(_cov(1, 1, 1), cells)
-
-
-@pytest.mark.parametrize(
-    ("triple", "expected"),
-    [
-        ((1, 1, 38), (1, 1, 18)),
-        ((3, 0, 17), (3, 0, 17)),
-        ((14, 26, 0), (7, 13, 0)),
-        ((7, 7, 7), (7, 7, 6)),
-        ((2, 3, 1), (7, 10, 3)),
-    ],
-)
-def test_bar_cells_exact_split(triple, expected):
-    cells = bar_cells(_cov(*triple))
-    assert (cells.count("on"), cells.count("off"), cells.count("unknown")) == expected
 
 
 def _epss(value, n):
@@ -673,63 +530,113 @@ def closed_mk(sev, created, closed, repo="o/a", eco="pip", **kw):
     return ClosedAlert(repo, sev, eco, created, closed, **kw)
 
 
-def series_at(data: dict[str, Any], sev: str, iso_day: str) -> int:
-    return data["series"][sev][data["labels"].index(iso_day)]
+def trend(open_alerts=(), closed=()) -> dict[str, Any]:
+    return cast("dict[str, Any]", trend_data(open_alerts, closed, NOW))
 
 
-def test_trend_counts_open_alerts_per_day_by_severity():
-    data = cast(
-        "dict[str, Any]", trend_data([mk("o/a", Severity.HIGH, day(12, 1))], [], NOW)
-    )
-    assert len(data["labels"]) == TREND_DAYS == 365
+def on_day(data: dict[str, Any], iso_day: str) -> tuple[int, int]:
+    """Critical and high, and all alerts open on a day."""
+    index = data["labels"].index(iso_day)
+    return data["serious"][index], data["all"][index]
+
+
+def test_trend_counts_open_alerts_per_day():
+    data = trend([mk("o/a", Severity.HIGH, day(12, 1))])
+    assert list(data) == ["labels", "serious", "all"]
+    assert [len(column) for column in data.values()] == [TREND_DAYS] * 3
+    assert max(TREND_RANGES) == TREND_DAYS == 365
     assert data["labels"][-1] == "2026-12-09"
-    assert series_at(data, "high", "2026-11-30") == 0
-    assert series_at(data, "high", "2026-12-01") == 1
-    assert series_at(data, "high", "2026-12-09") == 1
-    assert series_at(data, "low", "2026-12-09") == 0
+    assert on_day(data, "2026-11-30") == (0, 0)
+    assert on_day(data, "2026-12-01") == (1, 1)
+    assert on_day(data, "2026-12-09") == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("severity", "serious"),
+    [
+        (Severity.CRITICAL, 1),
+        (Severity.HIGH, 1),
+        (Severity.MEDIUM, 0),
+        (Severity.LOW, 0),
+        (Severity.UNKNOWN, 0),
+    ],
+)
+def test_trend_serious_is_critical_and_high(severity, serious):
+    data = trend([mk("o/a", severity, day(12, 1))])
+    assert on_day(data, "2026-12-09") == (serious, 1)
 
 
 def test_trend_closed_alert_counts_until_close_day():
-    closed = [closed_mk(Severity.CRITICAL, day(12, 1), day(12, 5, 10))]
-    data = cast("dict[str, Any]", trend_data([], closed, NOW))
-    assert series_at(data, "critical", "2026-12-01") == 1
-    assert series_at(data, "critical", "2026-12-04") == 1
-    assert series_at(data, "critical", "2026-12-05") == 0
-    assert series_at(data, "critical", "2026-12-09") == 0
+    data = trend(closed=[closed_mk(Severity.CRITICAL, day(12, 1), day(12, 5, 10))])
+    assert on_day(data, "2026-12-01") == (1, 1)
+    assert on_day(data, "2026-12-04") == (1, 1)
+    assert on_day(data, "2026-12-05") == (0, 0)
 
 
 def test_trend_same_day_create_and_close_never_counted():
-    closed = [closed_mk(Severity.LOW, day(12, 3, 1), day(12, 3, 20))]
-    data = cast("dict[str, Any]", trend_data([], closed, NOW))
-    assert sum(data["series"]["low"]) == 0
+    data = trend(closed=[closed_mk(Severity.LOW, day(12, 3, 1), day(12, 3, 20))])
+    assert sum(data["all"]) == 0
 
 
 def test_trend_alert_created_before_window_counts_from_first_day():
     old = mk("o/a", Severity.MEDIUM, day(12, 1) - timedelta(days=800))
-    data = cast("dict[str, Any]", trend_data([old], [], NOW))
-    assert data["series"]["medium"][0] == 1
-    assert data["series"]["medium"][-1] == 1
+    assert trend([old])["all"] == [1] * TREND_DAYS
 
 
 def test_trend_alert_closed_before_window_never_counted():
     created = day(12, 1) - timedelta(days=800)
     closed = [closed_mk(Severity.LOW, created, created + timedelta(days=10))]
-    data = cast("dict[str, Any]", trend_data([], closed, NOW))
-    assert sum(data["series"]["low"]) == 0
+    assert sum(trend(closed=closed)["all"]) == 0
 
 
-def test_trend_empty_inputs_all_zero():
-    data = cast("dict[str, Any]", trend_data([], [], NOW))
-    assert list(data["series"]) == ["critical", "high", "medium", "low", "unknown"]
-    assert all(sum(col) == 0 and len(col) == 365 for col in data["series"].values())
+def test_trend_of_nothing_is_zero():
+    data = trend()
+    assert data["serious"] == data["all"] == [0] * TREND_DAYS
+    assert json.dumps(data)
 
 
-def test_trend_stacks_open_and_closed_of_same_severity():
-    open_alerts = [mk("o/a", Severity.HIGH, day(12, 1))]
-    closed = [closed_mk(Severity.HIGH, day(12, 1), day(12, 8))]
-    data = cast("dict[str, Any]", trend_data(open_alerts, closed, NOW))
-    assert series_at(data, "high", "2026-12-07") == 2
-    assert series_at(data, "high", "2026-12-08") == 1
+def test_trend_adds_open_and_closed():
+    data = trend(
+        [mk("o/a", Severity.HIGH, day(12, 1))],
+        [closed_mk(Severity.LOW, day(12, 1), day(12, 8))],
+    )
+    assert on_day(data, "2026-12-07") == (1, 2)
+    assert on_day(data, "2026-12-08") == (1, 1)
+
+
+def test_repo_bars_split_by_severity():
+    alerts = [
+        mk("o/b", Severity.LOW, T0),
+        mk("o/a", Severity.HIGH, T0),
+        mk("o/a", Severity.CRITICAL, T0),
+        mk("o/a", Severity.HIGH, T0),
+    ]
+    assert repo_bars(alerts, None) == [
+        RepoBar("o/a", 3, ((Severity.CRITICAL, 0, 31), (Severity.HIGH, 31, 61))),
+        RepoBar("o/b", 1, ((Severity.LOW, 0, 31),)),
+    ]
+
+
+def test_repo_bars_of_equal_length_go_by_name():
+    alerts = [mk(repo, Severity.LOW, T0) for repo in ("o/c", "o/B", "o/a")]
+    assert [bar.repo for bar in repo_bars(alerts, "o/c")] == ["o/a", "o/B", "o/c"]
+
+
+def test_a_single_alert_beside_many_still_has_a_bar():
+    many = [mk("o/a", Severity.LOW, T0) for _ in range(300)]
+    bars = repo_bars([*many, mk("o/b", Severity.LOW, T0)], None)
+    assert bars[1].parts == ((Severity.LOW, 0, 1),)
+
+
+def test_selected_repo_has_a_bar_without_alerts():
+    assert repo_bars([], "o/x") == [RepoBar("o/x", 0, ())]
+    assert repo_bars([], None) == []
+
+
+def test_selected_repo_link_clears_it():
+    params = ViewParams(repo="o/a", severity=Severity.LOW)
+    assert repo_href(params, "o/a") == "/?severity=low"
+    assert repo_href(params, "o/b") == "/?severity=low&repo=o%2Fb"
 
 
 def test_filter_alerts_applies_to_closed_alerts():
@@ -744,14 +651,6 @@ def test_filter_alerts_applies_to_closed_alerts():
     assert filter_alerts(items, ViewParams(ecosystem="npm")) == [items[1]]
     assert items[2] not in filter_alerts(items, ViewParams(show_dev=False))
     assert items[3] not in filter_alerts(items, ViewParams(show_transitive=False))
-
-
-def test_chart_data_includes_trend():
-    alerts = [mk("o/a", Severity.HIGH, day(12, 1))]
-    closed = [closed_mk(Severity.LOW, day(12, 1), day(12, 4))]
-    data = cast("dict[str, Any]", _chart_data(alerts, NOW, closed))
-    assert data["trend"] == trend_data(alerts, closed, NOW)
-    assert "trend" in chart_data(alerts, NOW)
 
 
 def limit(source: RateLimitSource, reset: datetime | None = None) -> RateLimit:
@@ -841,9 +740,9 @@ def test_trend_uses_utc_day_for_offset_timestamps():
             datetime(2026, 12, 4, 23, 30, tzinfo=minus_five),
         )
     ]
-    data = cast("dict[str, Any]", trend_data([], closed, NOW))
-    assert series_at(data, "high", "2026-12-04") == 1
-    assert series_at(data, "high", "2026-12-05") == 0
+    data = trend(closed=closed)
+    assert on_day(data, "2026-12-04") == (1, 1)
+    assert on_day(data, "2026-12-05") == (0, 0)
     # Created 20:00 at UTC-5 on Nov 30 is 01:00 UTC on Dec 1.
     early = [
         closed_mk(
@@ -852,9 +751,9 @@ def test_trend_uses_utc_day_for_offset_timestamps():
             datetime(2026, 12, 3, tzinfo=UTC),
         )
     ]
-    data = cast("dict[str, Any]", trend_data([], early, NOW))
-    assert series_at(data, "low", "2026-11-30") == 0
-    assert series_at(data, "low", "2026-12-01") == 1
+    data = trend(closed=early)
+    assert on_day(data, "2026-11-30") == (0, 0)
+    assert on_day(data, "2026-12-01") == (0, 1)
 
 
 def test_config_missing_lists_only_ok_repos_confirmed_without_config():
@@ -997,17 +896,6 @@ def test_links_keep_the_action_and_action_links_keep_the_rest():
     assert "action=merge" in sort_href(params, SortKey.AGE)
     assert step_href(params, Step.BY_HAND) == "/?repo=o%2Fa&action=by_hand"
     assert step_href(params, None) == "/?repo=o%2Fa"
-
-
-def test_chart_data_trend_can_use_other_alerts():
-    one, two = actionable(), actionable(number=2)
-    plain = _chart_data([one], T0)
-    wider = _chart_data([one], T0, trend_open=[one, two])
-    assert wider["trend"] == _chart_data([one, two], T0)["trend"]
-    assert wider["trend"] != plain["trend"]
-    assert {k: v for k, v in wider.items() if k != "trend"} == {
-        k: v for k, v in plain.items() if k != "trend"
-    }
 
 
 def test_package_group_sums_up_its_alerts():

@@ -126,26 +126,6 @@ def test_index_empty_snapshot_shows_empty_state() -> None:
     assert "0 open" in response.text
 
 
-def test_index_lists_disabled_and_problem_repos() -> None:
-    client, _ = build_client(
-        make_snapshot(
-            RepoResult("me/off", RepoStatus.ALERTS_DISABLED),
-            RepoResult("me/denied", RepoStatus.FORBIDDEN, message="Token lacks access"),
-            RepoResult("me/busy", RepoStatus.RATE_LIMITED, message="Slow down"),
-            RepoResult("me/broken", RepoStatus.ERROR, message="Boom"),
-        )
-    )
-    body = client.get("/").text
-    for expected in (
-        "me/off",
-        "me/denied",
-        "me/busy",
-        "me/broken",
-        "Token lacks access",
-    ):
-        assert expected in body
-
-
 def test_index_filters_via_query() -> None:
     client, _ = build_client(
         make_snapshot(
@@ -514,51 +494,12 @@ def test_csp_allows_only_self_scripts(client: TestClient) -> None:
     assert client.get("/").headers["Content-Security-Policy"] == EXPECTED_CSP
 
 
-def test_index_embeds_chart_data_json() -> None:
-    client, _ = build_client(
-        make_snapshot(
-            RepoResult(
-                "me/app",
-                RepoStatus.OK,
-                (
-                    make_alert(severity=Severity.HIGH),
-                    make_alert(number=2, severity=Severity.CRITICAL),
-                ),
-            )
-        )
-    )
-    assert chart_json(client.get("/").text)["severity"]["counts"] == [1, 1, 0, 0, 0]
-    filtered = client.get("/", params={"severity": "critical"}).text
-    assert chart_json(filtered)["severity"]["counts"] == [1, 0, 0, 0, 0]
-
-
-def test_chart_data_block_escapes_html() -> None:
-    evil = "</script><script>alert(1)</script>"
-    alert = make_alert(ecosystem=evil)
-    client, _ = build_client(
-        make_snapshot(RepoResult("me/app", RepoStatus.OK, (alert,)))
-    )
-    body = client.get("/").text
-    assert "</script><script>" not in body
-    assert chart_json(body)["ecosystems"]["labels"] == [evil]
-
-
 def test_index_has_no_inline_executable_script(client: TestClient) -> None:
     body = client.get("/").text
     tags = re.findall(r"<script\b[^>]*>", body)
     assert tags
     for tag in tags:
         assert 'src="/static/' in tag or 'type="application/json"' in tag, tag
-
-
-def test_index_has_five_accessible_canvases(client: TestClient) -> None:
-    body = client.get("/").text
-    for name in ("severity", "repos", "ecosystems", "age", "trend"):
-        match = re.search(rf'<canvas id="chart-{name}"[^>]*>', body)
-        assert match is not None, name
-        assert 'role="img"' in match.group(0)
-        assert "aria-label=" in match.group(0)
-    assert body.count("</canvas>") == 5
 
 
 @pytest.mark.parametrize("name", ["vendor/chart.umd.min.js", "charts.js"])
@@ -568,22 +509,6 @@ def test_static_chart_assets_served(client: TestClient, name: str) -> None:
     assert "javascript" in response.headers["content-type"]
     for header, value in SECURITY_HEADERS.items():
         assert response.headers[header] == value
-
-
-def test_repos_canvas_fallback_lists_totals() -> None:
-    client, _ = build_client(
-        make_snapshot(
-            RepoResult(
-                "me/app",
-                RepoStatus.OK,
-                (make_alert(), make_alert(number=2, severity=Severity.LOW)),
-            )
-        )
-    )
-    body = client.get("/").text
-    match = re.search(r'<canvas id="chart-repos".*?</canvas>', body, re.DOTALL)
-    assert match is not None
-    assert "me/app: 2" in match.group(0)
 
 
 def snapshot_with(*alerts: Alert) -> Snapshot:
@@ -600,139 +525,6 @@ def test_sort_header_links_flip_direction(client: TestClient) -> None:
     body = client.get("/").text
     assert 'href="/?dir=asc"' in body
     assert 'aria-sort="descending"' in body
-
-
-def _mixed_client() -> TestClient:
-    client, _ = build_client(
-        make_snapshot(
-            RepoResult("me/on1", RepoStatus.OK, (make_alert(repo="me/on1"),)),
-            RepoResult("me/on2", RepoStatus.OK),
-            RepoResult("me/off1", RepoStatus.ALERTS_DISABLED),
-            RepoResult("me/off2", RepoStatus.ALERTS_DISABLED),
-            RepoResult("me/off3", RepoStatus.ALERTS_DISABLED),
-            RepoResult("me/denied", RepoStatus.FORBIDDEN, message="No access"),
-        )
-    )
-    return client
-
-
-def _coverage_section(body: str) -> str:
-    match = re.search(
-        r'<section class="panel coverage".*?</section>', body, flags=re.DOTALL
-    )
-    assert match, "coverage panel missing"
-    return match.group(0)
-
-
-def _strip_section(body: str) -> str:
-    match = re.search(
-        r'<section class="coverage-strip".*?</section>', body, flags=re.DOTALL
-    )
-    assert match, "coverage strip missing"
-    return match.group(0)
-
-
-def test_coverage_strip_before_charts() -> None:
-    body = _mixed_client().get("/").text
-    assert body.index('class="coverage-strip"') < body.index('id="charts-heading"')
-
-
-def test_strip_has_legend_and_bar_lists_panel_does_not() -> None:
-    body = _mixed_client().get("/").text
-    strip = _strip_section(body)
-    for expected in ("2 on", "3 off", "1 unknown"):
-        assert expected in strip
-    assert len(re.findall(r'class="seg seg-', strip)) == 20
-    panel = _coverage_section(body)
-    assert "coverage-legend" not in panel
-    assert "coverage-bar" not in panel
-    assert 'class="seg' not in panel
-    assert "Coverage details" in panel
-
-
-def test_strip_empty_snapshot() -> None:
-    client, _ = build_client(make_snapshot())
-    body = client.get("/").text
-    strip = _strip_section(body)
-    assert "No repositories found" in strip
-    assert "0 on" not in strip
-    assert 'class="seg' not in strip
-    assert "<details" not in body
-    assert "Coverage details" not in body
-
-
-def test_coverage_counts() -> None:
-    section = _strip_section(_mixed_client().get("/").text)
-    assert "Dependabot coverage" in section
-    assert "2 on" in section
-    assert "3 off" in section
-    assert "1 unknown" in section
-
-
-def test_off_repos_link_to_settings() -> None:
-    section = _mixed_client().get("/").text
-    for name in ("off1", "off2", "off3"):
-        assert re.search(
-            rf'<a href="https://github.com/me/{name}/settings/security_analysis"'
-            r'[^>]*rel="noopener noreferrer"',
-            section,
-        )
-    assert "me/on1/settings" not in section
-    assert "me/on2/settings" not in section
-
-
-def test_coverage_lists_collapsed_and_old_details_gone() -> None:
-    body = _mixed_client().get("/").text
-    assert "alerts-off" not in body
-    section = _coverage_section(body)
-    details = re.findall(r"<details[^>]*>", section)
-    assert len(details) == 1
-    assert all("open" not in tag for tag in details)
-
-
-def test_unknown_repos_in_visible_problems_panel_not_counted_as_off() -> None:
-    body = _mixed_client().get("/").text
-    assert "3 off" in _strip_section(body)
-    assert "Dependabot alerts are off for 3 repos" in body
-    panel = re.search(
-        r'<section class="panel panel-warn" aria-labelledby="problems-heading"'
-        r".*?</section>",
-        body,
-        flags=re.DOTALL,
-    )
-    assert panel
-    assert "me/denied" in panel.group(0)
-    assert "<details" not in panel.group(0)
-    assert "me/denied" not in "".join(
-        re.findall(r"<details.*?</details>", body, flags=re.DOTALL)
-    )
-
-
-def test_problems_panel_settings_link_only_for_forbidden_repos() -> None:
-    client, _ = build_client(
-        make_snapshot(
-            RepoResult("me/denied", RepoStatus.FORBIDDEN, message="No access"),
-            RepoResult("me/flaky", RepoStatus.ERROR, message="HTTP 502"),
-            RepoResult("me/big", RepoStatus.RATE_LIMITED, message="Rate limit"),
-        )
-    )
-    body = client.get("/").text
-    panel = re.search(
-        r'<section class="panel panel-warn" aria-labelledby="problems-heading"'
-        r".*?</section>",
-        body,
-        flags=re.DOTALL,
-    )
-    assert panel
-    rows = {
-        name: next(
-            li for li in re.findall(r"<li>.*?</li>", panel.group(0)) if name in li
-        )
-        for name in ("me/denied", "me/flaky", "me/big")
-    }
-    assert "me/denied/settings/security_analysis" in rows["me/denied"]
-    assert "settings/security_analysis" not in rows["me/flaky"]
-    assert "settings/security_analysis" not in rows["me/big"]
 
 
 @pytest.mark.parametrize(
@@ -752,31 +544,6 @@ def test_hostile_repo_name_no_link_and_escaped(status: RepoStatus) -> None:
     assert "<script>alert(1)</script>" not in body
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in body
     assert "settings/security_analysis" not in body
-
-
-def test_empty_snapshot_coverage_renders() -> None:
-    client, _ = build_client(make_snapshot())
-    response = client.get("/")
-    assert response.status_code == 200
-    assert 'class="seg' not in response.text
-
-
-def test_bar_has_20_cells_and_no_inline_style() -> None:
-    response = _mixed_client().get("/")
-    cells = re.findall(r'<span class="seg seg-(on|off|unknown)">', response.text)
-    assert len(cells) == 20
-    assert [cells.count(s) for s in ("on", "off", "unknown")] == [7, 10, 3]
-    assert "style=" not in response.text
-    assert (
-        response.headers["Content-Security-Policy"]
-        == SECURITY_HEADERS["Content-Security-Policy"]
-    )
-
-
-def test_problems_panel_only_when_problems(client: TestClient) -> None:
-    assert "panel-warn" not in client.get("/").text
-    bad, _ = build_client(make_snapshot(RepoResult("o/x", RepoStatus.ERROR)))
-    assert "panel-warn" in bad.get("/").text
 
 
 def test_empty_filtered_state_offers_clear_link(client: TestClient) -> None:
@@ -1611,10 +1378,9 @@ def test_repository_lists_link_to_the_repository() -> None:
     )
     body = client.get("/").text
     for repo in ("me/off", "me/bad"):
-        items = re.findall(rf"<li>[^\n]*{repo}[^\n]*</li>", body)
-        assert items
-        link = f'<li><a href="https://github.com/{repo}" target="_blank"'
-        assert all(item.startswith(link) for item in items)
+        assert (
+            f'<a class="plain" href="https://github.com/{repo}" target="_blank"' in body
+        )
 
 
 def test_malformed_repository_name_is_plain_text() -> None:
@@ -1885,17 +1651,17 @@ def test_index_renders_trend_card() -> None:
     for days in ("30", "90", "180", "365"):
         assert f'<option value="{days}"' in body
     assert re.search(r'<option value="90"[^>]*selected', body)
-    trend = chart_json(body)["trend"]
+    trend = chart_json(body)
     assert len(trend["labels"]) == 365
     assert trend["labels"][-1] == "2026-12-09"
-    assert trend["series"]["high"][-1] == 1
+    assert trend["serious"][-1] == trend["all"][-1] == 1
     # Closed 10/01 to 10/20: counted on 10/19, gone on 10/20.
-    assert series_on(trend, "low", "2026-10-19") == 1
-    assert series_on(trend, "low", "2026-10-20") == 0
+    assert open_on(trend, "2026-10-19") == 1
+    assert open_on(trend, "2026-10-20") == 0
 
 
-def series_on(trend: dict, severity: str, iso_day: str) -> int:
-    return trend["series"][severity][trend["labels"].index(iso_day)]
+def open_on(trend: dict, iso_day: str) -> int:
+    return trend["all"][trend["labels"].index(iso_day)]
 
 
 def test_trend_respects_filters() -> None:
@@ -1909,12 +1675,11 @@ def test_trend_respects_filters() -> None:
             ),
         )
     )
-    own = chart_json(client.get("/", params={"repo": "me/app"}).text)["trend"]
-    assert series_on(own, "low", "2026-10-19") == 1
-    trend = chart_json(client.get("/", params={"repo": "me/other"}).text)["trend"]
-    assert trend["series"]["critical"][-1] == 1
-    assert trend["series"]["high"][-1] == 0
-    assert sum(trend["series"]["low"]) == 0
+    own = chart_json(client.get("/", params={"repo": "me/app"}).text)
+    assert open_on(own, "2026-10-19") == 1
+    trend = chart_json(client.get("/", params={"repo": "me/other"}).text)
+    assert open_on(trend, "2026-12-09") == 1
+    assert open_on(trend, "2026-10-19") == 0
 
 
 def test_trend_unavailable_note_shown_when_closed_fetch_failed() -> None:
@@ -2051,17 +1816,6 @@ def test_banner_keeps_problem_rows() -> None:
     assert "slow</a>: rate limited" in body
 
 
-def test_trend_card_sits_outside_the_auto_fit_chart_grid(client: TestClient) -> None:
-    # A card spanning every column inside the auto-fit grid keeps empty tracks
-    # alive, leaving blank space to the right of the four small charts.
-    body = client.get("/").text
-    grid = body.split('<div class="chart-grid">', 1)[1].split('class="chart-row"', 1)[0]
-    assert grid.count("<figure") == 4
-    assert "chart-trend" not in grid
-    row = body.split('class="chart-row"', 1)[1]
-    assert "chart-trend" in row.split("</figure>", 1)[0]
-
-
 def test_index_filters_apply_without_button_unless_no_js(client: TestClient) -> None:
     body = client.get("/").text
     assert '<script src="/static/filters.js"' in body
@@ -2078,7 +1832,7 @@ def test_index_live_region_wraps_everything_filters_change(client: TestClient) -
         'class="severities"',
         'id="chart-data"',
         "<table",
-        'id="chart-severity"',
+        'id="chart-trend"',
     )
     for marker in markers:
         assert marker in live, marker
@@ -2163,44 +1917,6 @@ async def test_failed_background_refresh_is_reported_above_old_data(
     assert stub.calls == 2
 
 
-def test_index_warns_about_alerts_off_and_missing_config() -> None:
-    client, _ = build_client(
-        make_snapshot(
-            RepoResult("me/off", RepoStatus.ALERTS_DISABLED),
-            RepoResult("me/noconf", RepoStatus.OK, has_config=False),
-            RepoResult("me/conf", RepoStatus.OK, has_config=True),
-        )
-    )
-    body = client.get("/").text
-    assert "Dependabot alerts are off for" in body
-    assert "No dependabot.yml" in body
-    warning = body.split("No dependabot.yml", 1)[1].split("</section>", 1)[0]
-    assert "me/noconf" in warning
-    assert "me/conf" not in warning.replace("me/noconf", "")
-
-
-def test_index_no_warnings_when_everything_configured() -> None:
-    client, _ = build_client(
-        make_snapshot(RepoResult("me/conf", RepoStatus.OK, has_config=True))
-    )
-    body = client.get("/").text
-    assert "Dependabot alerts are off for" not in body
-    assert "No dependabot.yml" not in body
-
-
-def test_archived_repos_left_out_of_warnings() -> None:
-    client, _ = build_client(
-        make_snapshot(
-            RepoResult("me/old-off", RepoStatus.ALERTS_DISABLED, archived=True),
-            RepoResult("me/old-conf", RepoStatus.OK, has_config=False, archived=True),
-        )
-    )
-    body = client.get("/").text
-    assert "Dependabot alerts are off for" not in body
-    assert "No dependabot.yml" not in body
-    assert "1 off" in body
-
-
 def _action_client() -> TestClient:
     """One failed fix (high), one alert without a PR (low)."""
     alerts = (
@@ -2228,8 +1944,7 @@ def test_trend_ignores_the_action_filter_and_says_so() -> None:
     plain, filtered = client.get("/").text, client.get("/?action=merge").text
     assert note not in plain
     assert note in filtered
-    assert chart_json(filtered)["trend"] == chart_json(plain)["trend"]
-    assert chart_json(filtered)["severity"] != chart_json(plain)["severity"]
+    assert chart_json(filtered) == chart_json(plain)
 
 
 def test_package_view_applies_filters() -> None:
@@ -2269,8 +1984,7 @@ def test_search_filters_the_list_and_charts_but_not_the_trend() -> None:
     plain, found = client.get("/").text, client.get("/?q=TODO-pkg").text
     assert "todo-pkg" in found
     assert "failed-pkg" not in found
-    assert sum(chart_json(found)["severity"]["counts"]) == 1
-    assert chart_json(found)["trend"] == chart_json(plain)["trend"]
+    assert chart_json(found) == chart_json(plain)
     assert "This chart ignores these filters: search." in found
     assert "This chart ignores" not in plain
     both = client.get("/?q=pkg&action=no_pr").text
@@ -2340,7 +2054,6 @@ def test_page_counts_and_tags_what_changed() -> None:
 def test_new_filter_shows_only_new_alerts_and_keeps_other_filters() -> None:
     client, _ = _changed_client()
     body = client.get("/?new=1&severity=low").text
-    assert sum(chart_json(body)["severity"]["counts"]) == 1
     assert "kept-pkg" not in client.get("/?new=1").text
     assert '<input type="hidden" name="new" value="1">' in body
     assert "This chart ignores these filters: new." in body

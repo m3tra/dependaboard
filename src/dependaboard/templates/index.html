@@ -23,6 +23,16 @@
 {% macro repo_link(full, classes="") -%}
 {% set url = repo_url(full) %}{% set name = names.get(full, full) %}{% if url %}<a{% if classes %} class="{{ classes }}"{% endif %} href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ name }}</a>{% else %}{{ name }}{% endif %}
 {%- endmacro %}
+{% macro settings_link(full, label) -%}
+{% set url = settings_url(full) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer" aria-label="{{ label }}: Dependabot alerts of {{ names.get(full, full) }}">{{ label }}</a>{% endif %}
+{%- endmacro %}
+{% macro repo_bar(bar) %}
+<a id="repo-{{ bar.repo }}" class="swap repo-bar" href="{{ repo_href(params, bar.repo) }}"{% if params.repo == bar.repo %} aria-current="true"{% endif %}>
+  <span class="cut">{{ names.get(bar.repo, bar.repo) }}</span>
+  <svg width="92" height="10" aria-hidden="true" focusable="false">{% for severity, x, width in bar.parts %}<rect class="fill-{{ severity.value }}" x="{{ x }}" width="{{ width }}" height="10"/>{% endfor %}</svg>
+  <span class="num">{{ bar.total }}</span> <span class="visually-hidden">{{ "alert" if bar.total == 1 else "alerts" }}</span>
+</a>
+{% endmacro %}
 {% macro eco(name) -%}
 {% if name in logos %}<svg class="logo" width="16" height="16" aria-hidden="true" focusable="false"><use href="/static/vendor/logos.svg#{{ name }}"/></svg> {% endif %}{{ name }}
 {%- endmacro %}
@@ -162,45 +172,6 @@
 </section>
 {% endif %}
 
-<section class="coverage-strip" aria-labelledby="coverage-strip-heading">
-  <h2 id="coverage-strip-heading" class="visually-hidden">Dependabot coverage</h2>
-  {% if total_repos == 0 %}
-  <p class="coverage-legend">No repositories found</p>
-  {% else %}
-  <p class="coverage-legend">{{ coverage.on|length }} on &middot; {{ coverage.off|length }} off &middot; {{ coverage.unknown|length }} unknown</p>
-  {% if bar %}
-  <div class="coverage-bar" role="img" aria-label="{{ coverage.on|length }} on, {{ coverage.off|length }} off, {{ coverage.unknown|length }} unknown">
-    {% for state in bar %}<span class="seg seg-{{ state }}"></span>{% endfor %}
-  </div>
-  {% endif %}
-  {% endif %}
-</section>
-
-{% if alerts_off_warning or config_missing %}
-<section class="warnings" aria-label="Repository warnings">
-  {% if alerts_off_warning %}
-  <details class="warning">
-    <summary>&#9888; Dependabot alerts are off for {{ alerts_off_warning|length }} {{ "repo" if alerts_off_warning|length == 1 else "repos" }}</summary>
-    <ul>
-      {% for result in alerts_off_warning %}
-      <li>{{ repo_link(result.repo) }}{% set url = settings_url(result.repo) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Enable</a>{% endif %}</li>
-      {% endfor %}
-    </ul>
-  </details>
-  {% endif %}
-  {% if config_missing %}
-  <details class="warning">
-    <summary>&#9888; No dependabot.yml in {{ config_missing|length }} {{ "repo" if config_missing|length == 1 else "repos" }}</summary>
-    <ul>
-      {% for result in config_missing %}
-      <li>{{ repo_link(result.repo) }}</li>
-      {% endfor %}
-    </ul>
-  </details>
-  {% endif %}
-</section>
-{% endif %}
-
 <div id="live">
 <section class="heading" aria-labelledby="open-heading">
   <h1 id="open-heading">{{ counted(total_open, "open alert") }}</h1>
@@ -220,70 +191,6 @@
     {% endif %}
   </div>
 </section>
-
-<section id="charts" class="charts" aria-labelledby="charts-heading">
-  <h2 id="charts-heading" class="visually-hidden">Charts</h2>
-  <div class="chart-grid">
-    <figure class="chart-card">
-      <figcaption>By severity</figcaption>
-      <div class="chart-box">
-        <canvas id="chart-severity" role="img" aria-label="Bar chart of open alerts by severity">
-          {% for label in charts.severity.labels %}{{ label|capitalize }}: {{ charts.severity.counts[loop.index0] }}{% if not loop.last %}; {% endif %}{% endfor %}
-        </canvas>
-      </div>
-    </figure>
-    <figure class="chart-card">
-      <figcaption>By repository</figcaption>
-      <div class="chart-box">
-        <canvas id="chart-repos" role="img" aria-label="Horizontal stacked bar chart of open alerts per repository, split by severity">
-          {% for label in charts.repos.labels %}{% set idx = loop.index0 %}{% set ns = namespace(total=0) %}{% for column in charts.repos.series.values() %}{% set ns.total = ns.total + column[idx] %}{% endfor %}{{ label }}: {{ ns.total }}{% if not loop.last %}; {% endif %}{% else %}No alerts{% endfor %}
-        </canvas>
-      </div>
-    </figure>
-    <figure class="chart-card">
-      <figcaption>By ecosystem</figcaption>
-      <div class="chart-box">
-        <canvas id="chart-ecosystems" role="img" aria-label="Bar chart of open alerts by ecosystem">
-          {% for label in charts.ecosystems.labels %}{{ label }}: {{ charts.ecosystems.counts[loop.index0] }}{% if not loop.last %}; {% endif %}{% else %}No alerts{% endfor %}
-        </canvas>
-      </div>
-    </figure>
-    <figure class="chart-card">
-      <figcaption>By age</figcaption>
-      <div class="chart-box">
-        <canvas id="chart-age" role="img" aria-label="Bar chart of open alerts by age bucket">
-          {% for label in charts.age.labels %}{{ label }}: {{ charts.age.counts[loop.index0] }}{% if not loop.last %}; {% endif %}{% endfor %}
-        </canvas>
-      </div>
-    </figure>
-  </div>
-  <div class="chart-row">
-    <figure class="chart-card">
-      <figcaption>
-        Open alerts over time
-        <label class="trend-range-label" for="trend-range">Range</label>
-        <select id="trend-range" class="trend-range">
-          <option value="30">Last 30 days</option>
-          <option value="90" selected>Last 90 days</option>
-          <option value="180">Last 180 days</option>
-          <option value="365">Last 365 days</option>
-        </select>
-      </figcaption>
-      <div class="chart-box">
-        <canvas id="chart-trend" role="img" aria-label="Stacked area chart of open alerts over time, layered by severity">
-          Open today: {% for sev, column in charts.trend.series.items() %}{{ sev|capitalize }}: {{ column[-1] }}{% if not loop.last %}; {% endif %}{% endfor %}
-        </canvas>
-      </div>
-      {% if trend_ignores %}
-      <p class="chart-note">This chart ignores these filters: {{ trend_ignores|join(", ") }}.</p>
-      {% endif %}
-      {% if closed_unavailable %}
-      <p class="chart-note">Closed-alert history is incomplete for {{ closed_unavailable }} {{ "repo" if closed_unavailable == 1 else "repos" }}; the trend may undercount earlier days.</p>
-      {% endif %}
-    </figure>
-  </div>
-</section>
-<script type="application/json" id="chart-data">{{ charts|tojson }}</script>
 
 <div class="work">
 <nav class="tabs" aria-label="Filter by next step">
@@ -437,35 +344,98 @@
 </section>
 {% endif %}
 </div>
-</div>
-<p id="announce" class="visually-hidden" role="status"></p>
 
-{% if coverage.on %}
-<section class="panel coverage" aria-labelledby="coverage-heading">
-  <h2 id="coverage-heading">Coverage details</h2>
-  {% if coverage.on %}
-  <details class="coverage-list">
-    <summary>Alerts on ({{ coverage.on|length }})</summary>
-    <ul>
-      {% for result in coverage.on %}
-      <li>{{ repo_link(result.repo) }} &middot; {{ result.alerts|length }} open</li>
+<section class="card watch{% if alerts_off or unread %} panel-warn{% endif %}" aria-labelledby="watch-heading">
+  <h2 id="watch-heading">{{ watch_title }}</h2>
+  {% if alerts_off %}
+  <p class="sub">Dependabot alerts are off there, so this page cannot show their problems.</p>
+  <details>
+    <summary>{{ counted(alerts_off|length, "repo") }} with alerts off</summary>
+    <ul class="names">
+      {% for result in alerts_off %}
+      <li>{{ repo_link(result.repo, "plain") }}{{ settings_link(result.repo, "Turn on") }}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% if no_config %}
+  <p class="sub">{{ counted(no_config|length, "watched repo") }} {{ "has no dependabot.yml, so it gets" if no_config|length == 1 else "have no dependabot.yml, so they get" }} no version updates.</p>
+  <details>
+    <summary>{{ counted(no_config|length, "repo") }} without dependabot.yml</summary>
+    <ul class="names">
+      {% for result in no_config %}
+      <li>{{ repo_link(result.repo, "plain") }}</li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% if unread %}
+  <ul class="names">
+    {% for result in unread %}
+    <li><span>{{ repo_link(result.repo, "plain") }}: {{ result.status.value|replace("_", " ") }}{% if result.message %} ({{ result.message }}){% endif %}</span>{% if result.status.value == "forbidden" %}{{ settings_link(result.repo, "Settings") }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+<section id="charts" class="card" aria-labelledby="charts-heading">
+  <div class="card-head">
+    <h2 id="charts-heading">Open alerts</h2>
+    <label for="trend-range" class="visually-hidden">Time range</label>
+    <select id="trend-range">
+      {% for days in trend_notes %}
+      <option value="{{ days }}"{% if days == 90 %} selected{% endif %}>{{ days }} days</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="chart-box">
+    <canvas id="chart-trend" role="img" aria-label="Open alerts over time: critical and high, and all">Today: {{ trend.serious[-1] }} critical and high, {{ trend["all"][-1] }} in all.</canvas>
+  </div>
+  <p class="keys sub"><span class="key key-serious">Critical and high</span> <span class="key key-all">All</span></p>
+  {% for days, note in trend_notes.items() %}
+  <p class="trend-note" data-days="{{ days }}"{% if days != 90 %} hidden{% endif %}>{{ note }}</p>
+  {% endfor %}
+  {% if trend_ignores %}
+  <p class="sub">This chart ignores these filters: {{ trend_ignores|join(", ") }}.</p>
+  {% endif %}
+  {% if closed_unavailable %}
+  <p class="sub">Closed-alert history is incomplete for {{ counted(closed_unavailable, "repo") }}; the trend may undercount earlier days.</p>
+  {% endif %}
+</section>
+<script type="application/json" id="chart-data">{{ trend|tojson }}</script>
+
+<section class="card repos" aria-labelledby="repos-heading">
+  <h2 id="repos-heading">By repository</h2>
+  {% for bar in repo_bars[:top_repos] %}
+  {{ repo_bar(bar) }}
+  {% else %}
+  <p class="sub">No matching alerts.</p>
+  {% endfor %}
+  {% set more = repo_bars[top_repos:] %}
+  {% if more %}
+  <details{% if more|selectattr("repo", "equalto", params.repo)|list %} open{% endif %}>
+    <summary>{{ counted(more|length, "more repo") }}</summary>
+    <div class="scroll">
+      {% for bar in more %}
+      {{ repo_bar(bar) }}
+      {% endfor %}
+    </div>
+  </details>
+  {% endif %}
+  {% if quiet_repos %}
+  <p class="sub">{{ counted(quiet_repos|length, "watched repo") }} {{ "has" if quiet_repos|length == 1 else "have" }} no open alerts.</p>
+  <details>
+    <summary>{{ counted(quiet_repos|length, "repo") }} without alerts</summary>
+    <ul class="names">
+      {% for result in quiet_repos %}
+      <li>{{ repo_link(result.repo, "plain") }}</li>
       {% endfor %}
     </ul>
   </details>
   {% endif %}
 </section>
-{% endif %}
-
-{% if problems %}
-<section class="panel panel-warn" aria-labelledby="problems-heading">
-  <h2 id="problems-heading">Repositories with problems</h2>
-  <ul>
-    {% for result in problems %}
-    <li>{{ repo_link(result.repo) }}: {{ result.status.value|replace("_", " ") }}{% if result.message %} ({{ result.message }}){% endif %}{% if result.status.value == "forbidden" %}{% set url = settings_url(result.repo) %}{% if url %} <a href="{{ url }}" target="_blank" rel="noopener noreferrer">Settings</a>{% endif %}{% endif %}</li>
-    {% endfor %}
-  </ul>
-</section>
-{% endif %}
+</div>
+<p id="announce" class="visually-hidden" role="status"></p>
 
 <script src="/static/vendor/chart.umd.min.js" defer></script>
 <script src="/static/charts.js" defer></script>

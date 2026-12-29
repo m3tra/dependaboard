@@ -1,12 +1,12 @@
 """Pure view logic: allow-listed query params, filtering, sorting, counts."""
 
 import math
-from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
-from typing import Protocol
+from itertools import accumulate
+from typing import Protocol, TypedDict
 from urllib.parse import urlencode
 
 from dependaboard.models import (
@@ -27,23 +27,17 @@ _HIDDEN = "0"
 _ONLY = "1"
 _DEV_SCOPE = "development"
 _TRANSITIVE = "transitive"
-OTHER_LABEL = "Other"
-BAR_CELLS = 20
 BAR_SHARES = 20
-_BAR_STATES = ("on", "off", "unknown")
+REPO_BAR_WIDTH = 92
 _UNKNOWN_STATUSES = frozenset(
     {RepoStatus.FORBIDDEN, RepoStatus.ERROR, RepoStatus.RATE_LIMITED}
 )
 TOP_REPOS = 15
 TREND_DAYS = 365
+TREND_RANGES = (30, 90, 180, TREND_DAYS)
+_SERIOUS = frozenset({Severity.CRITICAL, Severity.HIGH})
 MAX_SEARCH = 100
 _SECONDS_PER_MINUTE = 60
-AGE_BUCKETS: tuple[tuple[str, int | None], ...] = (
-    ("<7d", 7),
-    ("7–30d", 30),  # noqa: RUF001
-    ("30–90d", 90),  # noqa: RUF001
-    (">90d", None),
-)
 
 
 class SortKey(StrEnum):
@@ -196,6 +190,11 @@ def severity_href(params: ViewParams, severity: Severity) -> str:
 
 def step_href(params: ViewParams, step: Step | None) -> str:
     return to_query(replace(params, action=step))
+
+
+def repo_href(params: ViewParams, repo: str) -> str:
+    """Select a repository, or clear it when it is the selected one."""
+    return to_query(replace(params, repo=None if params.repo == repo else repo))
 
 
 def group_href(params: ViewParams, group: Grouping) -> str:
@@ -420,27 +419,6 @@ def alerts_off_warning(results: Iterable[RepoResult]) -> tuple[RepoResult, ...]:
     )
 
 
-def bar_cells(cov: Coverage, cells: int = BAR_CELLS) -> list[str]:
-    """Allocate `cells` bar cells to on/off/unknown (largest remainder, min 1 each)."""
-    if cells < len(_BAR_STATES):
-        msg = f"cells must be at least {len(_BAR_STATES)}"
-        raise ValueError(msg)
-    if cov.total == 0:
-        return []
-    states = _BAR_STATES
-    counts = [len(cov.on), len(cov.off), len(cov.unknown)]
-    quotas = [c * cells / cov.total for c in counts]
-    alloc = [int(q) for q in quotas]
-    by_remainder = sorted(range(3), key=lambda i: quotas[i] - alloc[i], reverse=True)
-    for i in by_remainder[: cells - sum(alloc)]:
-        alloc[i] += 1
-    for i in range(3):
-        if counts[i] and alloc[i] == 0:
-            alloc[alloc.index(max(alloc))] -= 1
-            alloc[i] = 1
-    return [state for state, n in zip(states, alloc, strict=True) for _ in range(n)]
-
-
 def fix_unknown_repo_count(alerts: Iterable[Alert]) -> int:
     """Repos where fix status could not be fetched for at least one alert."""
     return len({a.repo for a in alerts if a.fix_status is FixStatus.UNKNOWN})
@@ -592,40 +570,48 @@ def age_days(alert: Alert, now: datetime) -> int:
     return max(0, (now - alert.created_at).days)
 
 
-def _severity_values() -> list[str]:
-    return [s.value for s in sorted(Severity, key=lambda s: s.rank, reverse=True)]
+@dataclass(frozen=True)
+class RepoBar:
+    repo: str
+    total: int
+    parts: tuple[tuple[Severity, int, int], ...]  # severity, x, width
 
 
-def _age_bucket_index(days: int) -> int:
-    for index, (_, upper) in enumerate(AGE_BUCKETS):
-        if upper is None or days < upper:
-            return index
-    return len(AGE_BUCKETS) - 1
+def _bar_parts(
+    counts: Mapping[Severity, int], largest: int
+) -> tuple[tuple[Severity, int, int], ...]:
+    parts, x = [], 0
+    for severity, count in counts.items():
+        if count:
+            width = max(1, round(REPO_BAR_WIDTH * count / largest))
+            parts.append((severity, x, width))
+            x += width
+    return tuple(parts)
 
 
-def _repo_chart(alerts: Sequence[Alert]) -> dict[str, object]:
-    per_repo: dict[str, Counter[str]] = {}
+def repo_bars(alerts: Iterable[Alert], selected: str | None) -> list[RepoBar]:
+    """A bar per repository, most alerts first; the selected one always has one."""
+    by_repo: dict[str, list[Alert]] = {} if selected is None else {selected: []}
     for alert in alerts:
-        per_repo.setdefault(alert.repo, Counter())[alert.severity.value] += 1
-    ranked = sorted(per_repo, key=lambda r: (-per_repo[r].total(), r))
-    shown, rest = ranked[:TOP_REPOS], ranked[TOP_REPOS:]
-    columns = [per_repo[r] for r in shown]
-    labels = list(shown)
-    if rest:
-        columns.append(sum((per_repo[r] for r in rest), Counter()))
-        labels.append(OTHER_LABEL)
-    series = {sev: [col[sev] for col in columns] for sev in _severity_values()}
-    return {"labels": labels, "series": series}
-
-
-def _ecosystem_chart(alerts: Sequence[Alert]) -> dict[str, object]:
-    counts = Counter(a.ecosystem for a in alerts)
-    labels = sorted(counts, key=lambda e: (-counts[e], e))
-    return {"labels": labels, "counts": [counts[e] for e in labels]}
+        by_repo.setdefault(alert.repo, []).append(alert)
+    largest = max(map(len, by_repo.values()), default=0)
+    bars = [
+        RepoBar(repo, len(own), _bar_parts(severity_counts(own), largest))
+        for repo, own in by_repo.items()
+    ]
+    return sorted(bars, key=lambda bar: (-bar.total, bar.repo.casefold()))
 
 
 def _utc_date(moment: datetime) -> date:
     return moment.astimezone(UTC).date()
+
+
+class Trend(TypedDict):
+    """The whole content of `#chart-data`."""
+
+    labels: list[str]
+    serious: list[int]
+    all: list[int]
 
 
 def trend_data(
@@ -633,64 +619,33 @@ def trend_data(
     closed: Sequence[ClosedAlert],
     now: datetime,
     days: int = TREND_DAYS,
-) -> dict[str, object]:
-    """Open alerts per UTC day and severity, oldest first, ending on `now`'s date.
+) -> Trend:
+    """Open alerts per UTC day, oldest first, ending on `now`'s date.
 
-    An alert counts on every day from its creation day up to, but not including,
-    its close day (so one created and closed the same day never shows).
+    `serious` counts critical and high, `all` every severity. An alert counts on
+    every day from its creation day up to, but not including, its close day (so one
+    created and closed the same day never shows).
     """
     last = _utc_date(now)
     first = last - timedelta(days=days - 1)
-    severities = _severity_values()
     # Difference arrays: +1 where an alert starts counting, -1 where it stops.
-    deltas = {sev: [0] * (days + 1) for sev in severities}
+    serious, every = [0] * (days + 1), [0] * (days + 1)
 
     def add(severity: Severity, created: datetime, ended: datetime | None) -> None:
         start = max(0, (_utc_date(created) - first).days)
         stop = days if ended is None else min(days, (_utc_date(ended) - first).days)
         if stop <= start:
             return
-        deltas[severity.value][start] += 1
-        deltas[severity.value][stop] -= 1
+        for deltas in (serious, every) if severity in _SERIOUS else (every,):
+            deltas[start] += 1
+            deltas[stop] -= 1
 
     for alert in open_alerts:
         add(alert.severity, alert.created_at, None)
     for item in closed:
         add(item.severity, item.created_at, item.closed_at)
-
-    series: dict[str, list[int]] = {}
-    for sev, delta in deltas.items():
-        running, column = 0, []
-        for step in delta[:days]:
-            running += step
-            column.append(running)
-        series[sev] = column
-    labels = [(first + timedelta(days=i)).isoformat() for i in range(days)]
-    return {"labels": labels, "series": series}
-
-
-def chart_data(
-    alerts: Sequence[Alert],
-    now: datetime,
-    closed: Sequence[ClosedAlert] = (),
-    trend_open: Sequence[Alert] | None = None,
-) -> dict[str, object]:
-    """JSON-serializable aggregates (plain str/int only) for the charts.
-
-    `trend_open` replaces `alerts` in the trend when a filter does not apply to it.
-    """
-    by_severity = Counter(a.severity.value for a in alerts)
-    severities = _severity_values()
-    ages = [0] * len(AGE_BUCKETS)
-    for alert in alerts:
-        ages[_age_bucket_index(age_days(alert, now))] += 1
     return {
-        "severity": {
-            "labels": severities,
-            "counts": [by_severity[s] for s in severities],
-        },
-        "repos": _repo_chart(alerts),
-        "ecosystems": _ecosystem_chart(alerts),
-        "age": {"labels": [label for label, _ in AGE_BUCKETS], "counts": ages},
-        "trend": trend_data(alerts if trend_open is None else trend_open, closed, now),
+        "labels": [(first + timedelta(days=i)).isoformat() for i in range(days)],
+        "serious": list(accumulate(serious[:days])),
+        "all": list(accumulate(every[:days])),
     }

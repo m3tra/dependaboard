@@ -1,6 +1,6 @@
 """Texts for versions, times and scores."""
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 
@@ -12,6 +12,8 @@ from dependaboard.wording import (
     likely,
     odds,
     section_title,
+    trend_note,
+    watch_title,
     when,
 )
 from tests.test_app import make_alert
@@ -113,3 +115,40 @@ def test_exploit_odds(epss, text, stands_out):
 def test_section_title(scopes, title):
     alerts = [make_alert(scope=scope) for scope in scopes]
     assert section_title(alerts, len(alerts), "alert") == title
+
+
+@pytest.mark.parametrize(
+    ("off", "unread", "total", "title"),
+    [
+        (23, 1, 38, "23 of 38 repos are not watched"),
+        (1, 0, 38, "1 of 38 repos is not watched"),
+        (0, 2, 38, "2 repos could not be read"),
+        (0, 1, 1, "1 repo could not be read"),
+        (0, 0, 38, "All 38 repos are watched"),
+        (0, 0, 1, "1 repo is watched"),
+        (0, 0, 0, "No repos to watch"),
+    ],
+)
+def test_watch_title(off, unread, total, title):
+    assert watch_title(off, unread, total) == title
+
+
+DAYS = [(date(2025, 1, 11) + timedelta(days=i)).isoformat() for i in range(365)]
+
+
+@pytest.mark.parametrize(
+    ("values", "note"),
+    [
+        ([0] * 355 + [26] * 5 + [16] * 5, "Peak of 26 on 5 Jan, 16 today."),
+        ([0] * 345 + [26] * 10 + [16] * 10, "Peak of 26 on 31 Dec 2025, 16 today."),
+        ([0] * 364 + [16], "16 today, the highest in these 30 days."),
+        ([9] * 335 + [0] * 30, "No open alerts in these 30 days."),
+    ],
+)
+def test_trend_note(values, note):
+    assert trend_note(DAYS, values, 30) == note
+
+
+def test_trend_note_names_the_latest_of_equal_peaks():
+    values = [0] * 361 + [5, 0, 5, 1]
+    assert trend_note(DAYS, values, 365) == "Peak of 5 on 9 Jan, 1 today."

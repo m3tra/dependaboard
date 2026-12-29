@@ -1,9 +1,9 @@
 """Pure texts for the page and the MCP tools: installed versions, times, scores."""
 
 import re
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, tzinfo
+from datetime import date, datetime, tzinfo
 
 from dependaboard.models import Alert
 
@@ -80,3 +80,34 @@ def section_title(alerts: Collection[Alert], count: int, noun: str) -> str:
     else:
         kind = "runtime or unmarked" if None in scopes else "runtime"
     return counted(count, f"{kind} {noun}")
+
+
+def watch_title(off: int, unread: int, total: int) -> str:
+    """How much of the repositories this page can see; the worst comes first."""
+    if off:
+        verb = "is" if off == 1 else "are"
+        return f"{off} of {counted(total, 'repo')} {verb} not watched"
+    if unread:
+        return f"{counted(unread, 'repo')} could not be read"
+    if not total:
+        return "No repos to watch"
+    return "1 repo is watched" if total == 1 else f"All {total} repos are watched"
+
+
+def trend_note(labels: Sequence[str], values: Sequence[int], days: int) -> str:
+    """The peak of the last `days` days and today's count, in one sentence.
+
+    `labels` are ISO dates, oldest first, each with its number in `values`.
+    """
+    recent = values[-days:]
+    peak, today = max(recent), recent[-1]
+    if not peak:
+        return f"No open alerts in these {days} days."
+    if today == peak:
+        return f"{today} today, the highest in these {days} days."
+    latest = max(i for i, value in enumerate(recent) if value == peak)
+    when_peak = date.fromisoformat(labels[-days:][latest])
+    day = f"{when_peak.day} {when_peak:%b}"
+    if when_peak.year != date.fromisoformat(labels[-1]).year:
+        day = f"{day} {when_peak.year}"
+    return f"Peak of {peak} on {day}, {today} today."

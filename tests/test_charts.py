@@ -41,9 +41,7 @@ def test_charts_js_reads_theme_tokens() -> None:
         r"getComputedStyle\(document\.documentElement\)\s*\.getPropertyValue\(",
         source,
     )
-    for sev in ("critical", "high", "medium", "low", "unknown"):
-        assert re.search(rf'\b{sev}:\s*"--sev-{sev}"', source), sev
-    for name in ("--text", "--muted", "--border", "--accent"):
+    for name in ("--muted", "--border", "--accent", "--sev-high"):
         assert f'token("{name}")' in source, name
 
 

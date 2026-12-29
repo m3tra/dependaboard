@@ -54,15 +54,15 @@ from dependaboard.seen import Seen, gone_count, new_alerts
 from dependaboard.store import SeenStore, SnapshotStore
 from dependaboard.view import (
     MAX_SEARCH,
+    TOP_REPOS,
+    TREND_RANGES,
     Grouping,
     SortKey,
     ViewParams,
     age_days,
     alert_groups,
     alerts_off_warning,
-    bar_cells,
     bar_shares,
-    chart_data,
     checks_view,
     clear_href,
     config_missing,
@@ -78,6 +78,8 @@ from dependaboard.view import (
     package_groups,
     parse_view_params,
     rate_limit_banner,
+    repo_bars,
+    repo_href,
     repo_names,
     seen_href,
     severity_counts,
@@ -90,6 +92,7 @@ from dependaboard.view import (
     step_label,
     step_phrase,
     to_query,
+    trend_data,
     trend_ignores,
 )
 from dependaboard.wording import (
@@ -99,6 +102,8 @@ from dependaboard.wording import (
     likely,
     odds,
     section_title,
+    trend_note,
+    watch_title,
     when,
 )
 
@@ -123,13 +128,6 @@ AUTH_HINT = (
     "Check GITHUB_TOKEN (fine-grained, Dependabot alerts: read) "
     "or run `gh auth refresh -s security_events`"
 )
-_PROBLEM_STATUSES = (
-    RepoStatus.FORBIDDEN,
-    RepoStatus.RATE_LIMITED,
-    RepoStatus.ERROR,
-)
-
-
 # Ecosystems with a drawing in static/vendor/logos.svg.
 LOGOS = frozenset(
     {
@@ -166,6 +164,7 @@ TEMPLATE_HELPERS: dict[str, Any] = {
     "new_href": new_href,
     "next_action": next_action,
     "odds": odds,
+    "repo_href": repo_href,
     "repo_url": safe_repo_url,
     "section_title": section_title,
     "settings_url": safe_repo_settings_url,
@@ -177,6 +176,7 @@ TEMPLATE_HELPERS: dict[str, Any] = {
     "step_href": step_href,
     "step_label": step_label,
     "step_phrase": step_phrase,
+    "top_repos": TOP_REPOS,
 }
 
 
@@ -290,22 +290,34 @@ def _filter_context(
     }
 
 
-def _overview_context(
-    snapshot: Snapshot, params: ViewParams, shown: list[Alert], now: datetime
-) -> dict[str, object]:
-    """Charts, coverage and repositories with problems."""
-    cov = coverage(snapshot.results)
-    # Closed alerts lack the data for the other filters, see `trend_ignores`.
-    trend_open = filter_alerts(snapshot.alerts, params)
-    trend_closed = filter_alerts(snapshot.closed, params)
+def _watch_context(snapshot: Snapshot) -> dict[str, object]:
+    """Repositories without alerts or version updates, and unreadable ones."""
+    off = alerts_off_warning(snapshot.results)
+    unread = coverage(snapshot.results).unknown
+    total = sum(not r.archived for r in snapshot.results)
     return {
-        "total_repos": len(snapshot.results),
-        "coverage": cov,
-        "bar": bar_cells(cov),
-        "alerts_off_warning": alerts_off_warning(snapshot.results),
-        "config_missing": config_missing(snapshot.results),
-        "problems": [r for r in snapshot.results if r.status in _PROBLEM_STATUSES],
-        "charts": chart_data(shown, now, trend_closed, trend_open),
+        "watch_title": watch_title(len(off), len(unread), total),
+        "alerts_off": off,
+        "no_config": config_missing(snapshot.results),
+        "unread": unread,
+    }
+
+
+def _trend_context(
+    snapshot: Snapshot, params: ViewParams, now: datetime
+) -> dict[str, object]:
+    # Closed alerts lack the data for the other filters, see `trend_ignores`.
+    trend = trend_data(
+        filter_alerts(snapshot.alerts, params),
+        filter_alerts(snapshot.closed, params),
+        now,
+    )
+    return {
+        "trend": trend,
+        "trend_notes": {
+            days: trend_note(trend["labels"], trend["all"], days)
+            for days in TREND_RANGES
+        },
         "trend_ignores": trend_ignores(params),
         "closed_unavailable": sum(
             1
@@ -314,6 +326,16 @@ def _overview_context(
             and not r.closed_ok
             and (params.repo is None or r.repo == params.repo)
         ),
+    }
+
+
+def _repo_context(
+    snapshot: Snapshot, params: ViewParams, pool: list[Alert]
+) -> dict[str, object]:
+    watched = coverage(snapshot.results).on
+    return {
+        "repo_bars": repo_bars(matching(pool, replace(params, repo=None)), params.repo),
+        "quiet_repos": [r for r in watched if not r.alerts],
     }
 
 
@@ -340,7 +362,9 @@ def _index_context(
         page
         | _heading_context(snapshot, params, pool, seen)
         | _filter_context(snapshot, params, pool, shown)
-        | _overview_context(snapshot, params, shown, now)
+        | _watch_context(snapshot)
+        | _trend_context(snapshot, params, now)
+        | _repo_context(snapshot, params, pool)
     )
 
 

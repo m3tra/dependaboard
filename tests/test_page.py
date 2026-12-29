@@ -213,7 +213,7 @@ def test_in_place_links_can_get_their_focus_back(url: str) -> None:
 
 
 # Read by scripts or tests, not by the stylesheet.
-HOOKS = {"swap", "rate-limit-banner"}
+HOOKS = {"swap", "rate-limit-banner", "watch", "repos"}
 
 
 @pytest.mark.parametrize("url", LINKED_VIEWS)
@@ -667,3 +667,156 @@ def test_text_from_github_is_escaped(changes: dict[str, object]) -> None:
     assert len(rows) == 3
     assert "<i>x" in rows[1].text()
     assert [node for row in rows for node in row.all("i")] == []
+
+
+OFF = RepoStatus.ALERTS_DISABLED
+OFF_WHY = "Dependabot alerts are off there, so this page cannot show their problems."
+SETTINGS = "https://github.com/me/{}/settings/security_analysis"
+
+
+def results_page(*results: RepoResult, url: str = "/") -> Node:
+    return parse(client_at(Snapshot(results, NOW)).get(url).text)
+
+
+def test_watch_card() -> None:
+    root = results_page(
+        RepoResult("me/dark", OFF),
+        RepoResult("me/attic", OFF, archived=True),
+        RepoResult("me/plain", RepoStatus.OK, has_config=False),
+        RepoResult("me/secret", RepoStatus.FORBIDDEN, message="No access"),
+        RepoResult("me/fine", RepoStatus.OK, has_config=True),
+    )
+    card = root.one(".card.watch")
+    assert card.one("h2").text() == "1 of 4 repos is not watched"
+    assert OFF_WHY in card.shown()
+    assert (
+        "1 watched repo has no dependabot.yml, so it gets no version updates."
+        in card.shown()
+    )
+    off, no_config = card.all("details")
+    assert off.text() == "1 repo with alerts off dark Turn on"
+    assert off.all("a")[1].attrs["href"] == SETTINGS.format("dark")
+    assert no_config.text() == "1 repo without dependabot.yml plain"
+    assert "secret: forbidden (No access) Settings" in card.shown()
+    links = {a.text(): a.attrs["href"] for a in card.all("a")}
+    assert links["Settings"] == SETTINGS.format("secret")
+    assert "attic" not in card.text()
+    assert "panel-warn" in card.classes
+
+
+def test_watch_card_with_several_of_each() -> None:
+    card = results_page(
+        *(RepoResult(f"me/off{n}", OFF) for n in (1, 2)),
+        *(RepoResult(f"me/on{n}", RepoStatus.OK, has_config=False) for n in (1, 2)),
+        RepoResult("me/busy", RepoStatus.RATE_LIMITED, message="Slow down"),
+        RepoResult("me/broken", RepoStatus.ERROR, message="Boom"),
+    ).one(".card.watch")
+    assert card.one("h2").text() == "2 of 6 repos are not watched"
+    assert (
+        "2 watched repos have no dependabot.yml, so they get no version updates."
+        in card.shown()
+    )
+    assert [d.one("summary").text() for d in card.all("details")] == [
+        "2 repos with alerts off",
+        "2 repos without dependabot.yml",
+    ]
+    assert "broken: error (Boom)" in card.shown()
+    assert "busy: rate limited (Slow down)" in card.shown()
+    assert "Settings" not in card.shown()
+
+
+@pytest.mark.parametrize(
+    ("results", "title"),
+    [
+        ((RepoResult("me/a", RepoStatus.OK),), "1 repo is watched"),
+        ((), "No repos to watch"),
+    ],
+)
+def test_watch_card_with_nothing_to_report_is_its_title(results, title) -> None:
+    card = results_page(*results).one(".card.watch")
+    assert card.text() == title
+    assert "panel-warn" not in card.classes
+
+
+def test_unread_repos_are_never_called_watched() -> None:
+    card = results_page(
+        RepoResult("me/a", RepoStatus.OK),
+        RepoResult("me/b", RepoStatus.ERROR, message="Boom"),
+    ).one(".card.watch")
+    assert card.one("h2").text() == "1 repo could not be read"
+    assert "panel-warn" in card.classes
+
+
+def _many_repos() -> tuple[RepoResult, ...]:
+    """r01 has the most alerts, r20 one; "quiet" has none."""
+    return (
+        *(
+            RepoResult(
+                f"me/r{n:02}",
+                RepoStatus.OK,
+                tuple(make_alert(repo=f"me/r{n:02}", number=i) for i in range(21 - n)),
+            )
+            for n in range(1, 21)
+        ),
+        RepoResult("me/quiet", RepoStatus.OK),
+    )
+
+
+def _bar_names(node: Node) -> list[str]:
+    return [bar.shown() for bar in node.all(".repo-bar")]
+
+
+def test_repo_card() -> None:
+    card = results_page(*_many_repos()).one(".card.repos")
+    assert card.one("h2").text() == "By repository"
+    more, quiet = card.all("details")
+    assert _bar_names(card)[:2] == ["r01 20", "r02 19"]
+    assert len(_bar_names(card)) == 20
+    assert _bar_names(more) == ["r16 5", "r17 4", "r18 3", "r19 2", "r20 1"]
+    assert more.one("summary").text() == "5 more repos"
+    assert "open" not in more.attrs
+    assert "1 watched repo has no open alerts." in card.shown()
+    assert quiet.text() == "1 repo without alerts quiet"
+    first = card.all(".repo-bar")[0]
+    assert first.text() == "r01 20 alerts"
+    assert first.attrs["href"] == "/?repo=me%2Fr01"
+    (part,) = first.all("rect")
+    assert (part.classes, part.attrs["width"]) == (["fill-high"], "92")
+
+
+def test_selected_repo_stays_in_sight() -> None:
+    root = results_page(*_many_repos(), url="/?repo=me%2Fr20")
+    more = root.one(".card.repos").all("details")[0]
+    assert "open" in more.attrs
+    (chosen,) = [b for b in root.all(".repo-bar") if "aria-current" in b.attrs]
+    assert chosen.shown() == "r20 1"
+    assert chosen.attrs["href"] == "/"
+    assert len(root.all(".repo-bar")) == 20
+    none = results_page(*_many_repos(), url="/?repo=me%2Fr20&severity=critical")
+    (bar,) = none.all(".repo-bar")
+    assert bar.shown() == "r20 0"
+    assert bar.attrs["href"] == "/?severity=critical"
+
+
+def test_repo_card_without_matches() -> None:
+    card = page(make_alert(), url="/?severity=low").one(".card.repos")
+    assert card.text() == "By repository No matching alerts."
+
+
+def test_trend_card() -> None:
+    root = page(make_alert(), make_alert(number=2, severity=Severity.LOW))
+    live = root.one("#live")
+    assert root.one("#charts") in live.children
+    card = root.one("#charts")
+    canvas = card.one("canvas")
+    assert canvas.attrs["role"] == "img"
+    label = "Open alerts over time: critical and high, and all"
+    assert canvas.attrs["aria-label"] == label
+    assert canvas.text() == "Today: 1 critical and high, 2 in all."
+    ranges = [option.attrs["value"] for option in card.all("option")]
+    notes = {note.attrs["data-days"]: note for note in card.all(".trend-note")}
+    assert list(notes) == ranges == ["30", "90", "180", "365"]
+    shown = [days for days, note in notes.items() if "hidden" not in note.attrs]
+    assert shown == ["90"]
+    assert notes["30"].text() == "2 today, the highest in these 30 days."
+    assert [key.text() for key in card.all(".key")] == ["Critical and high", "All"]

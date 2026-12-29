@@ -10,37 +10,24 @@ const scenario = process.argv[2];
 
 const labels = Array.from({ length: 365 }, (_, i) => "d" + i);
 const column = () => Array.from({ length: 365 }, (_, i) => i);
-// Jinja's tojson sorts keys alphabetically, so the page never delivers severity order.
-const series = { critical: column(), high: column(), low: column(), medium: column(), unknown: column() };
-const chartData = { severity: { labels: [], counts: [] }, repos: { labels: [], series: {} },
-  ecosystems: { labels: [], counts: [] }, age: { labels: [], counts: [] } };
+const chartData = { labels, serious: column(), all: column() };
 if (scenario === "malformedEmpty") {
-  chartData.trend = {};
-} else if (scenario === "malformedSeries") {
-  chartData.trend = { labels, series: null };
+  delete chartData.labels;
 } else if (scenario === "malformedColumn") {
-  chartData.trend = { labels, series: { critical: "nope", high: column() } };
-} else if (scenario !== "missing") {
-  chartData.trend = { labels, series };
+  chartData.serious = "nope";
 }
-
-if (scenario === "repoOrder") {
-  chartData.repos = { labels: ["me/a"], series: { critical: [1], high: [2], low: [3], medium: [4], unknown: [5] } };
-}
-const repoCanvas = { id: "chart-repos" };
 const canvas = { id: "chart-trend" };
 const select = { value: scenario === "invalid" ? "abc" : "90",
   listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; } };
-const nodes = {
-  "chart-data": { textContent: JSON.stringify(chartData) },
-  "chart-trend": canvas,
-};
-if (scenario === "repoOrder") {
-  nodes["chart-repos"] = repoCanvas;
+const notes = ["30", "90", "180", "365"].map((days) => ({ dataset: { days }, hidden: days !== "90" }));
+const nodes = { "chart-trend": canvas };
+if (scenario !== "missing") {
+  nodes["chart-data"] = { textContent: JSON.stringify(chartData) };
 }
 if (scenario !== "noselect") {
   nodes["trend-range"] = select;
 }
+const tokens = scenario === "tokens" ? { "--accent": "#112233", "--sev-high": "#445566" } : {};
 
 const created = [];
 const listeners = {};
@@ -67,23 +54,23 @@ const context = {
     documentElement: {},
     addEventListener: (name, fn) => { listeners[name] = fn; },
     getElementById: (id) => nodes[id] ?? null,
+    querySelectorAll: (selector) => (selector === ".trend-note" ? notes : []),
   },
-  getComputedStyle: () => ({ getPropertyValue: () => "" }),
+  getComputedStyle: () => ({ getPropertyValue: (name) => tokens[name] ?? "" }),
   console,
 };
 vm.runInNewContext(source, context);
 
 const trend = created.find((c) => c.target === canvas);
 const out = { drawn: trend !== undefined, updates };
-const repo = created.find((c) => c.target === repoCanvas);
-out.repo = repo && repo.data.datasets.map((d) => [d.label, d.data[0]]);
+const shownNotes = () => notes.filter((n) => !n.hidden).map((n) => n.dataset.days);
 if (trend) {
   const describe = () => ({
     labels: trend.data.labels.length,
     first: trend.data.labels[0],
     last: trend.data.labels[trend.data.labels.length - 1],
     dataLengths: trend.data.datasets.map((d) => d.data.length),
-    lastCritical: trend.data.datasets[0].data.slice(-1)[0],
+    lastValue: trend.data.datasets[0].data.slice(-1)[0],
   });
   if (scenario === "change30") {
     select.value = "30";
@@ -96,8 +83,10 @@ if (trend) {
   out.type = trend.config.type;
   out.order = trend.data.datasets.map((d) => d.label);
   out.dataLengths = trend.data.datasets.map((d) => d.data.length);
-  out.fill = trend.data.datasets.every((d) => d.fill === true);
-  out.stacked = trend.config.options.scales.y.stacked;
+  out.fill = trend.data.datasets.map((d) => d.fill);
+  out.colors = trend.data.datasets.map((d) => [d.backgroundColor, d.borderColor]);
+  out.notes = shownNotes();
+  out.stacked = Boolean(trend.config.options.scales.y.stacked);
   out.state = describe();
   out.updates = updates;
 }
@@ -108,11 +97,14 @@ if (scenario === "swap") {
   out.destroyed = destroyed;
   // The swapped-in DOM brings a fresh select showing the default range.
   select.value = "90";
+  notes.forEach((n) => { n.hidden = n.dataset.days !== "90"; });
   created.length = 0;
   listeners["dependaboard:swapped"]();
   const again = created.find((c) => c.target === canvas);
   out.redrawn = again !== undefined;
   out.rangeKept = select.value;
-  out.redrawnLabels = again ? again.data.labels.length : 0;
+  out.redrawnLabels = again.data.labels;
+  out.redrawnData = again.data.datasets.map((d) => d.data);
+  out.notes = shownNotes();
 }
 process.stdout.write(JSON.stringify(out));
