@@ -33,6 +33,10 @@ class Node:
                 found += child.all(selector)
         return found
 
+    def everything(self) -> list["Node"]:
+        nodes = [child for child in self.children if isinstance(child, Node)]
+        return [n for node in nodes for n in (node, *node.everything())]
+
     def one(self, selector: str) -> "Node":
         (node,) = self.all(selector)
         return node

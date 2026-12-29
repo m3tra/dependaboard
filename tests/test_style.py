@@ -21,6 +21,8 @@ TOKENS = [
     "--sev-medium",
     "--sev-low",
     "--sev-unknown",
+    "--on-sev",
+    "--pr-open",
 ]
 SEVERITIES = ("critical", "high", "medium", "low", "unknown")
 LIGHT_MEDIA = "@media (prefers-color-scheme: light)"
@@ -82,7 +84,10 @@ def test_light_scheme_overrides_every_token():
         ("--muted", "--bg"),
         ("--muted", "--panel"),
         ("--accent", "--panel"),
+        ("--pr-open", "--bg"),
+        ("--pr-open", "--panel"),
         *[(f"--sev-{s}", "--panel") for s in SEVERITIES],
+        *[("--on-sev", f"--sev-{s}") for s in SEVERITIES],
     ],
 )
 def test_aa_contrast(scheme, fg, bg):
@@ -112,77 +117,24 @@ def test_hex_colours_only_in_root_blocks():
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b", rest)
 
 
-@pytest.mark.parametrize(
-    "selector",
-    [
-        ".site-header",
-        ".brand",
-        ".header-meta",
-        ".tiles",
-        ".tile",
-        ".tile-critical",
-        ".tile-high",
-        ".tile-label",
-        ".tile-value",
-        ".chart-grid",
-        ".chart-card",
-        ".chart-box",
-        ".filter-bar",
-        ".chips",
-        ".action-chips",
-        ".view-chips",
-        ".group-alerts",
-        ".group-row",
-        ".group-table",
-        ".group-text",
-        ".chip",
-        '.chip[aria-current="true"]',
-        ".filters",
-        ".field",
-        ".hint",
-        ".table-wrap",
-        ".table",
-        ".sort",
-        "th[aria-sort]",
-        ".badge",
-        ".pkg",
-        ".summary",
-        ".panel",
-        ".panel-warn",
-        ".coverage",
-        ".refresh-status",
-        ".refresh-progress",
-        ".refresh-text",
-        ".refresh-cancel",
-        ".coverage-strip",
-        ".coverage-bar",
-        ".coverage-legend",
-        ".coverage-list",
-        ".seg",
-        ".seg-on",
-        ".seg-off",
-        ".seg-unknown",
-        ".empty",
-        ".tag",
-        ".tag-new",
-        ".changes",
-        ".chart-note",
-        ".field-check",
-        ".notice",
-        ".fix-failed",
-        ".fix-none",
-        ".fix-pr",
-        ".checks-ready",
-        ".checks-bad",
-        ".checks-warn",
-        ".checks-wait",
-        ".fix-unknown",
-        *[f".sev-{s}" for s in SEVERITIES],
-    ],
-)
-def test_template_classes_are_styled(selector):
-    pattern = r"(?:^|[\s,}])" + re.escape(selector) + r"(?![\w-])"
-    assert re.search(pattern, CSS, flags=re.MULTILINE)
+def css_classes() -> set[str]:
+    without_comments = re.sub(r"/\*.*?\*/", "", CSS, flags=re.DOTALL)
+    return set(re.findall(r"\.([a-z][\w-]*)", without_comments))
+
+
+# Class names the templates complete with a severity or a number.
+BUILT = ("share-", "fill-", "sev-", "seg-")
+
+
+def test_every_styled_class_is_used():
+    """Old rules must not stay behind when the markup changes."""
+    app = Path(dependaboard.__file__).parent
+    sources = [*(app / "templates").iterdir(), *(app / "static").glob("*.js")]
+    text = "".join(f.read_text("utf-8") for f in [*sources, app / "view.py"])
+    words = set(re.findall(r"[\w-]+", text))
+    unused = {name for name in css_classes() - words if not name.startswith(BUILT)}
+    assert unused == set()
+    assert all(prefix in text for prefix in BUILT)
 
 
 def test_charts_have_fixed_height_and_table_scrolls():
@@ -216,16 +168,6 @@ def test_badge_text_on_own_tint(scheme, sev):
         tint = mix(t[f"--sev-{sev}"], t[surface], tint_pct(sev))
         # AA is 4.5; keep a small margin so a palette tweak cannot sit on the line.
         assert contrast(t[f"--sev-{sev}"], tint) >= 4.55, (sev, surface)
-
-
-@pytest.mark.parametrize("scheme", [dark, light])
-@pytest.mark.parametrize("sev", ["critical", "high"])
-def test_tile_text_on_tint(scheme, sev):
-    t = scheme()
-    tint = mix(t[f"--sev-{sev}"], t["--panel"], tint_pct(sev))
-    assert contrast(t["--text"], tint) >= 4.5  # tile-label colour
-    assert contrast(t[f"--sev-{sev}"], tint) >= 4.5  # tile-value colour
-    assert re.search(rf"\.tile-{sev}\s+\.tile-label\s*\{{[^}}]*var\(--text\)", CSS)
 
 
 @pytest.mark.parametrize("scheme", [dark, light])

@@ -1,12 +1,13 @@
 (function () {
   "use strict";
 
-  // Filters, severity chips and sort headers swap the #live region in place, so
+  // Filters and links with the class "swap" replace the #live region in place, so
   // the page keeps its scroll position. Without JS they stay plain GET links and
   // a form, and any unexpected response falls back to a normal navigation.
   const LIVE_ID = "live";
   const STATUS_ID = "refresh-status";
   const SEARCH_ID = "q";
+  const ALERTS_ID = "alerts";
   const CHARTS_ID = "charts";
   const CHART_DATA_ID = "chart-data";
   if (!window.fetch || !window.DOMParser || !document.getElementById(LIVE_ID)) {
@@ -84,7 +85,8 @@
   }
 
   function restoreFocus(control, previous, keepTyped) {
-    control.focus();
+    // Without this, focus on a heading stuck to the top moves the page.
+    control.focus({ preventScroll: true });
     if (control.type === "search" && keepTyped) {
       // Keep what was typed while the request was running.
       control.value = previous.value;
@@ -114,7 +116,10 @@
     } else {
       remember(url);
     }
-    const again = focusId ? document.getElementById(focusId) : null;
+    // A link that is gone after its own click, such as "Clear filters".
+    const again = focusId
+      ? document.getElementById(focusId) || document.getElementById(ALERTS_ID)
+      : null;
     if (again) {
       restoreFocus(again, active, !fromHistory);
     }
@@ -215,7 +220,7 @@
     if (event.defaultPrevented || !isPlainClick(event) || !event.target.closest) {
       return;
     }
-    const link = event.target.closest("#" + LIVE_ID + " a.chip, #" + LIVE_ID + " a.sort");
+    const link = event.target.closest("#" + LIVE_ID + " a.swap");
     if (link && link.getAttribute("href")) {
       event.preventDefault();
       load(withTypedSearch(link.getAttribute("href")));

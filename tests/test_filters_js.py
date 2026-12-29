@@ -56,7 +56,7 @@ def test_submit_is_intercepted() -> None:
 
 
 @needs_node
-def test_chip_and_sort_link_click_swaps_in_place() -> None:
+def test_in_place_link_click_swaps_in_place() -> None:
     out = run("click")
     assert out["prevented"] == 1
     assert out["fetches"] == ["/?severity=high"]
@@ -72,7 +72,12 @@ def test_modified_or_non_link_clicks_are_left_alone() -> None:
 
 @needs_node
 def test_focus_returns_to_the_control_that_was_used() -> None:
-    assert run("focus")["focused"] == ["repo"]
+    assert run("focus")["focused"] == [["repo", {"preventScroll": True}]]
+
+
+@needs_node
+def test_focus_goes_to_the_alerts_when_the_used_link_is_gone() -> None:
+    assert run("focus-gone")["focused"] == [["alerts", {"preventScroll": True}]]
 
 
 @needs_node
@@ -133,7 +138,7 @@ def test_charts_are_redrawn_when_their_numbers_or_notes_change(scenario: str) ->
 @needs_node
 def test_text_typed_during_a_search_is_kept_with_the_caret_at_the_end() -> None:
     out = run("search-focus")
-    assert out["focused"] == ["q"]
+    assert out["focused"] == [["q", {"preventScroll": True}]]
     assert out["searchValue"] == "lodash new"
     assert out["caret"] == [10, 10]
 
@@ -169,7 +174,7 @@ def test_repeating_the_shown_filters_adds_no_history() -> None:
 @needs_node
 def test_back_restores_the_earlier_search_text() -> None:
     out = run("back-search")
-    assert out["focused"] == ["q"]
+    assert out["focused"] == [["q", {"preventScroll": True}]]
     assert out["searchValue"] == "lodash"
 
 

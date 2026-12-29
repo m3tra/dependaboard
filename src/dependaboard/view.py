@@ -29,6 +29,7 @@ _DEV_SCOPE = "development"
 _TRANSITIVE = "transitive"
 OTHER_LABEL = "Other"
 BAR_CELLS = 20
+BAR_SHARES = 20
 _BAR_STATES = ("on", "off", "unknown")
 _UNKNOWN_STATUSES = frozenset(
     {RepoStatus.FORBIDDEN, RepoStatus.ERROR, RepoStatus.RATE_LIMITED}
@@ -167,8 +168,10 @@ def to_query(params: ViewParams) -> str:
     return "/?" + urlencode(changed) if changed else "/"
 
 
-def severity_href(params: ViewParams, severity: Severity | None) -> str:
-    return to_query(replace(params, severity=severity))
+def severity_href(params: ViewParams, severity: Severity) -> str:
+    """Filter by a severity; the link of the selected one clears it."""
+    chosen = None if params.severity is severity else severity
+    return to_query(replace(params, severity=chosen))
 
 
 def action_href(params: ViewParams, action: NextAction | None) -> str:
@@ -203,6 +206,11 @@ def trend_ignores(params: ViewParams) -> list[str]:
 def clear_href(params: ViewParams) -> str:
     """Drop the filters but stay in the same view."""
     return to_query(ViewParams(group=params.group))
+
+
+def is_filtered(params: ViewParams) -> bool:
+    """Whether anything but the view and its order was chosen."""
+    return params != ViewParams(group=params.group, sort=params.sort, desc=params.desc)
 
 
 _DESC_FIRST = frozenset({SortKey.SEVERITY, SortKey.CVSS, SortKey.AGE, SortKey.EPSS})
@@ -334,6 +342,12 @@ def filter_by_search(alerts: Iterable[Alert], search: str) -> list[Alert]:
 def _searchable(alert: Alert) -> str:
     parts = (alert.package, alert.ghsa_id, alert.cve_id, alert.summary)
     return "\n".join(parts).casefold()
+
+
+def matching(alerts: Iterable[Alert], params: ViewParams) -> list[Alert]:
+    """Alerts that pass every filter but `new_only`, which needs the seen marks."""
+    found = filter_by_search(filter_alerts(alerts, params), params.search)
+    return filter_by_action(found, params.action)
 
 
 def config_missing(results: Iterable[RepoResult]) -> tuple[RepoResult, ...]:
@@ -534,6 +548,15 @@ def severity_counts(alerts: Iterable[Alert]) -> dict[Severity, int]:
     for alert in alerts:
         counts[alert.severity] += 1
     return counts
+
+
+def bar_shares(counts: Mapping[Severity, int]) -> dict[Severity, int]:
+    """Widths for the severity bar: 1 to `BAR_SHARES`, or 0 without alerts."""
+    largest = max(counts.values(), default=0)
+    return {
+        severity: max(1, round(BAR_SHARES * count / largest)) if count else 0
+        for severity, count in counts.items()
+    }
 
 
 def age_days(alert: Alert, now: datetime) -> int:

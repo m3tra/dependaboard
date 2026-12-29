@@ -36,6 +36,7 @@ from dependaboard.view import (
     age_days,
     alerts_off_warning,
     bar_cells,
+    bar_shares,
     clear_href,
     config_missing,
     coverage,
@@ -44,6 +45,8 @@ from dependaboard.view import (
     filter_by_search,
     fix_unknown_repo_count,
     group_href,
+    is_filtered,
+    matching,
     new_href,
     next_action,
     package_groups,
@@ -218,7 +221,43 @@ def test_severity_href_keeps_other_filters():
         severity_href(p, Severity.CRITICAL)
         == "/?severity=critical&repo=o%2Fr&ecosystem=pip&sort=repo&dir=asc"
     )
-    assert severity_href(ViewParams(severity=Severity.HIGH), None) == "/"
+
+
+def test_severity_link_of_the_selected_severity_clears_it():
+    p = ViewParams(severity=Severity.HIGH, repo="o/r")
+    assert severity_href(p, Severity.HIGH) == "/?repo=o%2Fr"
+
+
+@pytest.mark.parametrize(
+    ("counts", "shares"),
+    [
+        ((1, 8, 4, 3, 0), (2, 20, 10, 8, 0)),
+        ((1, 200, 0, 0, 0), (1, 20, 0, 0, 0)),
+        ((0, 0, 0, 0, 0), (0, 0, 0, 0, 0)),
+    ],
+)
+def test_bar_shares_keep_small_counts_visible(counts, shares):
+    order = list(severity_counts([]))
+    found = bar_shares(dict(zip(order, counts, strict=True)))
+    assert tuple(found[severity] for severity in order) == shares
+
+
+def test_view_and_order_are_not_filters():
+    order = ViewParams(group=Grouping.PACKAGE, sort=SortKey.AGE, desc=False)
+    assert not is_filtered(order)
+    assert is_filtered(replace(order, show_dev=False))
+
+
+def test_matching_applies_severity_search_and_action_together():
+    wanted = mk("o/a", Severity.HIGH, T0, "lodash")
+    others = [
+        mk("o/a", Severity.LOW, T0, "lodash", n=2),
+        mk("o/a", Severity.HIGH, T0, "axios", n=3),
+        replace(wanted, number=4, patched_version="1.0"),
+    ]
+    p = ViewParams(severity=Severity.HIGH, search="lod", action=NextAction.NO_FIX)
+    assert matching([*others, wanted], p) == [wanted]
+    assert matching(others, ViewParams()) == others
 
 
 def test_sort_href_flips_active_column():

@@ -31,17 +31,18 @@ const live = {
   replaceWith: (n) => { log.swaps += 1; log.swappedHtml = n.html; },
 };
 const focused = [];
+const focusable = (id) => ({ id, focus: (options) => focused.push(options ? [id, options] : [id]) });
 // Text typed while the request was running must survive the swap.
 const typed = { id: "q", type: "search", value: "lodash new" };
 const freshSearch = {
   id: "q", type: "search", value: "lodash", defaultValue: "lodash",
-  focus: () => focused.push("q"),
+  focus: focusable("q").focus,
   setSelectionRange: (from, to) => { log.caret = [from, to]; },
 };
 const newNode = (html) => ({ html, childNodes: [part("new-top", ""), newCharts, newData, part("new-table", "")] });
 const doc = {
-  activeElement: scenario === "search-focus" || scenario === "back-search" ? typed : { id: scenario === "focus" ? "repo" : "" },
-  getElementById: (id) => (id === "live" ? live : id === "repo" ? { focus: () => focused.push("repo") }
+  activeElement: scenario === "search-focus" || scenario === "back-search" ? typed : { id: scenario === "focus" ? "repo" : scenario === "focus-gone" ? "clear" : "" },
+  getElementById: (id) => (id === "live" ? live : id === "repo" || id === "alerts" ? focusable(id)
     : id === "q" ? (scenario === "search-pending" ? { value: "lodash & co", defaultValue: "" } : freshSearch)
     : id === "refresh-status" ? { hidden: scenario !== "refresh-followed" }
     : withCharts && id === "charts" ? oldCharts : withCharts && id === "chart-data" ? oldData : null),
@@ -114,7 +115,7 @@ const form = {
 };
 const link = (href) => ({
   getAttribute: () => href,
-  closest: () => link(href),
+  closest: (sel) => (sel === "#live a.swap" ? link(href) : null),
 });
 const click = (target, extra = {}) => ({
   button: 0, defaultPrevented: false, target,

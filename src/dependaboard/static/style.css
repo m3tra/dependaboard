@@ -11,6 +11,7 @@
   --sev-medium: #d29922;
   --sev-low: #79c0ff;
   --sev-unknown: #8b949e;
+  --on-sev: #0d1117;
   --pr-open: #3fb950;
 }
 
@@ -28,6 +29,8 @@
     --sev-medium: #7d5700;
     --sev-low: #0b5cad;
     --sev-unknown: #57606a;
+    --on-sev: #ffffff;
+    --pr-open: #1a7f37;
   }
 }
 
@@ -147,59 +150,100 @@ button:hover {
   border-color: var(--accent);
 }
 
-/* KPI tiles */
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-}
-
-.tile {
+/* Heading row: total, severity bar, changes since the last mark */
+.heading {
   display: flex;
-  flex-direction: column;
-  padding: 0.75rem 1rem;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  padding: 18px 0 10px;
 }
 
-.tile-value {
-  font-size: 1.75rem;
+.severities {
+  display: flex;
+  flex: 1 1 420px;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 620px;
+}
+
+.part {
+  display: flex;
+  align-items: center;
+  min-width: max-content;
+  min-height: 34px;
+  padding: 0 12px;
+  flex-basis: 0;
+  color: var(--on-sev);
   font-weight: 600;
-  line-height: 1.2;
+  text-decoration: none;
 }
 
-.tile-label {
-  color: var(--muted);
-  font-size: 0.85rem;
+.part:first-child {
+  border-radius: 6px 0 0 6px;
 }
 
-.tile-critical {
-  border-color: var(--sev-critical);
-  background: color-mix(in srgb, var(--sev-critical) 15%, var(--panel));
+.part:last-child {
+  border-radius: 0 6px 6px 0;
 }
 
-.tile-critical .tile-value {
-  color: var(--sev-critical);
+.part:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-.tile-critical .tile-label {
+.part-off {
   color: var(--text);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
-.tile-high {
-  border-color: var(--sev-high);
-  background: color-mix(in srgb, var(--sev-high) 15%, var(--panel));
+.fill-critical {
+  background: var(--sev-critical);
+  fill: var(--sev-critical);
 }
 
-.tile-high .tile-value {
-  color: var(--sev-high);
+.fill-high {
+  background: var(--sev-high);
+  fill: var(--sev-high);
 }
 
-.tile-high .tile-label {
-  color: var(--text);
+.fill-medium {
+  background: var(--sev-medium);
+  fill: var(--sev-medium);
 }
+
+.fill-low {
+  background: var(--sev-low);
+  fill: var(--sev-low);
+}
+
+.fill-unknown {
+  background: var(--sev-unknown);
+  fill: var(--sev-unknown);
+}
+
+/* As wide as their share of the largest count. */
+.share-1 { flex-grow: 1; }
+.share-2 { flex-grow: 2; }
+.share-3 { flex-grow: 3; }
+.share-4 { flex-grow: 4; }
+.share-5 { flex-grow: 5; }
+.share-6 { flex-grow: 6; }
+.share-7 { flex-grow: 7; }
+.share-8 { flex-grow: 8; }
+.share-9 { flex-grow: 9; }
+.share-10 { flex-grow: 10; }
+.share-11 { flex-grow: 11; }
+.share-12 { flex-grow: 12; }
+.share-13 { flex-grow: 13; }
+.share-14 { flex-grow: 14; }
+.share-15 { flex-grow: 15; }
+.share-16 { flex-grow: 16; }
+.share-17 { flex-grow: 17; }
+.share-18 { flex-grow: 18; }
+.share-19 { flex-grow: 19; }
+.share-20 { flex-grow: 20; }
 
 /* Charts */
 .charts {
@@ -294,8 +338,6 @@ button:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem 0.75rem;
-  min-height: 2.25rem;
-  margin-bottom: 0.75rem;
   color: var(--muted);
   font-size: 0.875rem;
 }
@@ -310,20 +352,11 @@ button:hover {
   transition: border-color 0.15s;
 }
 
-/* Severity chips take their colors from the badge classes (.sev-*). */
-.chip[class*="sev-"] {
-  border-color: currentcolor;
-}
-
-.chip-off {
-  color: var(--muted);
-}
-
 .chip:hover {
   border-color: var(--accent);
 }
 
-.chip[aria-current="true"]:not([class*="sev-"]) {
+.chip[aria-current="true"] {
   color: var(--accent);
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 15%, transparent);

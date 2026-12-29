@@ -16,7 +16,7 @@
 {% endblock %}
 {% macro sort_th(name, label) %}
 {% set key = sort_keys|selectattr("value", "equalto", name)|first %}
-<th scope="col"{% if name == "severity" %} class="severity"{% endif %}{% if params.sort == key %} aria-sort="{{ 'descending' if params.desc else 'ascending' }}"{% endif %}><a class="sort" href="{{ sort_href(params, key) }}">{{ label }}</a></th>
+<th scope="col"{% if name == "severity" %} class="severity"{% endif %}{% if params.sort == key %} aria-sort="{{ 'descending' if params.desc else 'ascending' }}"{% endif %}><a id="sort-{{ name }}" class="swap sort" href="{{ sort_href(params, key) }}">{{ label }}</a></th>
 {% endmacro %}
 {% macro repo_link(name) -%}
 {% set url = repo_url(name) %}{% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ name }}</a>{% else %}{{ name }}{% endif %}
@@ -49,18 +49,6 @@
     {% else %}Click Refresh in a few minutes.{% endif %}</p>
 </section>
 {% endif %}
-
-<section aria-labelledby="summary-heading">
-  <h1 id="summary-heading">{{ counted(total_open, "open alert") }}</h1>
-  <div class="tiles">
-    <p class="tile"><span class="tile-value">{{ total_open }}</span> <span class="tile-label">Open</span></p>
-    {% for sev, count in overall_counts.items() if sev.value in ("critical", "high") %}
-    <p class="tile tile-{{ sev.value }}"><span class="tile-value">{{ count }}</span> <span class="tile-label">{{ sev.value|capitalize }}</span></p>
-    {% endfor %}
-    <p class="tile"><span class="tile-value">{{ affected_repos }} / {{ total_repos }}</span> <span class="tile-label">Repos affected</span></p>
-    <p class="tile"><span class="tile-value">{{ coverage.on|length }} / {{ total_repos }}</span> <span class="tile-label">Alerts on</span></p>
-  </div>
-</section>
 
 <section class="coverage-strip" aria-labelledby="coverage-strip-heading">
   <h2 id="coverage-strip-heading" class="visually-hidden">Dependabot coverage</h2>
@@ -102,6 +90,25 @@
 {% endif %}
 
 <div id="live">
+<section class="heading" aria-labelledby="open-heading">
+  <h1 id="open-heading">{{ counted(total_open, "open alert") }}</h1>
+  <nav class="severities" aria-label="Filter by severity">
+    {% for sev, count in severity_counts.items() %}
+    {% set off = not count or params.severity not in (none, sev) %}
+    <a id="sev-{{ sev.value }}" class="swap part {{ "part-off" if off else "fill-" ~ sev.value }}{% if count %} share-{{ bar_shares[sev] }}{% endif %}" href="{{ severity_href(params, sev) }}"{% if params.severity == sev %} aria-current="true"{% endif %}>{{ count }} {{ sev.value }}</a>
+    {% endfor %}
+  </nav>
+  <div class="changes" id="changes">
+    <span title="Closed means fixed or dismissed. Repositories that failed to load are not counted.">{% if new_total or closed_total %}{{ new_total }} new, {{ closed_total }} closed{% else %}No changes{% endif %} since {{ when(seen_at, day_only=true) }}</span>
+    {% if new_total or params.new_only %}
+    <a id="show-new" class="swap" href="{{ new_href(params) }}">{{ "Show all" if params.new_only else "Show new" }}</a>
+    {% endif %}
+    {% if new_total or closed_total %}
+    <form method="post" action="{{ seen_href }}"><button type="submit">Mark as seen</button></form>
+    {% endif %}
+  </div>
+</section>
+
 <section id="charts" class="charts" aria-labelledby="charts-heading">
   <h2 id="charts-heading" class="visually-hidden">Charts</h2>
   <div class="chart-grid">
@@ -166,36 +173,20 @@
 </section>
 <script type="application/json" id="chart-data">{{ charts|tojson }}</script>
 
-<div class="changes" id="changes">
-  {% if new_total or params.new_only %}
-  <a class="chip" href="{{ new_href(params) }}"{% if params.new_only %} aria-current="true"{% endif %}>New {{ new_total }}</a>
-  {% endif %}
-  <span title="Gone means fixed or dismissed. Repositories that failed to load are not counted.">{% if new_total or gone_total %}{{ new_total }} new, {{ gone_total }} gone{% else %}No changes{% endif %} since {{ when(seen_at, day_only=true) }}</span>
-  {% if new_total or gone_total %}
-  <form method="post" action="{{ seen_href }}"><button type="submit">Mark as seen</button></form>
-  {% endif %}
-</div>
-
 <nav class="chips view-chips" aria-label="View">
   {% for grouping in groupings %}
-  <a class="chip" href="{{ group_href(params, grouping) }}"{% if params.group == grouping %} aria-current="true"{% endif %}>{{ "Packages" if grouping.value == "package" else "Alerts" }}</a>
+  <a id="view-{{ grouping.value }}" class="chip swap" href="{{ group_href(params, grouping) }}"{% if params.group == grouping %} aria-current="true"{% endif %}>{{ "Packages" if grouping.value == "package" else "Alerts" }}</a>
   {% endfor %}
 </nav>
 
 <nav class="chips action-chips" aria-label="Filter by next action">
-  <a class="chip" href="{{ action_href(params, None) }}"{% if params.action is none %} aria-current="true"{% endif %}>Any action</a>
+  <a id="step-all" class="chip swap" href="{{ action_href(params, None) }}"{% if params.action is none %} aria-current="true"{% endif %}>Any action</a>
   {% for action, count in action_counts.items() if count or params.action == action %}
-  <a class="chip" href="{{ action_href(params, action) }}"{% if params.action == action %} aria-current="true"{% endif %}>{{ action_label(action) }} {{ count }}</a>
+  <a id="step-{{ action.value }}" class="chip swap" href="{{ action_href(params, action) }}"{% if params.action == action %} aria-current="true"{% endif %}>{{ action_label(action) }} {{ count }}</a>
   {% endfor %}
 </nav>
 
 <div class="filter-bar">
-  <nav class="chips" aria-label="Filter by severity">
-    <a class="chip" href="{{ severity_href(params, None) }}"{% if params.severity is none %} aria-current="true"{% endif %}>All {{ total_open }}</a>
-    {% for sev, count in overall_counts.items() %}
-    <a class="chip {{ "sev-" ~ sev.value if params.severity in (none, sev) else "chip-off" }}" href="{{ severity_href(params, sev) }}"{% if params.severity == sev %} aria-current="true"{% endif %}>{{ sev.value|capitalize }} {{ count }}</a>
-    {% endfor %}
-  </nav>
   <form method="get" action="/" class="filters" aria-label="Filter alerts">
     {% if params.severity %}<input type="hidden" name="severity" value="{{ params.severity.value }}">{% endif %}
     {% if params.action %}<input type="hidden" name="action" value="{{ params.action.value }}">{% endif %}
@@ -378,7 +369,7 @@
 </table>
 </div>
 {% elif filtered %}
-<p class="empty">No alerts match these filters. <a href="{{ clear_href(params) }}">Clear filters</a></p>
+<p class="empty">No alerts match these filters. <a id="clear-empty" class="swap" href="{{ clear_href(params) }}">Clear filters</a></p>
 {% else %}
 <p class="empty">No open alerts.</p>
 {% endif %}

@@ -51,7 +51,7 @@ uv run dependaboard --port 8765 --no-browser
 
 The first page load fetches all alerts, unless a recent run saved them; the **Refresh** button fetches again. Repos where alerts are off, or where fetching failed, are listed separately. See [troubleshooting](docs/wiki/troubleshooting.md).
 
-The line above the list counts alerts that are new or gone since you last pressed **Mark as seen**. New ones carry a `new` tag, and the **New** chip shows only those. This is kept in `~/.cache/dependaboard/seen.json` on your computer; delete it to start over.
+The bar at the top shows how many alerts there are of each severity, after your other filters; click a severity to filter by it, and again to clear it. The line beside it counts alerts that are new or closed since you last pressed **Mark as seen**. New ones carry a `new` tag, and **Show new** lists only those. This is kept in `~/.cache/dependaboard/seen.json` on your computer; delete it to start over.
 
 Package lists (SBOMs) load in the background and are kept for 24 hours in `~/.cache/dependaboard/sbom.json`; delete it before starting to load them again. Repos with the dependency graph off have none.
 

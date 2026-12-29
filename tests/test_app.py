@@ -602,69 +602,6 @@ def snapshot_with(*alerts: Alert) -> Snapshot:
     )
 
 
-def test_severity_chips_link_and_mark_active() -> None:
-    client, _ = build_client(
-        snapshot_with(make_alert(repo="o/r", severity=Severity.HIGH))
-    )
-    body = client.get("/?repo=o/r&severity=high").text
-    assert 'href="/?severity=critical&amp;repo=o%2Fr"' in body
-    assert re.search(r'<a[^>]*aria-current="true"[^>]*>\s*High', body)
-
-
-def _severity_chip_classes(query: str) -> dict[str, str]:
-    client, _ = build_client(snapshot_with(make_alert()))
-    body = client.get(f"/{query}").text
-    nav = body[body.index('aria-label="Filter by severity"') :].split("</nav>")[0]
-    chips = re.findall(r'<a class="([^"]*)"[^>]*>(\w+) \d+</a>', nav)
-    return {label: classes for classes, label in chips}
-
-
-def test_severity_chips_have_the_badge_colors() -> None:
-    assert _severity_chip_classes("") == {
-        "All": "chip",
-        "Critical": "chip sev-critical",
-        "High": "chip sev-high",
-        "Medium": "chip sev-medium",
-        "Low": "chip sev-low",
-        "Unknown": "chip sev-unknown",
-    }
-
-
-def test_choosing_a_severity_greys_out_the_others_but_not_all() -> None:
-    assert _severity_chip_classes("?severity=high") == {
-        "All": "chip",
-        "Critical": "chip chip-off",
-        "High": "chip sev-high",
-        "Medium": "chip chip-off",
-        "Low": "chip chip-off",
-        "Unknown": "chip chip-off",
-    }
-
-
-def test_tiles_use_unfiltered_totals() -> None:
-    client, _ = build_client(
-        snapshot_with(
-            make_alert(severity=Severity.CRITICAL),
-            make_alert(severity=Severity.LOW, number=2),
-        )
-    )
-    body = client.get("/?severity=low").text
-    match = re.search(r'class="tile tile-critical".*?</', body, re.S)
-    assert match
-    assert ">1<" in match.group(0)
-
-
-def test_affected_repos_tile_counts_out_of_total() -> None:
-    client, _ = build_client(
-        make_snapshot(
-            RepoResult("o/a", RepoStatus.OK, (make_alert(repo="o/a"),)),
-            RepoResult("o/b", RepoStatus.OK, (make_alert(repo="o/b"),)),
-            RepoResult("o/c", RepoStatus.OK),
-        )
-    )
-    assert re.search(r"2\s*/\s*3", client.get("/").text)
-
-
 def test_sort_header_links_flip_direction(client: TestClient) -> None:
     body = client.get("/").text
     assert 'href="/?dir=asc"' in body
@@ -703,9 +640,7 @@ def _strip_section(body: str) -> str:
 
 def test_coverage_strip_before_charts() -> None:
     body = _mixed_client().get("/").text
-    tiles = body.index('class="tiles"')
-    strip = body.index('class="coverage-strip"')
-    assert tiles < strip < body.index('id="charts-heading"')
+    assert body.index('class="coverage-strip"') < body.index('id="charts-heading"')
 
 
 def test_strip_has_legend_and_bar_lists_panel_does_not() -> None:
@@ -732,12 +667,8 @@ def test_strip_empty_snapshot() -> None:
     assert "Coverage details" not in body
 
 
-def test_coverage_tile_and_counts() -> None:
-    body = _mixed_client().get("/").text
-    assert re.search(
-        r'tile-value">2 / 6</span>\s*<span class="tile-label">Alerts on', body
-    )
-    section = _strip_section(body)
+def test_coverage_counts() -> None:
+    section = _strip_section(_mixed_client().get("/").text)
     assert "Dependabot coverage" in section
     assert "2 on" in section
     assert "3 off" in section
@@ -833,9 +764,6 @@ def test_empty_snapshot_coverage_renders() -> None:
     client, _ = build_client(make_snapshot())
     response = client.get("/")
     assert response.status_code == 200
-    assert re.search(
-        r'tile-value">0 / 0</span>\s*<span class="tile-label">Alerts on', response.text
-    )
     assert 'class="seg' not in response.text
 
 
@@ -859,7 +787,9 @@ def test_problems_panel_only_when_problems(client: TestClient) -> None:
 
 def test_empty_filtered_state_offers_clear_link(client: TestClient) -> None:
     body = client.get("/?severity=critical").text
-    assert re.search(r'class="empty"[^>]*>[^<]*<a href="/">Clear filters</a>', body)
+    assert re.search(
+        r'class="empty"[^>]*>[^<]*<a [^>]*href="/">Clear filters</a>', body
+    )
 
 
 def test_long_summary_has_escaped_title() -> None:
@@ -883,7 +813,7 @@ def test_hostile_repo_name_escaped_in_hrefs() -> None:
     )
     assert "<script>" not in page
     assert re.search(r"<option[^>]*>o/&#34;&gt;&lt;script&gt;</option>", page)
-    assert re.search(r'<a class="chip" href="[^"]*repo=o%2F%22%3E%3Cscript%3E', page)
+    assert re.search(r'<a id="sev-low"[^>]*repo=o%2F%22%3E%3Cscript%3E', page)
 
 
 def test_rendered_pages_have_no_inline_style(client: TestClient) -> None:
@@ -1802,7 +1732,7 @@ def test_sort_epss_orders_rows_highest_first_none_last() -> None:
     order = [body.index(name) for name in ("pkg-high", "pkg-low", "pkg-none")]
     assert order == sorted(order)
     assert re.search(
-        r'<th scope="col" aria-sort="descending"><a class="sort" href="/\?sort=epss',
+        r'<th scope="col" aria-sort="descending"><a id="sort-epss"',
         body,
     )
 
@@ -1890,9 +1820,8 @@ def test_applying_filters_keeps_sort_and_direction() -> None:
 def test_every_sort_key_has_a_header_link() -> None:
     body = _page(make_alert())
     for key in ("severity", "repo", "package", "ecosystem", "age", "epss", "cvss"):
-        assert f'class="sort" href="/?sort={key}' in body or (
-            key == "severity" and 'class="sort" href="/?dir=asc"' in body
-        )
+        href = "/?dir=asc" if key == "severity" else f"/?sort={key}"
+        assert f'<a id="sort-{key}" class="swap sort" href="{href}' in body
 
 
 def _dep_client() -> TestClient:
@@ -2027,8 +1956,8 @@ def test_hiding_everything_shows_clear_filters(query: str, alert: Alert) -> None
 
 def test_dependency_filters_survive_severity_chip_and_sort_links() -> None:
     body = _dep_client().get("/?dev=0&transitive=0").text
-    assert re.search(r'class="chip" href="/\?[^"]*dev=0', body)
-    assert re.search(r'class="sort" href="/\?[^"]*transitive=0', body)
+    assert re.search(r'class="chip swap" href="/\?[^"]*dev=0', body)
+    assert re.search(r'class="swap sort" href="/\?[^"]*transitive=0', body)
 
 
 async def test_unhandled_error_is_not_reraised_to_the_server(
@@ -2336,7 +2265,7 @@ def test_index_live_region_wraps_everything_filters_change(client: TestClient) -
     live = body[start : body.index("</main>")]
     markers = (
         'class="filters"',
-        'class="chips"',
+        'class="severities"',
         'id="chart-data"',
         "<table",
         'id="chart-severity"',
@@ -2346,8 +2275,6 @@ def test_index_live_region_wraps_everything_filters_change(client: TestClient) -
     assert 'aria-label="View"' in live
     grouped = client.get("/?group=package").text
     assert 'class="group-alerts"' in grouped[grouped.index('id="live"') :]
-    # Tiles and the header do not change with filters, so they stay outside.
-    assert 'class="tiles"' not in live
 
 
 def test_view_switch_keeps_the_chart_section_identical(client: TestClient) -> None:
@@ -2650,9 +2577,9 @@ def test_package_view_replaces_the_sortable_list() -> None:
     client = _action_client()
     grouped, flat = client.get("/?group=package").text, client.get("/").text
     assert grouped.count('<details class="group-alerts">') == 2
-    assert 'class="sort"' not in grouped
+    assert 'class="swap sort"' not in grouped
     assert "group-alerts" not in flat
-    assert 'class="sort"' in flat
+    assert 'class="swap sort"' in flat
 
 
 def test_package_view_row_sums_up_the_package() -> None:
@@ -2703,7 +2630,7 @@ def test_package_view_escapes_github_text() -> None:
 def test_package_view_without_matches_clears_to_the_package_view() -> None:
     body = _action_client().get("/?group=package&action=merge").text
     assert "No alerts match these filters." in body
-    assert '<a href="/?group=package">Clear filters</a>' in body
+    assert 'href="/?group=package">Clear filters</a>' in body
 
 
 def test_grouping_alone_is_not_a_filter() -> None:
@@ -2846,7 +2773,7 @@ SAME_ORIGIN = {"Origin": BASE_URL}
 def test_page_counts_and_tags_what_changed() -> None:
     client, _ = _changed_client()
     body = client.get("/").text
-    assert "2 new, 1 gone since 1 Dec" in body
+    assert "2 new, 1 closed since 1 Dec" in body
     assert body.count('<span class="tag tag-new">new</span>') == 2
     grouped = client.get("/?group=package").text
     assert grouped.count('<span class="tag tag-new">2 new</span>') == 1
@@ -2860,10 +2787,6 @@ def test_new_filter_shows_only_new_alerts_and_keeps_other_filters() -> None:
     assert "kept-pkg" not in client.get("/?new=1").text
     assert '<input type="hidden" name="new" value="1">' in body
     assert "This chart ignores these filters: new." in body
-    chip = re.search(r'<a class="chip" href="([^"]*)"([^>]*)>New 2</a>', body)
-    assert chip
-    assert chip[1] == "/?severity=low"  # a second click turns it off
-    assert "aria-current" in chip[2]
 
 
 def test_mark_as_seen_clears_the_changes_and_returns_to_the_same_view() -> None:
@@ -2885,7 +2808,7 @@ def test_mark_as_seen_ignores_data_the_user_has_not_looked_at() -> None:
     cache = cast("FastAPI", client.app).state.cache
     cache._snapshot = newer
     client.post(action, headers=SAME_ORIGIN, follow_redirects=False)
-    assert "2 new, 1 gone" in client.get("/").text
+    assert "2 new, 1 closed" in client.get("/").text
 
 
 def test_mark_as_seen_needs_the_same_origin() -> None:
@@ -2893,7 +2816,7 @@ def test_mark_as_seen_needs_the_same_origin() -> None:
     action = _seen_action(client.get("/").text)
     for headers in ({}, {"Origin": "http://evil.example"}):
         assert client.post(action, headers=headers).status_code == 403
-    assert "2 new, 1 gone" in client.get("/").text
+    assert "2 new, 1 closed" in client.get("/").text
 
 
 def test_mark_as_seen_before_any_data_goes_to_the_page(client: TestClient) -> None:

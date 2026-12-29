@@ -35,7 +35,9 @@ from dependaboard.cache import (
 from dependaboard.fix_command import fix_command, fix_note, fix_version
 from dependaboard.github import Fetcher, FetchError, Progress
 from dependaboard.models import (
+    Alert,
     RepoStatus,
+    Severity,
     Snapshot,
     safe_repo_settings_url,
     safe_repo_url,
@@ -53,10 +55,10 @@ from dependaboard.view import (
     action_href,
     action_label,
     action_phrase,
-    affected_repo_count,
     age_days,
     alerts_off_warning,
     bar_cells,
+    bar_shares,
     chart_data,
     checks_view,
     clear_href,
@@ -64,10 +66,10 @@ from dependaboard.view import (
     coverage,
     dev_sections,
     filter_alerts,
-    filter_by_action,
-    filter_by_search,
     fix_unknown_repo_count,
     group_href,
+    is_filtered,
+    matching,
     new_href,
     next_action,
     package_groups,
@@ -112,7 +114,28 @@ _PROBLEM_STATUSES = (
 
 
 # What templates call that depends on no request.
-TEMPLATE_HELPERS: dict[str, Any] = {"counted": counted}
+TEMPLATE_HELPERS: dict[str, Any] = {
+    "action_href": action_href,
+    "action_label": action_label,
+    "action_phrase": action_phrase,
+    "age_days": age_days,
+    "checks_view": checks_view,
+    "clear_href": clear_href,
+    "counted": counted,
+    "dev_sections": dev_sections,
+    "fix_command": fix_command,
+    "fix_note": fix_note,
+    "fix_version": fix_version,
+    "group_href": group_href,
+    "groupings": list(Grouping),
+    "new_href": new_href,
+    "next_action": next_action,
+    "repo_url": safe_repo_url,
+    "settings_url": safe_repo_settings_url,
+    "severity_href": severity_href,
+    "sort_href": sort_href,
+    "sort_keys": list(SortKey),
+}
 
 
 @dataclass(frozen=True)
@@ -177,61 +200,44 @@ def _sbom_context(
     return {"sbom": found}
 
 
-def _index_context(
-    snapshot: Snapshot, request: Request, now: datetime, seen: Seen, tz: tzinfo | None
+def _heading_context(
+    snapshot: Snapshot, params: ViewParams, pool: list[Alert], seen: Seen
 ) -> dict[str, object]:
+    """The total, the severity bar and what changed since the last mark."""
     alerts = snapshot.alerts
-    cov = coverage(snapshot.results)
-    repos, ecosystems = _known_values(snapshot)
-    params = parse_view_params(request.query_params, repos, ecosystems)
-    # Closed alerts lack the data for the other filters, see `trend_ignores`.
-    trend_open = filter_alerts(alerts, params)
-    found = filter_by_search(trend_open, params.search)
-    matching = filter_by_action(found, params.action)
-    if params.new_only:
-        matching = new_alerts(matching, seen)
-    shown = sort_alerts(matching, params.sort, params.desc)
+    counts = severity_counts(matching(pool, replace(params, severity=None)))
+    if params.severity is not Severity.UNKNOWN and not any(
+        a.severity is Severity.UNKNOWN for a in alerts
+    ):
+        del counts[Severity.UNKNOWN]
     return {
-        "alerts": shown,
-        "params": params,
-        "max_search": MAX_SEARCH,
+        "total_open": len(alerts),
+        "severity_counts": counts,
+        "bar_shares": bar_shares(counts),
         "seen_at": seen.at,
-        "new_count": lambda some: len(new_alerts(some, seen)),
         "new_total": len(new_alerts(alerts, seen)),
-        "gone_total": gone_count(snapshot.results, seen),
-        "new_href": new_href,
+        "closed_total": gone_count(snapshot.results, seen),
         "seen_href": seen_href(params, snapshot.fetched_at),
-        "trend_ignores": trend_ignores(params),
-        "repos": repos,
-        "ecosystems": ecosystems,
+    }
+
+
+def _overview_context(
+    snapshot: Snapshot, params: ViewParams, shown: list[Alert], now: datetime
+) -> dict[str, object]:
+    """Charts, coverage and repositories with problems."""
+    cov = coverage(snapshot.results)
+    # Closed alerts lack the data for the other filters, see `trend_ignores`.
+    trend_open = filter_alerts(snapshot.alerts, params)
+    trend_closed = filter_alerts(snapshot.closed, params)
+    return {
+        "total_repos": len(snapshot.results),
         "coverage": cov,
         "bar": bar_cells(cov),
         "alerts_off_warning": alerts_off_warning(snapshot.results),
         "config_missing": config_missing(snapshot.results),
-        "checks_view": checks_view,
-        "settings_url": safe_repo_settings_url,
-        "repo_url": safe_repo_url,
         "problems": [r for r in snapshot.results if r.status in _PROBLEM_STATUSES],
-        "fetched_at": snapshot.fetched_at.astimezone(UTC),
-        "now": now,
-        "when": partial(when, now=now, tz=tz),
-        "charts": chart_data(
-            shown, now, filter_alerts(snapshot.closed, params), trend_open
-        ),
-        "action_counts": action_counts(alerts),
-        "action_href": action_href,
-        "dev_sections": dev_sections,
-        "fix_command": fix_command,
-        "fix_note": fix_note,
-        "fix_version": fix_version,
-        "action_label": action_label,
-        "action_phrase": action_phrase,
-        "next_action": next_action,
-        "groups": package_groups(shown) if params.group is Grouping.PACKAGE else [],
-        "group_href": group_href,
-        "groupings": list(Grouping),
-        "clear_href": clear_href,
-        "rate_limit_banner": rate_limit_banner(snapshot.rate_limits, now),
+        "charts": chart_data(shown, now, trend_closed, trend_open),
+        "trend_ignores": trend_ignores(params),
         "closed_unavailable": sum(
             1
             for r in snapshot.results
@@ -239,28 +245,39 @@ def _index_context(
             and not r.closed_ok
             and (params.repo is None or r.repo == params.repo)
         ),
-        "age_days": age_days,
-        "total_repos": len(snapshot.results),
-        "overall_counts": severity_counts(alerts),
-        "total_open": len(alerts),
-        "affected_repos": affected_repo_count(alerts),
-        "fix_unknown_repos": fix_unknown_repo_count(alerts),
-        "severity_href": severity_href,
-        "sort_href": sort_href,
-        "sort_keys": list(SortKey),
-        "filtered": any(
-            (
-                params.severity,
-                params.repo,
-                params.ecosystem,
-                params.action,
-                params.search,
-                params.new_only,
-                not params.show_dev,
-                not params.show_transitive,
-            )
-        ),
     }
+
+
+def _index_context(
+    snapshot: Snapshot, request: Request, now: datetime, seen: Seen, tz: tzinfo | None
+) -> dict[str, object]:
+    alerts = snapshot.alerts
+    repos, ecosystems = _known_values(snapshot)
+    params = parse_view_params(request.query_params, repos, ecosystems)
+    # Numbers beside a filter count what the other filters leave over.
+    pool = new_alerts(alerts, seen) if params.new_only else alerts
+    shown = sort_alerts(matching(pool, params), params.sort, params.desc)
+    page = {
+        "alerts": shown,
+        "params": params,
+        "max_search": MAX_SEARCH,
+        "new_count": lambda some: len(new_alerts(some, seen)),
+        "repos": repos,
+        "ecosystems": ecosystems,
+        "fetched_at": snapshot.fetched_at.astimezone(UTC),
+        "now": now,
+        "when": partial(when, now=now, tz=tz),
+        "action_counts": action_counts(alerts),
+        "groups": package_groups(shown) if params.group is Grouping.PACKAGE else [],
+        "rate_limit_banner": rate_limit_banner(snapshot.rate_limits, now),
+        "fix_unknown_repos": fix_unknown_repo_count(alerts),
+        "filtered": is_filtered(params),
+    }
+    return (
+        page
+        | _heading_context(snapshot, params, pool, seen)
+        | _overview_context(snapshot, params, shown, now)
+    )
 
 
 def _log_request(request: Request, status: int, start: float) -> None:
