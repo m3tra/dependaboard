@@ -1,6 +1,7 @@
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
+from itertools import pairwise
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlsplit
 
@@ -19,6 +20,7 @@ from dependaboard.models import (
 )
 from dependaboard.view import (
     MAX_SEARCH,
+    REPO_BAR_WIDTH,
     TREND_DAYS,
     TREND_RANGES,
     Grouping,
@@ -612,8 +614,8 @@ def test_repo_bars_split_by_severity():
         mk("o/a", Severity.HIGH, T0),
     ]
     assert repo_bars(alerts, None) == [
-        RepoBar("o/a", 3, ((Severity.CRITICAL, 0, 31), (Severity.HIGH, 31, 61))),
-        RepoBar("o/b", 1, ((Severity.LOW, 0, 31),)),
+        RepoBar("o/a", 3, ((Severity.CRITICAL, 0, 27), (Severity.HIGH, 29, 53))),
+        RepoBar("o/b", 1, ((Severity.LOW, 0, 27),)),
     ]
 
 
@@ -626,6 +628,18 @@ def test_a_single_alert_beside_many_still_has_a_bar():
     many = [mk("o/a", Severity.LOW, T0) for _ in range(300)]
     bars = repo_bars([*many, mk("o/b", Severity.LOW, T0)], None)
     assert bars[1].parts == ((Severity.LOW, 0, 1),)
+
+
+@pytest.mark.parametrize("most", Severity)
+def test_repo_bar_parts_keep_a_gap_and_fit(most):
+    others = [mk("o/a", severity, T0) for severity in Severity if severity != most]
+    many = [mk("o/a", most, T0) for _ in range(300)]
+    parts = repo_bars([*many, *others], None)[0].parts
+    assert len(parts) == len(Severity)
+    for (_, x, width), (_, following, _) in pairwise(parts):
+        assert following - (x + width) == 2
+    _, x, width = parts[-1]
+    assert x + width <= REPO_BAR_WIDTH
 
 
 def test_selected_repo_has_a_bar_without_alerts():

@@ -86,7 +86,7 @@
 {%- endmacro %}
 {% macro severity_cell(a, epss) %}
 <td class="c-sev">
-  <span class="badge sev-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span>
+  <span class="badge fill-{{ a.severity.value }}">{{ a.severity.value|capitalize }}</span>
   <p class="sub">CVSS {{ "%.1f"|format(a.cvss) if a.cvss is not none else "—" }}</p>
   <p class="narrow{% if likely(epss) %} likely{% endif %}">Odds {{ odds(epss) }}</p>
 </td>

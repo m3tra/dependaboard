@@ -29,6 +29,9 @@ _DEV_SCOPE = "development"
 _TRANSITIVE = "transitive"
 BAR_SHARES = 20
 REPO_BAR_WIDTH = 92
+_BAR_GAP = 2
+# Leaves room for the gaps and for tiny parts, which are drawn at least 1 wide.
+_BAR_ROOM = REPO_BAR_WIDTH - (_BAR_GAP + 1) * (len(Severity) - 1)
 _UNKNOWN_STATUSES = frozenset(
     {RepoStatus.FORBIDDEN, RepoStatus.ERROR, RepoStatus.RATE_LIMITED}
 )
@@ -583,9 +586,9 @@ def _bar_parts(
     parts, x = [], 0
     for severity, count in counts.items():
         if count:
-            width = max(1, round(REPO_BAR_WIDTH * count / largest))
+            width = max(1, round(_BAR_ROOM * count / largest))
             parts.append((severity, x, width))
-            x += width
+            x += width + _BAR_GAP
     return tuple(parts)
 
 

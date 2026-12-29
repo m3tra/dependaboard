@@ -95,6 +95,13 @@ def test_aa_contrast(scheme, fg, bg):
     assert contrast(t[fg], t[bg]) >= 4.5
 
 
+@pytest.mark.parametrize("scheme", [dark, light])
+def test_high_and_medium_differ_in_brightness(scheme):
+    # Their hues are neighbours, so hue alone does not tell them apart.
+    t = scheme()
+    assert contrast(t["--sev-high"], t["--sev-medium"]) >= 1.5
+
+
 def test_contrast_helper_known_values():
     assert contrast("#000000", "#ffffff") == pytest.approx(21.0)
     assert contrast("#777777", "#ffffff") == pytest.approx(4.48, abs=0.01)
@@ -123,7 +130,7 @@ def css_classes() -> set[str]:
 
 
 # Class names the templates complete with a severity or a number.
-BUILT = ("share-", "fill-", "sev-")
+BUILT = ("share-", "fill-")
 
 
 def test_every_styled_class_is_used():
@@ -154,13 +161,6 @@ def mix(fg: str, bg: str, pct: int) -> str:
     return "#" + "".join(f"{p:02x}" for p in parts)
 
 
-def tint_pct(sev: str) -> int:
-    pattern = rf"color-mix\(in srgb, var\(--sev-{sev}\) (\d+)%"
-    found = {int(p) for p in re.findall(pattern, CSS)}
-    assert len(found) == 1, f"expected one tint percentage for {sev}"
-    return found.pop()
-
-
 @pytest.mark.parametrize("scheme", [dark, light])
 def test_selected_repository_text_on_its_tint(scheme):
     t = scheme()
@@ -174,13 +174,15 @@ def test_cards_never_pull_each_other_apart() -> None:
     assert "span 4" in _rule(".work")
 
 
-@pytest.mark.parametrize("scheme", [dark, light])
-def test_high_badge_text_on_its_tint(scheme):
-    t = scheme()
-    for surface in ("--panel", "--bg"):
-        tint = mix(t["--sev-high"], t[surface], tint_pct("high"))
-        # AA is 4.5; keep a small margin so a palette tweak cannot sit on the line.
-        assert contrast(t["--sev-high"], tint) >= 4.55, surface
+def test_severity_badges_share_one_style() -> None:
+    # The colour comes from the same fill classes as the severity bar.
+    assert 'class="badge fill-{{ a.severity.value }}"' in TEMPLATE
+    assert "color: var(--on-sev)" in _rule(".badge")
+    assert not re.search(r"\.sev-", CSS)
+
+
+def test_package_name_lines_up_with_the_other_cells() -> None:
+    assert "line-height: 24px" in _rule(".list summary .name")
 
 
 def _rule(selector_block: str) -> str:

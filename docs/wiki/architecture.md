@@ -97,7 +97,7 @@ The table comes first; three cards stand beside it, or below it when the page is
 
 - **Watched repositories** (`_watch_context`, `wording.watch_title`): how many repositories have alerts off, with folded lists of those and of repositories without `dependabot.yml`, and the repositories that could not be read, with the reason. Archived repositories are left out of the lists and the counts. Settings links go through `settings_url`.
 - **Open alerts** (`_trend_context`): the trend chart, see below.
-- **By repository** (`_repo_context`, `view.repo_bars`): a filter link per repository with a bar split by severity, drawn as SVG because the CSP allows no inline style. The numbers follow the other filters. The first 15 are shown and the rest are folded; the selected repository always stays in sight. Watched repositories without alerts are listed below.
+- **By repository** (`_repo_context`, `view.repo_bars`): a filter link per repository with a bar split by severity, a small gap between the parts, drawn as SVG because the CSP allows no inline style. The numbers follow the other filters. The first 15 are shown and the rest are folded; the selected repository always stays in sight. Watched repositories without alerts are listed below.
 
 Without matches the page shows an empty state with a "Clear filters" link. Every repository name in the table and lists links to the repository (`repo_url`); a malformed name stays plain text. `repo_names` leaves the owner out when all repositories have the same one.
 
@@ -113,7 +113,7 @@ The "Open alerts" chart (`chart-trend`) has two layers: critical and high, drawn
 
 When `Snapshot.rate_limits` is not empty, `index.html` shows a `rate-limit-banner` (`panel-warn`, `role="alert"`) at the top, built by `view.rate_limit_banner`: which parts are affected (repo alerts, fix status, closed-alert history), the latest reset as local time plus "in about N min" when known, and "Click Refresh after that." Without a known reset it says "Click Refresh in a few minutes."; once the reset time has passed (the snapshot stays cached) it says "The limit should have reset by now. Click Refresh." It reflects the last fetch only, and is a plain labelled section, not a live region.
 
-`style.css` defines colour tokens on `:root` (dark) and in `prefers-color-scheme: light`. `charts.js` reads them with `getComputedStyle` on load; `.chart-box` fixes the height and the chart uses `maintainAspectRatio: false`.
+`style.css` defines colour tokens on `:root` (dark) and in `prefers-color-scheme: light`. High and medium differ in brightness as well as hue, at least 1.5:1 (`tests/test_style.py`). `charts.js` reads them with `getComputedStyle` on load; `.chart-box` fixes the height and the chart uses `maintainAspectRatio: false`.
 
 ## Fetch flow
 

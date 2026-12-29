@@ -793,7 +793,7 @@ def test_repo_card() -> None:
     assert first.text() == "r01 20 alerts"
     assert first.attrs["href"] == "/?repo=me%2Fr01"
     (part,) = first.all("rect")
-    assert (part.classes, part.attrs["width"]) == (["fill-high"], "92")
+    assert (part.classes, part.attrs["width"]) == (["fill-high"], "80")
 
 
 def test_selected_repo_stays_in_sight() -> None:
