@@ -444,16 +444,13 @@ button:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
-  padding: 12px 0 10px;
+  padding: 10px 0;
   font-size: 14px;
 }
 
+/* Its controls wrap together with the count and the view switch. */
 .filters {
-  display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 10px;
+  display: contents;
 }
 
 .filters input[type="search"],
@@ -992,7 +989,7 @@ th[aria-sort="descending"] .sort::after {
 }
 
 /* No room beside the title and the Refresh button: use a row of its own. */
-@media (max-width: 75rem) {
+@media (max-width: 44rem) {
   .site-header .refresh-status {
     order: 1;
     flex-basis: 100%;
@@ -1012,6 +1009,7 @@ th[aria-sort="descending"] .sort::after {
 }
 
 .site-header .refresh-text {
+  line-height: 1.15; /* two lines are no higher than the Refresh button */
   white-space: normal;
 }
 

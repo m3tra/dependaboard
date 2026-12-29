@@ -81,6 +81,12 @@ def test_focus_returns_to_the_control_that_was_used() -> None:
 
 
 @needs_node
+@pytest.mark.parametrize("scenario", ["change", "charts-same"])
+def test_page_stays_where_it_was_scrolled(scenario: str) -> None:
+    assert run(scenario)["scroll"] == [5, 700]
+
+
+@needs_node
 def test_focus_goes_to_the_alerts_when_the_used_link_is_gone() -> None:
     assert run("focus-gone")["focused"] == [["alerts", {"preventScroll": True}]]
 

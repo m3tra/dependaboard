@@ -117,6 +117,8 @@
     }
     const active = document.activeElement;
     const focusId = active && active.id ? active.id : "";
+    const left = window.scrollX;
+    const top = window.scrollY;
     if (sameCharts(parsed)) {
       replaceAroundCharts(current, next, parsed);
     } else {
@@ -135,6 +137,8 @@
     if (again) {
       restoreFocus(again, active, !fromHistory);
     }
+    // The browser anchors its scroll position to what stayed, such as the chart.
+    window.scrollTo(left, top);
   }
 
   function cancelLoad() {

@@ -23,12 +23,13 @@ const newData = part("new-data", scenario === "charts-data" ? "{2}" : "{1}");
 const live = {
   childNodes: [oldCharts, oldData, part("old-table", "")],
   insertBefore: (node, before) => {
+    window.scrollY = 999; // scroll anchoring follows whatever stays in the page
     const at = before === null ? live.childNodes.length : live.childNodes.indexOf(before);
     live.childNodes.splice(at, 0, node);
   },
   removeAttribute: (k) => { delete attrs[k]; },
   setAttribute: (k, v) => { attrs[k] = v; },
-  replaceWith: (n) => { log.swaps += 1; log.swappedHtml = n.html; },
+  replaceWith: (n) => { window.scrollY = 0; log.swaps += 1; log.swappedHtml = n.html; },
 };
 const focused = [];
 const announce = { textContent: "" };
@@ -96,6 +97,9 @@ const window = {
   location: { assign: (u) => log.assigned.push(u) },
   addEventListener: (name, fn) => { listeners[name] = fn; },
   URL,
+  scrollX: 5,
+  scrollY: 700,
+  scrollTo: (x, y) => { window.scrollX = x; window.scrollY = y; },
 };
 function goTo(url) {
   const { href, pathname, search } = new URL(url, "http://127.0.0.1:8000/");
@@ -168,6 +172,7 @@ await settle();
 
 log.busy = attrs["aria-busy"];
 log.focused = focused;
+log.scroll = [window.scrollX, window.scrollY];
 log.announced = announce.textContent;
 log.searchValue = freshSearch.value;
 log.parts = live.childNodes.map((n) => n.name);
