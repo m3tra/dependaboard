@@ -452,11 +452,16 @@ def _is_id(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _installation_ids(found: list[object]) -> list[int]:
-    """Installations that work: a suspended one lists no repositories."""
-    entries = [_as_dict(entry) for entry in found]
-    numbers = [e.get("id") for e in entries if e.get("suspended_at") is None]
-    return [number for number in numbers if _is_id(number)]
+def _installation_ids(found: list[object], account: str) -> list[int]:
+    """Installations worth asking: not suspended, nor on another account."""
+    numbers: list[int] = []
+    for entry in map(_as_dict, found):
+        number = entry.get("id")
+        login = _as_dict(entry.get("account")).get("login")
+        other = isinstance(login, str) and login.casefold() != account.casefold()
+        if _is_id(number) and not other and entry.get("suspended_at") is None:
+            numbers.append(number)
+    return numbers
 
 
 def _limit_source(method: str, closed: bool) -> RateLimitSource:
@@ -665,7 +670,7 @@ class GitHubClient:
         """The repos `account` owns and chose when installing the GitHub App."""
         raw: list[object] = []
         found = await self._get_paginated("/user/installations", {}, "installations")
-        for number in _installation_ids(found):
+        for number in _installation_ids(found, account):
             path = f"/user/installations/{number}/repositories"
             raw += await self._get_paginated(path, {}, "repositories")
         parsed = [repo for repo in map(parse_repo, raw) if repo is not None]

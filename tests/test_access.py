@@ -136,11 +136,33 @@ async def test_another_process_renewed_first(store: LoginStore) -> None:
 
 async def test_refused_key_ends_the_sign_in(store: LoginStore) -> None:
     store.save(OLD)
-    access = make(store, FakeLogin(bad_key()))
-    with pytest.raises(SetupNeeded) as ended:
-        await access.token()
-    assert ended.value.setup is Setup.ENDED
-    assert store.load() is None
+    github = FakeLogin(bad_key())
+    access = make(store, github)
+    for _ in range(2):  # said again on a reload, without asking GitHub again
+        with pytest.raises(SetupNeeded) as ended:
+            await access.token()
+        assert ended.value.setup is Setup.ENDED
+    assert github.used == ["ref_1"]
+    store.save(OTHER)
+    assert await access.token() == "acc_9"
+
+
+async def test_slow_renewal_in_another_process_wins_in_the_end(
+    store: LoginStore,
+) -> None:
+    """The loser cannot tell a slow winner from a revoked sign-in."""
+    store.save(OLD)
+    winner = FakeLogin()
+    winner.go.clear()
+    slow = asyncio.create_task(make(store, winner).token())
+    await asyncio.sleep(0)
+    loser = make(LoginStore(store.path), FakeLogin(bad_key()))
+    with pytest.raises(SetupNeeded):
+        await loser.token()
+    winner.go.set()
+    assert await slow == "acc_2"
+    assert store.load() == RENEWED
+    assert await loser.token() == "acc_2"
 
 
 @pytest.mark.parametrize(
@@ -219,7 +241,6 @@ async def test_revoked_access_ends_the_sign_in(store: LoginStore) -> None:
     with pytest.raises(SetupNeeded) as ended:
         await access.token()
     assert ended.value.setup is Setup.ENDED
-    assert store.load() is None
 
 
 async def test_key_stays_the_same_after_a_renewal(store: LoginStore) -> None:

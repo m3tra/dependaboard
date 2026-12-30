@@ -493,15 +493,7 @@ def _failure_page(
     )
 
 
-# What the start page says about the sign-in before.
-_NOTICES = frozenset(
-    {
-        LoginState.EXPIRED,
-        LoginState.DENIED,
-        LoginState.FAILED,
-        LoginState.SIGNED_OUT,
-    }
-)
+_FAILED_TRIES = (LoginState.EXPIRED, LoginState.DENIED, LoginState.FAILED)
 
 
 def _setup_page(
@@ -516,10 +508,12 @@ def _setup_page(
         context["view"] = "choose"
     elif login.state is LoginState.WAITING:
         context |= {"view": "code", "user_code": login.user_code}
+    elif login.state in _FAILED_TRIES:
+        context["notice"] = login.state.value
     elif setup is Setup.ENDED:
         context["notice"] = "ended"
-    elif login.state in _NOTICES:
-        context["notice"] = login.state.value
+    elif login.state is LoginState.SIGNED_OUT:
+        context["notice"] = "signed_out"
     return templates.TemplateResponse(request, "signin.html", context)
 
 

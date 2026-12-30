@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
@@ -19,8 +20,8 @@ from dependaboard.seen import Seen, mark_seen
 
 # Raise when the saved data changes shape, so older files are ignored.
 _FORMAT = 6
-_REPLACE_RETRIES = 2
-_REPLACE_WAIT_SECONDS = 0.05
+_BUSY_RETRIES = 2
+_BUSY_WAIT_SECONDS = 0.05
 log = logging.getLogger(__name__)
 
 
@@ -100,24 +101,29 @@ def _write(path: Path, data: bytes) -> bool:
     return True
 
 
-def _replace(path: Path, data: bytes, retries: int = _REPLACE_RETRIES) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Temporary files are created with owner-only permissions.
-    with tempfile.NamedTemporaryFile(
-        dir=path.parent, prefix=path.name, delete=False
-    ) as file:
-        temp = Path(file.name)
-        file.write(data)
+def _when_free[T](action: Callable[[], T], retries: int = _BUSY_RETRIES) -> T:
+    """Windows refuses while another process reads or replaces a file: a moment."""
+    for _ in range(retries):
+        with contextlib.suppress(PermissionError):
+            return action()
+        time.sleep(_BUSY_WAIT_SECONDS)
+    return action()
+
+
+def _replace(path: Path, data: bytes, retries: int = _BUSY_RETRIES) -> None:
+    temp: Path | None = None
     try:
-        for _ in range(retries):
-            # Windows refuses while another process reads the file: a moment.
-            with contextlib.suppress(PermissionError):
-                temp.replace(path)
-                return
-            time.sleep(_REPLACE_WAIT_SECONDS)
-        temp.replace(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Temporary files are created with owner-only permissions.
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=path.name, delete=False
+        ) as file:
+            temp = Path(file.name)
+            file.write(data)
+        _when_free(partial(temp.replace, path), retries)
     except OSError:
-        _discard(temp)
+        if temp is not None:
+            _discard(temp)
         raise
 
 
@@ -216,7 +222,7 @@ class LoginStore:
         if self.path is None:
             return None
         try:
-            login = _LOGIN_ADAPTER.validate_json(self.path.read_bytes())
+            login = _LOGIN_ADAPTER.validate_json(_when_free(self.path.read_bytes))
         except FileNotFoundError:
             return None
         except (OSError, ValidationError):

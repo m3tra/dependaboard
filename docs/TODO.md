@@ -12,6 +12,8 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 - The `requirements.txt` command does nothing for some ranges: `pur` 7.4.0 moves `==2.32.3` and `>=2.31`, but leaves `~=2.31.0`, `<=2.31` and `>=2.31,<2.32.4` alone, while ADR 0023 says it leaves all ranges alone. `Alert.installed` now holds the range, so the command can be hidden there.
 
 ## Sign-in
+- A damaged `login.json` shows the normal sign-in page; only the log says that it could not be read.
+- If the network drops between the confirmed code and `GET /user`, the user has to enter a new code.
 - Check with a private repository that has an open Dependabot pull request that its state (Checks and Commit statuses) can be read with a sign-in.
 - Publish on PyPI, so people can start it with `uvx dependaboard`. Needs a license first.
 - Keep the sign-in in the system's keychain where there is one.

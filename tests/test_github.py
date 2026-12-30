@@ -1543,6 +1543,15 @@ async def test_repos_of_other_owners_are_left_out():
 
 
 @respx.mock
+async def test_installation_of_an_organization_is_not_asked_for():
+    """One that refuses, for example until a SAML login, must not end the page."""
+    organization = {"id": 1, "account": {"login": "acme"}}
+    mine = install(2, repo_json(name="a"), account={"login": "me"})
+    installs(organization, mine)
+    assert await installed() == ["me/a"]
+
+
+@respx.mock
 async def test_installed_repos_follow_the_flags():
     installs(
         install(

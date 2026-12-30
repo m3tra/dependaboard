@@ -204,7 +204,7 @@ class SnapshotCache:
             self._failure = err
             if isinstance(err, SetupNeeded):
                 self._snapshot = self._loaded_at = None
-                self._loaded_for = self._owner()  # ending a sign-in changes it
+                self._loaded_for = self._owner()  # may have changed with it
                 if self._store is not None:
                     self._store.delete()
             raise

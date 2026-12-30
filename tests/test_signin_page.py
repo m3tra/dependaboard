@@ -203,6 +203,17 @@ async def test_ended_sign_in_says_so(tmp_path: Path) -> None:
     assert root.one(".notice").text().startswith("Your sign-in has ended.")
 
 
+async def test_failed_new_try_is_told_before_the_ended_sign_in(tmp_path: Path) -> None:
+    site = Site(tmp_path, SetupNeeded(Setup.ENDED), login=LOGIN)
+    site.flow.state = LoginState.DENIED
+    async with await _async_client(site.app) as client:
+        root = await get(client)
+        site.flow.state = LoginState.SIGNED_OUT  # an older sign-out
+        again = await get(client)
+    assert root.one(".notice").text().startswith("You declined on GitHub.")
+    assert again.one(".notice").text().startswith("Your sign-in has ended.")
+
+
 async def test_choose_repositories(tmp_path: Path) -> None:
     site = Site(tmp_path, SetupNeeded(Setup.CHOOSE_REPOS), login=LOGIN)
     async with await _async_client(site.app) as client:

@@ -397,3 +397,42 @@ def test_saved_alerts_survive_a_renewal_but_not_another_account(path: Path) -> N
     assert store.load() == full_snapshot()
     login[0] = replace(LOGIN, account_id=8)
     assert store.load() is None  # the key is read each time
+
+
+def test_failed_write_leaves_no_file_with_keys(tmp_path: Path, monkeypatch) -> None:
+    class FullDisk:
+        def __init__(self, dir: Path, prefix: str, delete: bool) -> None:
+            assert delete is False
+            self.name = str(dir / f"{prefix}tmp")
+            Path(self.name).write_text("part of a key", encoding="utf-8")
+
+        def __enter__(self) -> "FullDisk":
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            """Nothing to close."""
+
+        def write(self, _data: bytes) -> int:
+            raise OSError
+
+    monkeypatch.setattr("dependaboard.store.tempfile.NamedTemporaryFile", FullDisk)
+    assert LoginStore(tmp_path / "login.json").save(LOGIN) is False
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_login_file_being_replaced_is_read_a_moment_later(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    """Windows refuses to open a file while another process replaces it."""
+    path, real, reads = tmp_path / "login.json", Path.read_bytes, []
+    LoginStore(path).save(LOGIN)
+
+    def busy_once(self: Path) -> bytes:
+        reads.append(self)
+        if len(reads) == 1:
+            raise PermissionError
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", busy_once)
+    assert LoginStore(path).load() == LOGIN
+    assert caplog.records == []

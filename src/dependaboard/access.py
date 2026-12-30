@@ -47,7 +47,8 @@ class LoginAccess:
 
     The file is read every time: another dependaboard process may have signed in,
     signed out or renewed. A renewal key works once, so whoever comes second is
-    refused and must look for the first one's keys.
+    refused and must look for the first one's keys. It never deletes the file: it
+    cannot tell a slow first one from access revoked on GitHub.
     """
 
     def __init__(
@@ -64,6 +65,7 @@ class LoginAccess:
         self._on_secret = on_secret
         self._retry_wait = retry_wait
         self._rejected: str | None = None
+        self._refused_key: str | None = None
         self._renewal: asyncio.Task[Login] | None = None
 
     @property
@@ -97,6 +99,8 @@ class LoginAccess:
             raise SetupNeeded(Setup.SIGN_IN)
         self._on_secret(login.access_token)
         self._on_secret(login.refresh_token)
+        if login.refresh_token == self._refused_key:
+            raise SetupNeeded(Setup.ENDED)
         return login
 
     def _is_good(self, login: Login) -> bool:
@@ -139,10 +143,10 @@ class LoginAccess:
 
     async def _after_refusal(self, old: Login) -> Login:
         """Another process may have used the key first and be saving the new one."""
+        self._refused_key = old.refresh_token
         await asyncio.sleep(self._retry_wait)
-        login = self._login()
-        if login.refresh_token != old.refresh_token:
-            return login
-        self._store.delete()
-        log.warning("GitHub ended the sign-in")
-        raise SetupNeeded(Setup.ENDED)
+        try:
+            return self._login()
+        except SetupNeeded:
+            log.warning("GitHub refused to renew the sign-in")
+            raise
