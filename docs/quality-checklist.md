@@ -48,4 +48,5 @@ Items marked **[ruff]** are enforced automatically by ruff in pre-commit. The re
 
 ## Tests
 - [ ] Every test asserts observable behavior. No test passes simply because nothing raised, unless "doesn't raise" is the behavior under test, and then it says so in its name.
+- [ ] Changes to templates, CSS, JavaScript, the sign-in or `cli.py` pass `uv run pytest tests/e2e`.
 - [ ] No skipped or xfail tests without a reason. No sleeps. Tests are deterministic (inject time).

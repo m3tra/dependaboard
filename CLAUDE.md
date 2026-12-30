@@ -12,13 +12,14 @@ uv run pre-commit install
 uv run pytest tests/test_view.py                 # one file while iterating
 uv run pytest tests/test_view.py::test_name      # one test
 uv run pytest --cov                              # full gate: branch coverage, fails under 80%
+uv run pytest tests/e2e                          # browser tests; skipped by the runs above
 uv run ruff check --fix && uv run ruff format
 uv run ty check
 uv run dependaboard --no-browser                 # sign in on the page, or set GITHUB_TOKEN
 zizmor .github --persona auditor                 # workflow lint; must stay clean
 ```
 
-CI (`.github/workflows/ci.yml`) runs ruff, ty and `pytest --cov`; `zizmor.yml` runs on `.github/` changes. Actions are pinned to commit SHAs and Dependabot has a 7-day cooldown, both enforced by zizmor.
+CI (`.github/workflows/ci.yml`) runs ruff, ty, `pytest --cov` and the browser tests; `zizmor.yml` runs on `.github/` changes. Actions are pinned to commit SHAs and Dependabot has a 7-day cooldown, both enforced by zizmor.
 
 ## Architecture
 
@@ -42,6 +43,7 @@ Non-obvious rules that span files:
 ## Conventions
 
 - Test-first; tests assert behavior and are mutation-checked, not written to chase coverage. Mock GitHub with `respx`; every GraphQL-touching test needs a GraphQL route, or the broad `except` in `_enrich` silently yields `UNKNOWN`.
+- Browser tests (`tests/e2e/`, ADR 0027) run the real `cli.main` with GitHub faked in `serve.py`; a new GitHub request needs an answer there. Run them after changes to templates, CSS, JS, the sign-in or `cli.py`.
 - `configure_logging` clears root handlers, so tests that need `main()` logs use `capsys`, not `caplog`.
 - Quality bar is [docs/quality-checklist.md](docs/quality-checklist.md): ruff (broad rule set incl. S, TRY, PL, ERA), ty, no `# type: ignore`, imports at file top. Pre-commit runs ruff and ty.
 - Docs describe built behavior only. Change behavior, flags or messages: update the matching wiki page in the same commit. Significant decision: new ADR in `docs/adr/` (supersede, don't rewrite). Deferred work goes in `docs/TODO.md`.

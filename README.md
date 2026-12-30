@@ -93,6 +93,8 @@ Charts use a vendored, hash-pinned Chart.js 4.x (`src/dependaboard/static/vendor
 ```bash
 uv run pre-commit install
 uv run pytest --cov
+uv run playwright install chromium   # once, for the browser tests
+uv run pytest tests/e2e
 ```
 
 More in the [docs index](docs/README.md): architecture, security model, ADRs, glossary and TODO.

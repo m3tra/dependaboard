@@ -7,6 +7,8 @@ uv sync
 uv run pre-commit install
 uv run pytest --cov                 # full run, branch coverage, fails under 80%
 uv run pytest tests/test_view.py    # one file while iterating
+uv run playwright install chromium  # once, and after a Playwright update
+uv run pytest tests/e2e             # browser tests, not part of the runs above
 uv run ruff check --fix && uv run ruff format
 uv run ty check
 ```
@@ -22,6 +24,16 @@ See ADR 0005 and the [quality checklist](../quality-checklist.md). Pre-commit ru
 - `respx` mocks GitHub; `create_app` takes a stub fetcher; `SnapshotCache` and `view` are pure or injectable, so no network is needed.
 - `tests/conftest.py` restores logger levels between tests (uses `setLevel` so the logger cache is cleared).
 - Work test-first (TDD). Tests assert behavior, not just coverage.
+
+## Browser tests
+
+`tests/e2e/` runs the real program and uses it in Chromium: sign-in, restart, sign-out, filter and sort, refresh, phone width and accessibility (ADR 0027). A plain `uv run pytest` skips the folder (`norecursedirs`); CI runs it in its own job. Run it after changes to templates, CSS, JavaScript, the sign-in or `cli.py`.
+
+- `serve.py` fakes GitHub with `respx` inside the program's own process, then calls `cli.main`. A new request to GitHub needs an answer there: without one the log says `not mocked: METHOD path` and the test fails.
+- `start` runs the program with an empty home folder and working folder, so neither your sign-in nor your `.env` is used. A second call in the same test keeps the home folder, like a restart.
+- `open_page` opens the page. The test fails on any console or script error (a CSP violation is one), an answer of 400 or higher, a failed request, or a request to another address.
+- Wait for something on the page, never for a time.
+- To watch a test: `uv run pytest tests/e2e -k refresh --headed --slowmo 500`. When CI fails, download `e2e-results` and open a trace with `uv run playwright show-trace <file>`.
 
 ## Ecosystem logos
 

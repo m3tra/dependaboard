@@ -18,6 +18,8 @@ wheels/
 .playwright-mcp/
 .coverage
 htmlcov/
+e2e-results/
+test-results/
 .superpowers/
 
 .vscode/
