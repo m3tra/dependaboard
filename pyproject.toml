@@ -3,6 +3,8 @@ name = "dependaboard"
 version = "0.1.0"
 description = "Local read-only dashboard for Dependabot alerts across your GitHub repos"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY.md"]
 authors = [
     { name = "m3tra", email = "m3tra1337@gmail.com" }
 ]

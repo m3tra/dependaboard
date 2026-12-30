@@ -85,7 +85,8 @@ Charts use a vendored, hash-pinned Chart.js 4.x (`src/dependaboard/static/vendor
 1. Download the new `chart.umd.min.js` (or `.umd.js`, whichever the current file is) from the Chart.js release and replace the vendored file.
 2. Update `src/dependaboard/static/vendor/CHARTJS_VERSION` (line 1 version, line 2 `sha512-` SRI hash).
 3. Update `CHARTJS_SHA256` in `tests/test_charts.py`.
-4. Run `uv run pytest tests/test_charts.py`.
+4. Update the versions and copyright lines in `THIRD_PARTY.md`.
+5. Run `uv run pytest tests/test_charts.py`.
 
 ## Development
 
@@ -95,3 +96,7 @@ uv run pytest --cov
 ```
 
 More in the [docs index](docs/README.md): architecture, security model, ADRs, glossary and TODO.
+
+## License
+
+[MIT](LICENSE). Bundled work by others: [THIRD_PARTY.md](THIRD_PARTY.md).

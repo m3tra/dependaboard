@@ -15,7 +15,7 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 - A damaged `login.json` shows the normal sign-in page; only the log says that it could not be read.
 - If the network drops between the confirmed code and `GET /user`, the user has to enter a new code.
 - Check with a private repository that has an open Dependabot pull request that its state (Checks and Commit statuses) can be read with a sign-in.
-- Publish on PyPI, so people can start it with `uvx dependaboard`. Needs a license first.
+- Publish on PyPI, so people can start it with `uvx dependaboard`. Check the licenses of the dependencies in CI then (`pip-licenses`).
 - Keep the sign-in in the system's keychain where there is one.
 
 ## Misc
