@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+from dependaboard.github import FetchError
 from dependaboard.sbom import RepoSbom
 from dependaboard.sbom_fetch import SbomFetcher
 from dependaboard.store import SbomStore
@@ -71,6 +72,8 @@ class SbomCache:
         log.info("Loading SBOMs for %d repos", len(repos))
         try:
             await self._fetcher(repos, self._keep)
+        except FetchError as err:
+            log.warning("SBOMs not loaded: %s", err.message)
         except Exception:
             log.exception("Loading SBOMs crashed")
         finally:

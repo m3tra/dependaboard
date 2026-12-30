@@ -11,6 +11,7 @@ from typing import Protocol
 
 import uvicorn
 
+from dependaboard.access import FixedAccess
 from dependaboard.app import LOCAL_IP, Settings, create_app
 from dependaboard.auth import AuthError, resolve_token
 from dependaboard.cache import SnapshotCache
@@ -174,16 +175,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     redactor.add_secret(token)
 
     progress = Progress()
-    fetcher = make_fetcher(token, args.include_forks, args.include_archived, progress)
-    store = make_store(token, args.include_forks, args.include_archived)
+    access = FixedAccess(token)
+    fetcher = make_fetcher(access, args.include_forks, args.include_archived, progress)
+    store = make_store(access.key, args.include_forks, args.include_archived)
     try:
         if args.command == COMMAND_MCP:
             _run_mcp(fetcher, progress, store)
         else:
             sbom_store = make_sbom_store(
-                token, args.include_forks, args.include_archived
+                access.key, args.include_forks, args.include_archived
             )
-            sboms = SbomCache(make_sbom_fetcher(token), sbom_store)
+            sboms = SbomCache(make_sbom_fetcher(access), sbom_store)
             _run_web(args, fetcher, progress, store, sboms)
     except KeyboardInterrupt:
         # After a clean shutdown uvicorn re-raises the Ctrl+C that triggered it.

@@ -7,7 +7,9 @@ import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from http import HTTPStatus
+from typing import Protocol
 from urllib.parse import urlparse
 
 import httpx
@@ -80,6 +82,47 @@ class FetchError(Exception):
         super().__init__(message)
         self.status = status
         self.message = message
+
+
+class TokenRejected(FetchError):
+    """GitHub answered 401."""
+
+
+class Setup(StrEnum):
+    """What the user has to do before there can be alerts."""
+
+    SIGN_IN = "sign_in"
+    ENDED = "ended"
+    CHOOSE_REPOS = "choose_repos"
+
+
+_SETUP_MESSAGES = {
+    Setup.SIGN_IN: "Not signed in",
+    Setup.ENDED: "Your sign-in has ended",
+    Setup.CHOOSE_REPOS: "No repositories chosen",
+}
+
+
+class SetupNeeded(FetchError):
+    def __init__(self, setup: Setup) -> None:
+        super().__init__(RepoStatus.FORBIDDEN, _SETUP_MESSAGES[setup])
+        self.setup = setup
+
+
+class Access(Protocol):
+    """Hands out a token that works now."""
+
+    @property
+    def account(self) -> str | None:
+        """Who is signed in; None for a token the user set."""
+
+    async def token(self) -> str: ...
+
+    def rejected(self, token: str) -> None:
+        """GitHub answered 401 to this token."""
+
+    def key(self) -> str:
+        """Names whose alerts these are. Secret for a token the user set."""
 
 
 def build_client(token: str) -> httpx.AsyncClient:
@@ -184,7 +227,9 @@ def classify_error(response: httpx.Response) -> FetchError:
     ):
         return FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
     if code == HTTPStatus.UNAUTHORIZED:
-        return FetchError(RepoStatus.FORBIDDEN, "Token rejected (invalid or expired)")
+        return TokenRejected(
+            RepoStatus.FORBIDDEN, "Token rejected (invalid or expired)"
+        )
     if code == HTTPStatus.FORBIDDEN:
         if "disabled" in message or "not available" in message:
             return FetchError(RepoStatus.ALERTS_DISABLED, "Dependabot alerts are off")
@@ -772,15 +817,26 @@ type Fetcher = Callable[[], Awaitable[Snapshot]]
 
 
 def make_fetcher(
-    token: str,
+    access: Access,
     include_forks: bool,
     include_archived: bool,
     progress: Progress | None = None,
 ) -> Fetcher:
-    async def fetch() -> Snapshot:
+    async def attempt(token: str) -> Snapshot:
         async with build_client(token) as client:
             return await GitHubClient(client).fetch_snapshot(
                 include_forks, include_archived, progress
             )
+
+    async def fetch() -> Snapshot:
+        token = await access.token()
+        try:
+            return await attempt(token)
+        except TokenRejected:
+            access.rejected(token)
+            renewed = await access.token()
+            if renewed == token:
+                raise
+        return await attempt(renewed)
 
     return fetch

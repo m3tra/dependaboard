@@ -1,10 +1,12 @@
 """Files kept between runs: the sign-in, last snapshot, seen alerts and SBOMs."""
 
+import contextlib
 import hashlib
 import logging
 import re
 import tempfile
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +19,8 @@ from dependaboard.seen import Seen, mark_seen
 
 # Raise when the saved data changes shape, so older files are ignored.
 _FORMAT = 6
+_REPLACE_RETRIES = 2
+_REPLACE_WAIT_SECONDS = 0.05
 log = logging.getLogger(__name__)
 
 
@@ -39,9 +43,9 @@ class _SavedSboms:
 _SBOM_ADAPTER = TypeAdapter(_SavedSboms)
 
 
-def store_key(token: str, include_forks: bool, include_archived: bool) -> str:
-    """Identify what a snapshot was fetched with; the token is only hashed."""
-    parts = f"{_FORMAT}:{include_forks}:{include_archived}:{token}"
+def store_key(key: str, include_forks: bool, include_archived: bool) -> str:
+    """Identify what a snapshot was fetched with; `key` may be a token: only hashed."""
+    parts = f"{_FORMAT}:{include_forks}:{include_archived}:{key}"
     return hashlib.sha256(parts.encode()).hexdigest()
 
 
@@ -59,7 +63,7 @@ def _links_are_safe(snapshot: Snapshot) -> bool:
 class SnapshotStore:
     """One snapshot in one file. Disk problems are logged, never raised."""
 
-    def __init__(self, path: Path, key: str) -> None:
+    def __init__(self, path: Path, key: Callable[[], str]) -> None:
         self._path = path
         self._key = key
 
@@ -73,33 +77,44 @@ class SnapshotStore:
             # Path only: validation messages quote the file's contents.
             log.warning("Could not read saved alerts %s; ignoring them", self._path)
             return None
-        if saved.key != self._key or not _links_are_safe(saved.snapshot):
+        if saved.key != self._key() or not _links_are_safe(saved.snapshot):
             return None
         return saved.snapshot
 
     def save(self, snapshot: Snapshot) -> None:
         """Replace the file in one step, readable by the current user only."""
-        _write(self._path, _ADAPTER.dump_json(_Saved(self._key, snapshot)))
+        _write(self._path, _ADAPTER.dump_json(_Saved(self._key(), snapshot)))
 
 
 def _write(path: Path, data: bytes) -> bool:
     """Replace a file in one step. Disk problems are logged and give False."""
-    temp: Path | None = None
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # Temporary files are created with owner-only permissions.
-        with tempfile.NamedTemporaryFile(
-            dir=path.parent, prefix=path.name, delete=False
-        ) as file:
-            temp = Path(file.name)
-            file.write(data)
-        temp.replace(path)
+        _replace(path, data)
     except OSError:
         log.warning("Could not save %s", path)
-        if temp is not None:
-            _discard(temp)
         return False
     return True
+
+
+def _replace(path: Path, data: bytes, retries: int = _REPLACE_RETRIES) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Temporary files are created with owner-only permissions.
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent, prefix=path.name, delete=False
+    ) as file:
+        temp = Path(file.name)
+        file.write(data)
+    try:
+        for _ in range(retries):
+            # Windows refuses while another process reads the file: a moment.
+            with contextlib.suppress(PermissionError):
+                temp.replace(path)
+                return
+            time.sleep(_REPLACE_WAIT_SECONDS)
+        temp.replace(path)
+    except OSError:
+        _discard(temp)
+        raise
 
 
 def _delete(path: Path) -> bool:
@@ -144,13 +159,56 @@ def _is_usable(login: Login) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class _Unsaved:
+    login: Login
+    on_disk: Login | None  # what the file held when saving failed
+
+
 class LoginStore:
-    """The sign-in in one file, shared by every running dependaboard."""
+    """The sign-in in one file, shared by every running dependaboard.
+
+    One that cannot be saved is kept in memory, until the file changes.
+    """
 
     def __init__(self, path: Path | None) -> None:
         self.path = path
+        self._unsaved: _Unsaved | None = None
 
     def load(self) -> Login | None:
+        on_disk = self._read()
+        unsaved = self._unsaved
+        if unsaved is None:
+            return on_disk
+        if on_disk != unsaved.on_disk:
+            self._unsaved = None  # another process signed in or out
+            return on_disk
+        self._save_now(unsaved.login)
+        return unsaved.login
+
+    def _save_now(self, login: Login) -> None:
+        """Try again, without waiting or another warning."""
+        if self.path is None:
+            return
+        with contextlib.suppress(OSError):
+            _replace(self.path, _LOGIN_ADAPTER.dump_json(login), retries=0)
+            self._unsaved = None
+
+    def save(self, login: Login) -> bool:
+        """Whether it was saved, readable by the current user only."""
+        on_disk = self._read()
+        if self.path is not None and _write(self.path, _LOGIN_ADAPTER.dump_json(login)):
+            self._unsaved = None
+            return True
+        self._unsaved = _Unsaved(login, on_disk)
+        return False
+
+    def delete(self) -> bool:
+        """Whether no sign-in is left, on disk or in memory."""
+        self._unsaved = None
+        return self.path is None or _delete(self.path)
+
+    def _read(self) -> Login | None:
         if self.path is None:
             return None
         try:
@@ -164,16 +222,6 @@ class LoginStore:
             log.warning("Could not read the sign-in %s; ignoring it", self.path)
             return None
         return login
-
-    def save(self, login: Login) -> bool:
-        """Whether it was saved, readable by the current user only."""
-        if self.path is None:
-            return False
-        return _write(self.path, _LOGIN_ADAPTER.dump_json(login))
-
-    def delete(self) -> bool:
-        """Whether no sign-in is left on disk."""
-        return self.path is None or _delete(self.path)
 
 
 def make_login_store() -> LoginStore:
@@ -221,7 +269,7 @@ def _load_seen(path: Path) -> Seen | None:
 class SbomStore:
     """All SBOMs in one file. Disk problems are logged, never raised."""
 
-    def __init__(self, path: Path, key: str) -> None:
+    def __init__(self, path: Path, key: Callable[[], str]) -> None:
         self._path = path
         self._key = key
 
@@ -234,22 +282,24 @@ class SbomStore:
         except (OSError, ValidationError):
             log.warning("Could not read saved SBOMs %s; ignoring them", self._path)
             return ()
-        return saved.sboms if saved.key == self._key else ()
+        return saved.sboms if saved.key == self._key() else ()
 
     def save(self, sboms: Iterable[RepoSbom]) -> None:
-        saved = _SavedSboms(self._key, tuple(sboms))
+        saved = _SavedSboms(self._key(), tuple(sboms))
         _write(self._path, _SBOM_ADAPTER.dump_json(saved))
 
 
 def make_sbom_store(
-    token: str, include_forks: bool, include_archived: bool
+    key: Callable[[], str], include_forks: bool, include_archived: bool
 ) -> SbomStore | None:
     """Store in the per-user cache folder; None if there is no home directory."""
     folder = _cache_folder()
     if folder is None:
         return None
-    key = store_key(token, include_forks, include_archived)
-    return SbomStore(folder / "sbom.json", key)
+    return SbomStore(
+        folder / "sbom.json",
+        lambda: store_key(key(), include_forks, include_archived),
+    )
 
 
 def _cache_folder() -> Path | None:
@@ -267,11 +317,13 @@ def make_seen_store() -> SeenStore:
 
 
 def make_store(
-    token: str, include_forks: bool, include_archived: bool
+    key: Callable[[], str], include_forks: bool, include_archived: bool
 ) -> SnapshotStore | None:
     """Store in the per-user cache folder; None if there is no home directory."""
     folder = _cache_folder()
     if folder is None:
         return None
-    key = store_key(token, include_forks, include_archived)
-    return SnapshotStore(folder / "snapshot.json", key)
+    return SnapshotStore(
+        folder / "snapshot.json",
+        lambda: store_key(key(), include_forks, include_archived),
+    )

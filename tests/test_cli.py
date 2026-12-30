@@ -153,7 +153,7 @@ def test_env_file_flag_passed_to_resolve_token(fakes):
 def test_main_wires_one_progress_into_fetcher_and_app(fakes, monkeypatch):
     seen = {}
 
-    def fake_make_fetcher(token, forks, archived, progress=None):
+    def fake_make_fetcher(access, forks, archived, progress=None):
         seen["fetcher"] = progress
         return lambda: None
 
@@ -309,8 +309,8 @@ def test_mcp_command_auth_failure_keeps_stdout_clean(fakes, capsys):
 def test_both_commands_use_the_saved_snapshot(fakes, monkeypatch, command):
     made, used = [], []
 
-    def fake_make_store(token, forks, archived):
-        made.append((token, forks, archived))
+    def fake_make_store(key, forks, archived):
+        made.append((key(), forks, archived))
         return "the store"
 
     class SpyCache(SnapshotCache):

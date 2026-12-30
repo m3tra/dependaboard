@@ -10,7 +10,14 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from dependaboard.github import TIMEOUT, FetchError, GitHubClient, build_client
+from dependaboard.github import (
+    TIMEOUT,
+    Access,
+    FetchError,
+    GitHubClient,
+    TokenRejected,
+    build_client,
+)
 from dependaboard.models import RepoStatus, parse_repo
 from dependaboard.sbom import Package, RepoSbom, parse_sbom
 
@@ -81,10 +88,16 @@ async def _packages(
 
 async def _fetch_one(
     github: GitHubClient, downloads: httpx.AsyncClient, name: str
-) -> RepoSbom:
-    """Never raises; a failure is recorded as the repo's problem."""
+) -> RepoSbom | None:
+    """Never raises; a failure is recorded as the repo's problem.
+
+    None if the access was rejected: that says nothing about the repo.
+    """
     try:
         packages = await _packages(github, downloads, name)
+    except TokenRejected:
+        log.warning("SBOM for %s not loaded: access rejected", name)
+        return None
     except FetchError as err:
         denied = err.status in (RepoStatus.FORBIDDEN, RepoStatus.ALERTS_DISABLED)
         # Common and lasting (dependency graph off), so not worth a warning.
@@ -98,8 +111,9 @@ async def _fetch_one(
     return RepoSbom(name, datetime.now(UTC), packages)
 
 
-def make_sbom_fetcher(token: str) -> SbomFetcher:
+def make_sbom_fetcher(access: Access) -> SbomFetcher:
     async def fetch(repos: Sequence[str], on_result: OnResult) -> None:
+        token = await access.token()
         # A client without the token: the download host is not GitHub's API.
         plain = httpx.AsyncClient(
             headers={"User-Agent": "dependaboard"},
@@ -112,7 +126,9 @@ def make_sbom_fetcher(token: str) -> SbomFetcher:
 
             async def one(name: str) -> None:
                 async with semaphore:
-                    on_result(await _fetch_one(github, downloads, name))
+                    result = await _fetch_one(github, downloads, name)
+                if result is not None:
+                    on_result(result)
 
             await asyncio.gather(*(one(name) for name in repos))
 

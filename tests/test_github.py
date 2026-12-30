@@ -2,6 +2,7 @@ import inspect
 import json
 import logging
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -9,11 +10,13 @@ import pytest
 import respx
 
 from dependaboard import github
+from dependaboard.access import FixedAccess
 from dependaboard.github import (
     FIX_QUERY,
     FetchError,
     GitHubClient,
     Progress,
+    TokenRejected,
     build_client,
     classify_error,
     is_allowed_next_url,
@@ -610,7 +613,7 @@ async def test_make_fetcher_returns_snapshot():
     respx.get(REPOS_URL).respond(200, json=[repo_json(name="a")])
     respx.get(alerts_url("a")).respond(200, json=[alert_json()])
     respx.post(GRAPHQL_URL).respond(200, json=graphql_page([gql_node(1)]))
-    snap = await github.make_fetcher("t", True, True)()
+    snap = await github.make_fetcher(FixedAccess("t"), True, True)()
     assert isinstance(snap, Snapshot)
     assert len(snap.alerts) == 1
 
@@ -648,7 +651,7 @@ async def test_make_fetcher_forwards_progress():
     respx.get(REPOS_URL).respond(200, json=[repo_json(name="a")])
     respx.get(alerts_url("a")).respond(200, json=[])
     progress = Progress()
-    await github.make_fetcher("t", True, True, progress)()
+    await github.make_fetcher(FixedAccess("t"), True, True, progress)()
     assert (progress.total, progress.done) == (1, 1)
 
 
@@ -1424,3 +1427,58 @@ async def test_short_denied_path_is_ignored(path):
         result = await GitHubClient(client).fetch_repo_alerts(make_repo())
     assert result.alerts[0].fix_status is FixStatus.OK
     assert result.alerts[0].pr_denied is False
+
+
+class FakeAccess:
+    """A sign-in whose access is renewed after GitHub rejected it."""
+
+    def __init__(self, *tokens: str) -> None:
+        self.tokens = list(tokens)
+        self.account: str | None = None
+
+    async def token(self) -> str:
+        return self.tokens[0]
+
+    def rejected(self, token: str) -> None:
+        assert token == self.tokens[0]
+        if len(self.tokens) > 1:
+            self.tokens.pop(0)
+
+    def key(self) -> str:
+        return "account:7"
+
+
+def only_for(
+    token: str, answer: httpx.Response
+) -> Callable[[httpx.Request], httpx.Response]:
+    def reply(request: httpx.Request) -> httpx.Response:
+        good = request.headers["authorization"] == f"Bearer {token}"
+        return answer if good else httpx.Response(401)
+
+    return reply
+
+
+@respx.mock
+async def test_rejected_access_is_tried_once_more_after_a_renewal():
+    route = respx.get(REPOS_URL)
+    route.side_effect = only_for("new", httpx.Response(200, json=[]))
+    snapshot = await github.make_fetcher(FakeAccess("old", "new"), True, True)()
+    assert snapshot.results == ()
+    assert route.call_count == 2
+
+
+@respx.mock
+async def test_renewed_access_that_is_rejected_too_is_an_error():
+    route = respx.get(REPOS_URL).respond(401)
+    with pytest.raises(TokenRejected):
+        await github.make_fetcher(FakeAccess("old", "new"), True, True)()
+    assert route.call_count == 2
+
+
+@respx.mock
+async def test_rejected_fixed_token_is_not_tried_again():
+    route = respx.get(REPOS_URL).respond(401)
+    with pytest.raises(TokenRejected) as err:
+        await github.make_fetcher(FixedAccess("t"), True, True)()
+    assert err.value.message == "Token rejected (invalid or expired)"
+    assert route.call_count == 1

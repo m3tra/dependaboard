@@ -12,6 +12,8 @@ import pytest
 import respx
 
 from dependaboard import github, sbom_fetch
+from dependaboard.access import FixedAccess
+from dependaboard.github import Setup, SetupNeeded
 from dependaboard.models import Alert, Severity
 from dependaboard.sbom import (
     MAX_ROWS,
@@ -232,7 +234,9 @@ def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 async def fetch(*repos: str) -> list[RepoSbom]:
     results: list[RepoSbom] = []
-    await make_sbom_fetcher("tok_secret")(repos or ("me/app",), results.append)
+    await make_sbom_fetcher(FixedAccess("tok_secret"))(
+        repos or ("me/app",), results.append
+    )
     return results
 
 
@@ -277,6 +281,26 @@ async def test_refused_report_is_a_problem_not_an_empty_sbom(
     respx.get(f"{SBOM_API}/generate-report").respond(status, json={"message": "x"})
     (result,) = await fetch()
     assert (result.packages, result.problem) == (None, problem)
+
+
+@respx.mock
+async def test_rejected_access_is_no_problem_of_the_repo() -> None:
+    """The next page load tries again; a recorded problem would wait an hour."""
+    respx.get(f"{SBOM_API}/generate-report").respond(401)
+    assert await fetch() == []
+
+
+async def test_missing_sign_in_is_logged_without_a_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def fetcher(repos: object, on_result: object) -> None:
+        raise SetupNeeded(Setup.SIGN_IN)
+
+    cache = SbomCache(fetcher, None, CLOCK)
+    await settle(cache, "me/a")
+    assert dict(cache.sboms) == {}
+    assert "SBOMs" in caplog.text
+    assert "Traceback" not in caplog.text
 
 
 @respx.mock
@@ -456,13 +480,13 @@ async def test_crash_is_logged_and_not_repeated_at_once(
 
 async def test_saved_sboms_are_reused_after_a_restart(tmp_path: Path) -> None:
     path = tmp_path / "new" / "sbom.json"
-    await settle(SbomCache(Fetcher(), SbomStore(path, "key"), CLOCK), "me/a")
+    await settle(SbomCache(Fetcher(), SbomStore(path, lambda: "key"), CLOCK), "me/a")
     again = Fetcher()
-    cache = SbomCache(again, SbomStore(path, "key"), CLOCK)
+    cache = SbomCache(again, SbomStore(path, lambda: "key"), CLOCK)
     await settle(cache, "me/a")
     assert again.calls == []
     assert cache.sboms["me/a"].packages == (OLD,)
-    assert SbomStore(path, "other").load() == ()
+    assert SbomStore(path, lambda: "other").load() == ()
 
 
 @pytest.mark.parametrize("content", [b"", b"[]", b"\xff", b'{"key": "key"}'])
@@ -471,7 +495,7 @@ def test_damaged_sbom_file_is_ignored_with_a_warning(
 ) -> None:
     path = tmp_path / "sbom.json"
     path.write_bytes(content)
-    assert SbomStore(path, "key").load() == ()
+    assert SbomStore(path, lambda: "key").load() == ()
     assert str(path) in caplog.text
 
 
@@ -479,7 +503,7 @@ def test_make_sbom_store_hides_the_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    store = make_sbom_store("tok_secret", False, False)
+    store = make_sbom_store(lambda: "tok_secret", False, False)
     assert store is not None
     store.save([sbom("me/a", OLD)])
     saved = tmp_path / ".cache" / "dependaboard" / "sbom.json"
@@ -494,4 +518,4 @@ def test_make_sbom_store_without_a_home_directory(
         raise RuntimeError
 
     monkeypatch.setattr(Path, "home", no_home)
-    assert make_sbom_store("tok", False, False) is None
+    assert make_sbom_store(lambda: "tok", False, False) is None
