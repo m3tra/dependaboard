@@ -30,10 +30,7 @@ def test_start_page_without_a_sign_in(start: Callable[..., Program]) -> None:
 def test_signed_in_program_shows_the_made_up_alerts(
     start: Callable[..., Program],
 ) -> None:
-    program = start(signed_in=True)
-    assert "4 open alerts" in alerts_page(program)
-    # The app asked only for what the made-up GitHub knows.
-    assert "not mocked" not in program.log.read_text(encoding="utf-8")
+    assert "4 open alerts" in alerts_page(start(signed_in=True))
 
 
 def test_stop_ends_the_program(start: Callable[..., Program]) -> None:

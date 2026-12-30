@@ -8,10 +8,19 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
+from playwright.sync_api import (
+    BrowserContext,
+    ConsoleMessage,
+    Page,
+    Request,
+    Response,
+)
 
 from dependaboard.store import Login, LoginStore
 from tests.e2e.serve import ACCOUNT, ACCOUNT_ID, LATER
@@ -97,6 +106,9 @@ def start_on(tmp_path: Path) -> Iterator[Callable[..., Program]]:
     yield run
     for program in programs:
         program.stop()
+    for program in programs:
+        # The app asked only for what the made-up GitHub knows.
+        assert "not mocked" not in program.log.read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -107,3 +119,50 @@ def start(start_on: Callable[..., Program]) -> Callable[..., Program]:
         return start_on(_free_port(), signed_in, later)
 
     return run
+
+
+def watched_page(context: BrowserContext, program: Program) -> tuple[Page, list[str]]:
+    """The program's page, and a list that fills with everything that goes wrong."""
+    problems: list[str] = []
+
+    def on_request(request: Request) -> None:
+        if not request.url.startswith((program.url, "data:")):
+            problems.append(f"asked another address: {request.url}")
+
+    def on_failed(request: Request) -> None:
+        # A reload cancels requests that are still running; that is no failure.
+        if request.failure != "net::ERR_ABORTED":
+            problems.append(f"failed: {request.url} ({request.failure})")
+
+    def on_response(response: Response) -> None:
+        if response.status >= HTTPStatus.BAD_REQUEST:
+            problems.append(f"{response.status}: {response.url}")
+
+    def on_console(message: ConsoleMessage) -> None:
+        if message.type == "error":  # CSP violations too
+            problems.append(message.text)
+
+    context.on("request", on_request)
+    context.on("requestfailed", on_failed)
+    context.on("response", on_response)
+    context.on("console", on_console)
+    context.on("weberror", lambda error: problems.append(str(error.error)))
+    page = context.new_page()
+    page.goto(program.url)
+    return page, problems
+
+
+@pytest.fixture
+def open_page(
+    new_context: Callable[..., BrowserContext],
+) -> Iterator[Callable[..., Page]]:
+    """Opens the program's page; the test fails if anything goes wrong in it."""
+    found: list[list[str]] = []
+
+    def run(program: Program, **options: Any) -> Page:
+        page, problems = watched_page(new_context(**options), program)
+        found.append(problems)
+        return page
+
+    yield run
+    assert [problem for problems in found for problem in problems] == []
