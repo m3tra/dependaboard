@@ -5,12 +5,15 @@
 - **CSP**: Content-Security-Policy header limiting what the browser may load. Here: same-origin only, no inline script or style.
 - **CSRF**: cross-site request forgery. A foreign page making your browser POST to `/refresh`. Blocked by an Origin check.
 - **DNS rebinding**: an attacker domain re-resolving to 127.0.0.1 to reach a local server. Blocked by the allowed-Host list.
+- **Device flow**: GitHub's sign-in for apps without a web address of their own. The app shows a short code, the user types it on github.com.
 - **Ecosystem**: package manager namespace of an alert, for example `pip`, `npm`, `rust`.
 - **Fetcher**: async callable returning a `Snapshot` (`github.make_fetcher`). Injected into the app, so tests use a stub.
 - **Fine-grained PAT**: GitHub personal access token scoped to chosen repos and permissions. Preferred over classic tokens.
+- **GitHub App**: the registration at GitHub that lets this app offer a sign-in, with read-only permissions. The user *installs* it on the repositories it may read. Not related to installed versions.
 - **Installed version** (`Alert.installed`): the version in use, or the range a manifest allows when there is no lock file. Empty when GitHub did not say. One per alert, even when a lock file holds several.
 - **MCP**: Model Context Protocol, how an agent calls tools. `dependaboard mcp` is an MCP server on stdin/stdout.
 - **Manifest**: the file declaring the vulnerable dependency (for example `requirements.txt`).
+- **Renewal key** (GitHub: refresh token): exchanged for new access every 8 hours. Works once.
 - **Repo status** (`models.RepoStatus`):
   - `ok`: alerts fetched.
   - `alerts_disabled`: Dependabot alerts are off for the repo.
@@ -20,6 +23,7 @@
 - **Secondary rate limit**: GitHub's abuse throttle on rapid or concurrent requests, reported as 403/429 with a message or `retry-after` header.
 - **Stale**: a snapshot older than 5 minutes. It is served only while, or because, a newer one could not be fetched.
 - **Severity**: `critical`, `high`, `medium`, `low` or `unknown` (anything unrecognized).
+- **Sign-in** (`store.Login`): account, access token and renewal key, saved in `login.json`.
 - **Snapshot**: immutable result of one full fetch (`models.Snapshot`): per-repo results plus `fetched_at`. Cached in memory and on disk for 5 minutes or until Refresh.
 - **Watched**: a repo whose Dependabot alerts are on and could be read. The page says how many are not; archived repos are left out.
 - **Coverage**: how many repos have Dependabot alerts **on** (status `ok`), **off** (`alerts_disabled`) or **unknown** (`forbidden`, `error`, `rate_limited`). Unknown is never counted as off.

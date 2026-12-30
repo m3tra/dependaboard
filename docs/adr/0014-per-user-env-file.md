@@ -1,7 +1,7 @@
 # 0014. Token sources: add a per-user env file
 
 ## Status
-Accepted. Supersedes [0003](0003-token-sources-env-dotenv-gh.md).
+Superseded by [0026](0026-sign-in-with-github.md). Supersedes [0003](0003-token-sources-env-dotenv-gh.md).
 
 ## Context
 Installed with `uv tool install`, `dependaboard` runs from any directory, but `./.env` is only found in the directory that holds it. Elsewhere the only options were `--env-file` on every run, a `GITHUB_TOKEN` visible to every process, or the broad `gh` token.

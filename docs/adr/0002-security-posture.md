@@ -1,7 +1,7 @@
 # 0002. Security posture
 
 ## Status
-Accepted
+Accepted. Amended by [0026](0026-sign-in-with-github.md): the app has a sign-in, saves it on disk, and sends two kinds of login requests to github.com.
 
 ## Context
 The app holds a GitHub token and serves a page from the user's machine. OWASP Top 10 (2021) is the checklist.

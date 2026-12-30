@@ -1,6 +1,6 @@
 # Sign in with GitHub: design
 
-Status: Approved 2026-12-29. Build plan: [2026-12-29-github-login.md](../plans/2026-12-29-github-login.md).
+Status: Built 2026-12-30, approved 2026-12-29. Decisions: [ADR 0026](../../adr/0026-sign-in-with-github.md). Build plan: [2026-12-29-github-login.md](../plans/2026-12-29-github-login.md).
 
 ## Intent
 Today everyone who runs dependaboard must create a GitHub token, paste it into a file and replace it when it expires. The app is meant to become public, and that step is the hardest part of starting. Signing in should replace it: click, confirm on github.com, see your alerts.

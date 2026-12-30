@@ -37,7 +37,7 @@ Trade-offs, follow-ups.
 | [0011](0011-closed-alert-history.md) | Closed-alert history for the trend chart | Accepted |
 | [0012](0012-rate-limit-banner.md) | Rate-limit banner | Accepted |
 | [0013](0013-dynamic-filtering.md) | Dynamic filtering without reload | Accepted |
-| [0014](0014-per-user-env-file.md) | Token sources: add a per-user env file | Accepted |
+| [0014](0014-per-user-env-file.md) | Token sources: add a per-user env file | Superseded by [0026](0026-sign-in-with-github.md) |
 | [0015](0015-mcp-server.md) | MCP server over stdio | Accepted |
 | [0016](0016-cache-expiry-and-refresh-limit.md) | Cache expiry and refresh limit | Accepted |
 | [0017](0017-snapshot-saved-on-disk.md) | Last snapshot saved on disk | Accepted |
@@ -49,3 +49,4 @@ Trade-offs, follow-ups.
 | [0023](0023-fix-commands-for-every-ecosystem.md) | Fix commands for every Dependabot ecosystem | Accepted |
 | [0024](0024-mcp-next-action-fix-search.md) | Next action, fixes and search in the MCP tools | Accepted |
 | [0025](0025-table-first-page.md) | Table-first page with installed versions | Accepted |
+| [0026](0026-sign-in-with-github.md) | Sign in with GitHub | Accepted |

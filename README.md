@@ -10,15 +10,21 @@ uv sync
 
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
-To run `dependaboard` from any directory, install it as a uv tool from the repo root and put the token in `~/.config/dependaboard/.env` (see below):
+To run `dependaboard` from any directory, install it as a uv tool from the repo root:
 
 ```bash
 uv tool install --reinstall .       # repeat after pulling changes
 ```
 
-## Token setup
+## Sign in
 
-Create a fine-grained personal access token at <https://github.com/settings/personal-access-tokens/new> with:
+Start dependaboard and click **Sign in with GitHub**. Enter the code it shows on github.com, then choose the repositories it may read. You do this once; the sign-in lasts as long as you use it at least every 6 months.
+
+Access is read-only. GitHub's page mentions read access to code: dependaboard uses it only for the list of packages in a repository and to see whether it has a `dependabot.yml`. Your access is saved on your computer in `~/.config/dependaboard/login.json` (plain text) and sent only to GitHub. **Sign out** deletes it together with the saved alerts; the page then links to the GitHub setting that withdraws the permission.
+
+### Or use a token
+
+A token wins over the sign-in. Create a fine-grained personal access token at <https://github.com/settings/personal-access-tokens/new> with:
 
 - Repository access: **All repositories**
 - Repository permissions: **Dependabot alerts: Read-only** and **Metadata: Read-only**
@@ -29,9 +35,8 @@ Then provide it in one of these ways. The first match wins:
 1. Environment variable: `export GITHUB_TOKEN=github_pat_...`
 2. A git-ignored `.env` file in the working directory containing `GITHUB_TOKEN=...` (start from `cp .env.example .env`). Use `--env-file PATH` to point elsewhere. The file is read directly and never loaded into `os.environ`.
 3. `~/.config/dependaboard/.env`, in the same format (on Windows, `%USERPROFILE%\.config\dependaboard\.env`). It is found from any directory.
-4. Fallback: the `gh` CLI (`gh auth token`). Its token usually has broader scopes than needed, so dependaboard logs a warning. Prefer options 1 to 3.
 
-A classic token needs the `security_events` scope (or `repo` for private repos). With `gh`, run `gh auth refresh -s security_events`.
+A classic token needs the `security_events` scope (or `repo` for private repos).
 
 ## Usage
 
@@ -59,7 +64,7 @@ Alerts are cached for 5 minutes, also across restarts: the last result is saved 
 
 ## Use from an agent (MCP)
 
-`dependaboard mcp` runs a read-only [MCP](https://modelcontextprotocol.io) server on stdin/stdout instead of the web page. The agent's MCP client starts it. Install the tool and put the token in `~/.config/dependaboard/.env` (see above), then register it, for example in Claude Code:
+`dependaboard mcp` runs a read-only [MCP](https://modelcontextprotocol.io) server on stdin/stdout instead of the web page. The agent's MCP client starts it. Install the tool and sign in once on the web page (or set a token, see above), then register it, for example in Claude Code:
 
 ```bash
 claude mcp add dependaboard -- dependaboard mcp

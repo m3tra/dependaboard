@@ -8,17 +8,33 @@ Repos with a problem appear in a separate list on the dashboard, with the messag
 |---|---|---|
 | `alerts_disabled` | Dependabot alerts are off | Enable Dependabot alerts in the repo's Security settings, or ignore it. |
 | `forbidden` | Token lacks access (needs Dependabot alerts: read) | 403. Add "Dependabot alerts: Read-only" and include the repo in the token's repository access. Classic tokens need `security_events`. |
-| `forbidden` | Token rejected (invalid or expired) | 401. Create a new token; check you exported the right one (`--log-level DEBUG` shows the source). |
+| `forbidden` | Token rejected (invalid or expired) | 401. Create a new token; check you exported the right one (`--log-level DEBUG` shows the source). With a sign-in: sign out and in again. |
 | `rate_limited` | GitHub rate limit reached | Primary or secondary limit. Wait, then Refresh. The run stops early; remaining repos show this status. |
 | `error` | Timeout, network error, unexpected response, or `GitHub returned HTTP N` | Transient or GitHub-side. Check connectivity and Refresh. Details are in the logs. |
 
 ## Whole-page errors
 
-If listing repos fails (bad token, network), you get a 502 page with the message and a hint about token scopes. Fix the token and restart, or Refresh once the cause is gone. A generic 500 page ("Something went wrong") means a bug; the traceback is in the server log.
+If listing repos fails (bad token, network), you get a 502 page with the message and a hint. Fix the token and restart, or Refresh once the cause is gone. A generic 500 page ("Something went wrong") means a bug; the traceback is in the server log.
 
-## No token found
+## Signing in
 
-`No GITHUB_TOKEN found (env var, env file or ~/.config/dependaboard/.env) and gh CLI not found` (or a `gh auth token` failure): see [setup](setup-and-tokens.md). If it works in the repo but not elsewhere, the token is only in the repo's `.env`: copy it to `~/.config/dependaboard/.env`. Exit code is 2.
+| Message | Meaning and fix |
+|---|---|
+| The code has expired. | Codes work for 15 minutes. Sign in again for a new one. |
+| You declined on GitHub. | "Cancel" was pressed on github.com. Sign in again. |
+| Signing in did not work. | GitHub could not be reached or gave an unexpected answer. The log says which. |
+| Your sign-in has ended. | You revoked it on GitHub, or did not use it for 6 months. Sign in again. |
+| GitHub did not renew the sign-in. | GitHub answered with an error it does not document. Try later; if it stays, sign out and in again. |
+| Choose the repositories to watch | The GitHub App may read none of the repositories you own. Click **Choose on GitHub**, then **Check again**. Organization repositories do not count. |
+| Not everything was deleted | A file could not be removed at sign-out, often because another program has it open. Delete the files listed. |
+
+The **Authorize** button on github.com is grey for a few seconds at first. If it stays grey, turn off script blockers for github.com or use another browser.
+
+A repository is missing: add it with **Change repositories**. A new repository is only included if you chose "All repositories" on GitHub.
+
+The page never offers a sign-in: a token is set and wins (env var, `.env` or `~/.config/dependaboard/.env`). Remove it and restart.
+
+`Could not read the sign-in ...; ignoring it` in the log: the file is damaged. Sign in again to replace it. `Could not save ...login.json`: the sign-in works until dependaboard stops.
 
 ## Browser opens but the page does not load
 
@@ -56,7 +72,7 @@ The table still works without JS. Check that scripts are not blocked and the con
 
 ## Malformed token
 
-`GitHub token is malformed (contains whitespace or control characters)` means the token (from `GITHUB_TOKEN`, an env file or `gh`) holds a space, newline or other control character after stripping the ends. Re-copy the token without line breaks and check that a quoted `.env` value is on one line. Exit code is 2. See [setup](setup-and-tokens.md).
+`GitHub token is malformed (contains whitespace or control characters)` means the token (from `GITHUB_TOKEN` or an env file) holds a space, newline or other control character after stripping the ends. Re-copy the token without line breaks and check that a quoted `.env` value is on one line. Exit code is 2. See [setup](setup-and-tokens.md).
 
 ## Token in logs?
 

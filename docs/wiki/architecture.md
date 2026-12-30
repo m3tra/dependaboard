@@ -6,14 +6,17 @@
 |---|---|
 | `__init__.py` | `main()` entry point, calls `cli.main` |
 | `cli.py` | argparse flags, token resolution, logging setup, `server.GracefulServer`, browser opener thread, clean Ctrl+C exit |
-| `auth.py` | `resolve_token`: env, `.env`, per-user env file, `gh` |
+| `auth.py` | `resolve_token`: env, `.env`, per-user env file; None without a token |
+| `access.py` | `FixedAccess` (a token the user set) and `LoginAccess` (the saved sign-in, renewed when needed) |
+| `github_login.py` | `GitHubLogin`: GitHub's device login, three calls to two fixed addresses; the app's public client ID and links |
+| `login_flow.py` | `LoginFlow`: get a code, wait for the user, save the sign-in; sign out |
 | `logging_setup.py` | `configure_logging`, `RedactingFormatter` |
 | `github.py` | `GitHubClient`, pagination guard, error classification, `make_fetcher` |
 | `models.py` | `Alert`, `ClosedAlert`, `Repo`, `RepoResult`, `Snapshot`, `Severity`, `RepoStatus`, tolerant parsers |
 | `view.py` | Pure logic: allow-listed query params, filter, sort, counts, `trend_data`, `repo_bars`; link helpers `to_query`, `severity_href`, `sort_href`; `package_groups` |
 | `server.py` | `GracefulServer`: cancels the running fetch when shutdown starts |
 | `cache.py` | `SnapshotCache`: one shared fetch, 5-minute expiry, one-minute refresh limit |
-| `store.py` | `SnapshotStore`, `make_store`: last snapshot on disk; `SeenStore`, `make_seen_store`: alerts marked as seen; `SbomStore`, `make_sbom_store`: SBOM packages |
+| `store.py` | `LoginStore`: the sign-in on disk; `SnapshotStore`, `make_store`: last snapshot on disk; `SeenStore`, `make_seen_store`: alerts marked as seen; `SbomStore`, `make_sbom_store`: SBOM packages |
 | `sbom.py` | Pure: parse SBOMs and search their packages |
 | `sbom_fetch.py` | Fetch SBOM reports; downloads use a client without the token |
 | `sbom_cache.py` | `SbomCache`: background loading, 24 h expiry, hourly retry |
@@ -22,9 +25,9 @@
 | `wording.py` | Pure texts: `installed` tells an installed version from a range (`installed_all` for a package); `when` writes a local time, with the date unless it is today; `counted`; `odds` and `likely` for EPSS; `section_title` for a table heading; `watch_title`; `trend_note` |
 | `mcp_server.py` | `create_mcp_server`: read-only MCP tools ([MCP server](mcp-server.md)) |
 | `app.py` | `create_app`, CSRF check, middleware, routes |
-| `templates/`, `static/` | `index.html`, `error.html`, `base.html`; `style.css`, `charts.js`, `filters.js`, `refresh.js`, vendored Chart.js |
+| `templates/`, `static/` | `index.html`, `signin.html`, `error.html`, `base.html`, `account.html`; `style.css`, `charts.js`, `copy.js`, `login.js`, `filters.js`, `refresh.js`, vendored Chart.js |
 
-Dependency direction: `cli` to `app`, `mcp_server`, `cache` and `github`; `app` and `mcp_server` to `cache`, `view`, `models`, `fix_command`, `wording`, `github` (neither imports the other); `cache` to `github`, `models` and `store`; `store` to `models`. `view` and `models` import nothing from the rest.
+Dependency direction: `cli` to all; `access` and `login_flow` to `github_login`, `github` and `store`; `github_login` to `github`; `app` and `mcp_server` to `cache`, `view`, `models`, `fix_command`, `wording`, `github` (neither imports the other); `cache` to `github`, `models` and `store`; `store` to `models`. `view` and `models` import nothing from the rest.
 
 ## Startup
 
@@ -32,9 +35,11 @@ Dependency direction: `cli` to `app`, `mcp_server`, `cache` and `github`; `app` 
 flowchart LR
     A[cli.main] --> B[configure_logging]
     B --> C[resolve_token]
-    C -->|AuthError| X[exit 2]
-    C --> D[redactor.add_secret]
+    C -->|malformed: AuthError| X[exit 2]
+    C -->|token| D[FixedAccess]
+    C -->|none| L[LoginAccess and LoginFlow]
     D --> E[make_fetcher]
+    L --> E
     E -->|mcp| M[create_mcp_server: stdio]
     E -->|serve| F[create_app]
     F --> G[Thread: open browser once the server is bound]
@@ -115,12 +120,39 @@ When `Snapshot.rate_limits` is not empty, `index.html` shows a `rate-limit-banne
 
 `style.css` defines colour tokens on `:root` (dark) and in `prefers-color-scheme: light`. High and medium differ in brightness as well as hue, at least 1.5:1 (`tests/test_style.py`). `charts.js` reads them with `getComputedStyle` on load; `.chart-box` fixes the height and the chart uses `maintainAspectRatio: false`.
 
+## Sign-in
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant F as LoginFlow
+    participant G as github.com
+    B->>F: POST /login/start
+    F->>G: request a code
+    G-->>F: user code, device code
+    B->>B: page shows the user code, login.js asks /login/status
+    loop every few seconds
+        F->>G: confirmed?
+    end
+    G-->>F: access token, renewal key
+    F->>F: GET /user, then save login.json
+    B->>B: reload: first load of the alerts
+```
+
+`make_fetcher` asks `Access.token()` before each fetch. `LoginAccess` reads `login.json` every time, because another process may have signed in, signed out or renewed. With less than 10 minutes left it renews: one shared task, shielded from a cancelled refresh, since GitHub sends the new keys only once. When GitHub refuses the renewal key, it waits a second and reads the file again, in case another process used the key first; only then does the sign-in end. A fetch that gets a 401 marks the token as rejected and starts over once with a renewed one. A network error never ends the sign-in. Keys that cannot be saved stay in memory (`LoginStore`), and every read tries to save them again.
+
+`SetupNeeded` is the `FetchError` that says what the user must do: sign in, sign in again, or choose repositories. `SnapshotCache` then drops the old alerts, in memory and on disk, instead of serving them. `app._setup_page` renders `signin.html` with status 200; the MCP tools answer with an error.
+
+Both caches get `Access.key` as `owner` and compare it at each read: when the account changes, in this process or another, they drop their data and cancel a running fetch. The files are stored under a hash of the same key. Sign-out deletes the four files and names any that is left ([ADR 0026](../adr/0026-sign-in-with-github.md)).
+
 ## Fetch flow
 
 ```mermaid
 flowchart TD
-    A[fetch_snapshot] --> B[list_owned_repos: /user/repos affiliation=owner]
+    A[fetch_snapshot] -->|token| B[list_owned_repos: /user/repos affiliation=owner]
+    A -->|sign-in| I[list_installed_repos: /user/installations, repos of the same owner]
     B --> C[skip forks/archived unless flagged]
+    I --> C
     C --> D[per repo, 8 at a time: /repos/o/n/dependabot/alerts state=open, then state=fixed,dismissed,auto_dismissed]
     D --> E{result}
     E -->|ok| F[RepoResult ok + alerts + closed]
@@ -129,7 +161,7 @@ flowchart TD
     G --> H
 ```
 
-- `GitHubClient._get` and `_post_query` (one shared `_request` path) are the only methods that send HTTP. `_post_query` only posts the constant `FIX_QUERY` to `/graphql` ([ADR 0010](../adr/0010-read-only-graphql.md)). Pages are capped at 50 per listing; 100 items per page. Per repo, `GET .../contents/.github/dependabot.yml` (then `.yaml`) sets `RepoResult.has_config` (best effort: 404 on both means missing, any other failure means unknown). The GraphQL query also reads each alert's `dependabotUpdate.pullRequest`; open ones become `Alert.pr_url`, and `classify_pr_checks` turns the PR's `isDraft`, `mergeable`, `mergeStateStatus` and `statusCheckRollup` into `Alert.pr_checks` (ready, pending, failing, conflict, blocked, draft, unknown), shown in the Checks column and returned by the MCP tools as `pull_request_checks`.
+- `GitHubClient._get` and `_post_query` (one shared `_request` path) are the only methods that send the token. `_post_query` only posts the constant `FIX_QUERY` to `/graphql` ([ADR 0010](../adr/0010-read-only-graphql.md)). Pages are capped at 50 per listing; 100 items per page. Per repo, `GET .../contents/.github/dependabot.yml` (then `.yaml`) sets `RepoResult.has_config` (best effort: 404 on both means missing, any other failure means unknown). The GraphQL query also reads each alert's `dependabotUpdate.pullRequest`; open ones become `Alert.pr_url`, and `classify_pr_checks` turns the PR's `isDraft`, `mergeable`, `mergeStateStatus` and `statusCheckRollup` into `Alert.pr_checks` (ready, pending, failing, conflict, blocked, draft, unknown), shown in the Checks column and returned by the MCP tools as `pull_request_checks`.
 - `fetch_repo_alerts` never raises: one bad repo never breaks the page. After REST succeeds it calls `fetch_fix_failures` (GraphQL, cursor-paginated) and merges `FixStatus` by alert number; any GraphQL failure leaves that repo's alerts `unknown` and never fails the repo. Repos with no alerts skip the call. Then it calls `fetch_closed_alerts` (a second REST GET, `state=fixed,dismissed,auto_dismissed`) in its own try: any failure gives `closed=()` and `closed_ok=False` on the `RepoResult` and never fails the repo. A rate limit on that call sets a separate sticky `closed_rate_limited` flag and never `rate_limited`, so open fetches for later repos continue ([ADR 0011](../adr/0011-closed-alert-history.md)).
 - After a rate limit, `GitHubClient.rate_limited` is sticky and remaining repos get `rate_limited` without further requests. Any 403 carrying `retry-after` counts as a rate limit (GitHub uses it for secondary limits), so the run halts rather than keep hitting the API.
 - Each time a limit is marked, `GitHubClient._record_limit` stores a `RateLimit` (source `rest`, `graphql` or `closed`, reset time from `retry-after`, else `x-ratelimit-reset`, when plausible) in `rate_limit_events`; `fetch_snapshot` puts them on `Snapshot.rate_limits` ([ADR 0012](../adr/0012-rate-limit-banner.md)).

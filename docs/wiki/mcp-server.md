@@ -35,8 +35,9 @@ All tools are read-only and take no token or URL.
 
 ## Behavior to know
 
+- It uses the token or the sign-in of the web page. Without either it starts anyway, and each tool answers "Not signed in. Run `dependaboard` and sign in, or set GITHUB_TOKEN." After signing in it works without a restart; after signing out it stops serving the old alerts.
 - The first call fetches every repo and can take a minute. Later calls use the cache ([architecture](architecture.md#snapshot-cache)).
-- The web page and each agent session are separate processes. With the same token and flags they reuse the snapshot saved on disk ([ADR 0017](../adr/0017-snapshot-saved-on-disk.md)), but running processes each count their own one-minute limit.
+- The web page and each agent session are separate processes. With the same token or account and the same flags they reuse the snapshot saved on disk ([ADR 0017](../adr/0017-snapshot-saved-on-disk.md)), but running processes each count their own one-minute limit.
 - Text from GitHub has control and hidden characters removed and is cut at 500 characters. A fix command or fixed package longer than that is left out, never cut. The server also tells the agent to treat it as data. This lowers the risk of prompt injection but does not remove it, see [security model](security-model.md).
 - MCP clients often start the server in the current project's directory, and a `.env` there that holds `GITHUB_TOKEN` wins over the per-user file. Pass `--env-file` to pin one.
 - Logs go to stderr with the token redacted. stdout carries only the protocol.

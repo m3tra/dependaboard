@@ -8,6 +8,9 @@ Official sources only.
 - [Using pagination in the REST API](https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api): `Link: rel=next` handling.
 - [Rate limits for the REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api): primary and secondary limits.
 - [Permissions required for fine-grained PATs](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens): which permission each endpoint needs.
+- [Device flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app#using-the-device-flow-to-generate-a-user-access-token): the sign-in with a code.
+- [Refreshing user access tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens): lifetimes, and why renewing needs no client secret.
+- [Installations a user can access](https://docs.github.com/en/rest/apps/installations): `/user/installations` and their repositories.
 
 ## Security
 - [OWASP Top 10:2021](https://owasp.org/Top10/2021/): category names (A01, A03, A05, A09, A10) used in ADR 0002.
