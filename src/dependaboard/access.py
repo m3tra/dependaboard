@@ -38,6 +38,9 @@ class FixedAccess:
     def key(self) -> str:
         return self._token
 
+    async def aclose(self) -> None:
+        """Nothing runs."""
+
 
 class LoginAccess:
     """The saved sign-in, renewed when it is about to end.

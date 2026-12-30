@@ -6,6 +6,7 @@ import logging
 import math
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from dependaboard.github import Fetcher, FetchError, Progress, SetupNeeded
 from dependaboard.models import RepoStatus, Snapshot
@@ -96,6 +97,10 @@ class SnapshotCache:
         self._loaded_at = self._last_attempt = None
         self.state, self.message = "idle", ""
 
+    @property
+    def path(self) -> Path | None:
+        return None if self._store is None else self._store.path
+
     def forget(self) -> bool:
         """Clear, and delete the saved data; whether none is left on disk."""
         self.clear()
@@ -168,6 +173,10 @@ class SnapshotCache:
             return await asyncio.wait_for(self.refresh(), seconds)
         except TimeoutError:
             return None
+
+    def show_later(self, failure: Exception) -> None:
+        """Keep an outcome for the next page load."""
+        self._failure = failure
 
     def take_failure(self) -> Exception | None:
         """Return and forget the stored outcome of an unwatched failed fetch."""

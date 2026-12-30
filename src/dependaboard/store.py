@@ -64,18 +64,18 @@ class SnapshotStore:
     """One snapshot in one file. Disk problems are logged, never raised."""
 
     def __init__(self, path: Path, key: Callable[[], str]) -> None:
-        self._path = path
+        self.path = path
         self._key = key
 
     def load(self) -> Snapshot | None:
         """The saved snapshot, or None if missing, damaged or for another setup."""
         try:
-            saved = _ADAPTER.validate_json(self._path.read_bytes())
+            saved = _ADAPTER.validate_json(self.path.read_bytes())
         except FileNotFoundError:
             return None
         except (OSError, ValidationError):
             # Path only: validation messages quote the file's contents.
-            log.warning("Could not read saved alerts %s; ignoring them", self._path)
+            log.warning("Could not read saved alerts %s; ignoring them", self.path)
             return None
         if saved.key != self._key() or not _links_are_safe(saved.snapshot):
             return None
@@ -83,11 +83,11 @@ class SnapshotStore:
 
     def save(self, snapshot: Snapshot) -> None:
         """Replace the file in one step, readable by the current user only."""
-        _write(self._path, _ADAPTER.dump_json(_Saved(self._key(), snapshot)))
+        _write(self.path, _ADAPTER.dump_json(_Saved(self._key(), snapshot)))
 
     def delete(self) -> bool:
         """Whether no alerts are left on disk."""
-        return _delete(self._path)
+        return _delete(self.path)
 
 
 def _write(path: Path, data: bytes) -> bool:
@@ -241,7 +241,7 @@ class SeenStore:
     """The alerts last marked as seen, in memory and, given a path, in one file."""
 
     def __init__(self, path: Path | None) -> None:
-        self._path = path
+        self.path = path
         self._seen: Seen | None = None
 
     def since(self, snapshot: Snapshot) -> Seen:
@@ -250,18 +250,18 @@ class SeenStore:
 
     def mark(self, snapshot: Snapshot) -> Seen:
         self._seen = mark_seen(snapshot, self._current())
-        if self._path is not None:
-            _write(self._path, _SEEN_ADAPTER.dump_json(self._seen))
+        if self.path is not None:
+            _write(self.path, _SEEN_ADAPTER.dump_json(self._seen))
         return self._seen
 
     def clear(self) -> bool:
         """Forget the mark; whether none is left on disk."""
         self._seen = None
-        return self._path is None or _delete(self._path)
+        return self.path is None or _delete(self.path)
 
     def _current(self) -> Seen | None:
-        if self._seen is None and self._path is not None:
-            self._seen = _load_seen(self._path)
+        if self._seen is None and self.path is not None:
+            self._seen = _load_seen(self.path)
         return self._seen
 
 
@@ -279,27 +279,27 @@ class SbomStore:
     """All SBOMs in one file. Disk problems are logged, never raised."""
 
     def __init__(self, path: Path, key: Callable[[], str]) -> None:
-        self._path = path
+        self.path = path
         self._key = key
 
     def load(self) -> tuple[RepoSbom, ...]:
         """The saved SBOMs; empty if missing, damaged or for another setup."""
         try:
-            saved = _SBOM_ADAPTER.validate_json(self._path.read_bytes())
+            saved = _SBOM_ADAPTER.validate_json(self.path.read_bytes())
         except FileNotFoundError:
             return ()
         except (OSError, ValidationError):
-            log.warning("Could not read saved SBOMs %s; ignoring them", self._path)
+            log.warning("Could not read saved SBOMs %s; ignoring them", self.path)
             return ()
         return saved.sboms if saved.key == self._key() else ()
 
     def save(self, sboms: Iterable[RepoSbom]) -> None:
         saved = _SavedSboms(self._key(), tuple(sboms))
-        _write(self._path, _SBOM_ADAPTER.dump_json(saved))
+        _write(self.path, _SBOM_ADAPTER.dump_json(saved))
 
     def delete(self) -> bool:
         """Whether no SBOMs are left on disk."""
-        return _delete(self._path)
+        return _delete(self.path)
 
 
 def make_sbom_store(

@@ -40,7 +40,16 @@ from dependaboard.fix_command import (
     shared_command,
     shared_notes,
 )
-from dependaboard.github import Fetcher, FetchError, Progress
+from dependaboard.github import (
+    Access,
+    Fetcher,
+    FetchError,
+    Progress,
+    Setup,
+    SetupNeeded,
+)
+from dependaboard.github_login import INSTALL_URL, REVOKE_URL, VERIFY_URL
+from dependaboard.login_flow import LoginFlow, LoginState
 from dependaboard.models import (
     Alert,
     RepoStatus,
@@ -158,6 +167,7 @@ TEMPLATE_HELPERS: dict[str, Any] = {
     "fix_version": fix_version,
     "group_href": group_href,
     "groupings": list(Grouping),
+    "install_url": INSTALL_URL,
     "installed": installed,
     "installed_all": installed_all,
     "likely": likely,
@@ -167,6 +177,7 @@ TEMPLATE_HELPERS: dict[str, Any] = {
     "odds": odds,
     "repo_href": repo_href,
     "repo_url": safe_repo_url,
+    "revoke_url": REVOKE_URL,
     "section_title": section_title,
     "settings_url": safe_repo_settings_url,
     "severity_href": severity_href,
@@ -178,6 +189,7 @@ TEMPLATE_HELPERS: dict[str, Any] = {
     "step_href": step_href,
     "step_label": step_label,
     "step_phrase": step_phrase,
+    "verify_url": VERIFY_URL,
 }
 
 
@@ -222,6 +234,13 @@ def is_same_origin(request: Request, settings: Settings) -> bool:
     if referer is None:
         return False
     return _origin_of(referer) in settings.allowed_origins
+
+
+def _refuse_other_origin(request: Request, settings: Settings) -> Response | None:
+    if is_same_origin(request, settings):
+        return None
+    log.warning("Rejected cross-origin POST %r", request.url.path)
+    return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
 
 
 def _known_values(snapshot: Snapshot) -> tuple[list[str], list[str]]:
@@ -411,9 +430,8 @@ def _retry_headers(limited: RefreshLimited) -> dict[str, str]:
 def _add_progress_routes(app: FastAPI, settings: Settings) -> None:
     @app.post("/refresh/start")
     async def refresh_start(request: Request) -> Response:
-        if not is_same_origin(request, settings):
-            log.warning("Rejected cross-origin POST %r", request.url.path)
-            return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
+        if refused := _refuse_other_origin(request, settings):
+            return refused
         try:
             app.state.cache.start_refresh()
         except RefreshLimited as limited:
@@ -426,9 +444,8 @@ def _add_progress_routes(app: FastAPI, settings: Settings) -> None:
 
     @app.post("/refresh/cancel")
     async def refresh_cancel(request: Request) -> Response:
-        if not is_same_origin(request, settings):
-            log.warning("Rejected cross-origin POST %r", request.url.path)
-            return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
+        if refused := _refuse_other_origin(request, settings):
+            return refused
         app.state.cache.cancel()
         return JSONResponse(app.state.cache.status())
 
@@ -454,6 +471,9 @@ async def _first_snapshot(cache: SnapshotCache, wait: float) -> Snapshot | None:
 def _failure_page(
     templates: Jinja2Templates, request: Request, failure: FetchError | RefreshCancelled
 ) -> Response:
+    login = request.app.state.login
+    if isinstance(failure, SetupNeeded) and login is not None:
+        return _setup_page(templates, request, failure.setup, login)
     if isinstance(failure, RefreshCancelled):
         return templates.TemplateResponse(
             request,
@@ -468,6 +488,36 @@ def _failure_page(
         {"message": failure.message, "hint": hint},
         status_code=HTTPStatus.BAD_GATEWAY,
     )
+
+
+# What the start page says about the sign-in before.
+_NOTICES = frozenset(
+    {
+        LoginState.EXPIRED,
+        LoginState.DENIED,
+        LoginState.FAILED,
+        LoginState.SIGNED_OUT,
+    }
+)
+
+
+def _setup_page(
+    templates: Jinja2Templates,
+    request: Request,
+    setup: Setup,
+    login: LoginFlow,
+) -> Response:
+    """Sign in, enter the code, or choose repositories."""
+    context: dict[str, object] = {"view": "start", "notice": ""}
+    if setup is Setup.CHOOSE_REPOS:
+        context["view"] = "choose"
+    elif login.state is LoginState.WAITING:
+        context |= {"view": "code", "user_code": login.user_code}
+    elif setup is Setup.ENDED:
+        context["notice"] = "ended"
+    elif login.state in _NOTICES:
+        context["notice"] = login.state.value
+    return templates.TemplateResponse(request, "signin.html", context)
 
 
 def _limited_page(
@@ -516,13 +566,18 @@ def _add_page_routes(
         }
         return templates.TemplateResponse(request, "index.html", context)
 
+
+def _add_refresh_route(
+    app: FastAPI, settings: Settings, templates: Jinja2Templates
+) -> None:
     @app.post("/refresh")
     async def refresh(request: Request) -> Response:
-        if not is_same_origin(request, settings):
-            log.warning("Rejected cross-origin POST %r", request.url.path)
-            return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
+        if refused := _refuse_other_origin(request, settings):
+            return refused
         try:
             await app.state.cache.refresh()
+        except SetupNeeded as needed:
+            app.state.cache.show_later(needed)
         except FetchError as err:
             return _failure_page(templates, request, err)
         except RefreshLimited as limited:
@@ -535,9 +590,8 @@ def _add_page_routes(
 def _add_seen_route(app: FastAPI, settings: Settings) -> None:
     @app.post("/seen")
     async def seen(request: Request) -> Response:
-        if not is_same_origin(request, settings):
-            log.warning("Rejected cross-origin POST %r", request.url.path)
-            return PlainTextResponse("Forbidden", status_code=HTTPStatus.FORBIDDEN)
+        if refused := _refuse_other_origin(request, settings):
+            return refused
         snapshot = app.state.cache.snapshot
         if snapshot is None:
             return RedirectResponse("/", status_code=HTTPStatus.SEE_OTHER)
@@ -547,6 +601,63 @@ def _add_seen_route(app: FastAPI, settings: Settings) -> None:
         params = parse_view_params(request.query_params, *_known_values(snapshot))
         view = to_query(replace(params, new_only=False))
         return RedirectResponse(f"{view}#changes", status_code=HTTPStatus.SEE_OTHER)
+
+
+def _add_login_routes(
+    app: FastAPI, settings: Settings, templates: Jinja2Templates, login: LoginFlow
+) -> None:
+    home = partial(RedirectResponse, "/", status_code=HTTPStatus.SEE_OTHER)
+
+    @app.post("/login/start")
+    async def login_start(request: Request) -> Response:
+        if refused := _refuse_other_origin(request, settings):
+            return refused
+        await login.start()
+        return home()
+
+    @app.post("/login/cancel")
+    async def login_cancel(request: Request) -> Response:
+        if refused := _refuse_other_origin(request, settings):
+            return refused
+        login.cancel()
+        return home()
+
+    @app.get("/login/status")
+    async def login_status() -> Response:
+        return JSONResponse({"state": login.state.value})
+
+    @app.post("/login/sign-out")
+    async def sign_out(request: Request) -> Response:
+        if refused := _refuse_other_origin(request, settings):
+            return refused
+        left = _forget_everything(app, login)
+        if not left:
+            return home()
+        return templates.TemplateResponse(
+            request,
+            "error.html",
+            {
+                "heading": "Not everything was deleted",
+                "message": "These files are still here. Delete them yourself:",
+                "items": left,
+                "back": True,
+            },
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+        )
+
+
+def _forget_everything(app: FastAPI, login: LoginFlow) -> list[str]:
+    """Delete the sign-in and all it fetched; what could not be deleted."""
+    state = app.state
+    steps = [
+        (login.sign_out, login.path),
+        (state.cache.forget, state.cache.path),
+        (state.seen.clear, state.seen.path),
+    ]
+    if state.sboms is not None:
+        steps.append((state.sboms.forget, state.sboms.path))
+    # Every step runs, even after one that failed.
+    return [str(path) for remove, path in steps if not remove()]
 
 
 _LOGGED_KEY = "dependaboard.logged"
@@ -575,19 +686,28 @@ def create_app(  # noqa: PLR0913, PLR0917  # optional collaborators
     store: SnapshotStore | None = None,
     seen: SeenStore | None = None,
     sboms: SbomCache | None = None,
+    login: LoginFlow | None = None,
+    access: Access | None = None,
 ) -> FastAPI:
-    cache = SnapshotCache(fetcher, progress, clock, store=store)
+    """`login` is only there when no token is set; `access` says who is signed in."""
+    owner = (lambda: "") if access is None else access.key
+    cache = SnapshotCache(fetcher, progress, clock, store=store, owner=owner)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         yield
+        if login is not None:
+            await login.aclose()
         if sboms is not None:
             await sboms.aclose()
         await cache.aclose()
+        if access is not None:
+            await access.aclose()
 
     app = _App(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.cache = cache
     app.state.sboms = sboms
+    app.state.login = login
     app.state.seen = seen or SeenStore(None)
     app.state.settings = settings
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -595,11 +715,19 @@ def create_app(  # noqa: PLR0913, PLR0917  # optional collaborators
         loader=PackageLoader("dependaboard", "templates"), autoescape=True
     )
     env.globals.update(TEMPLATE_HELPERS)
-    templates = Jinja2Templates(env=env)
+    templates = Jinja2Templates(
+        env=env,
+        context_processors=[
+            lambda _request: {"account": None if access is None else access.account}
+        ],
+    )
 
     _add_page_routes(app, settings, templates, clock)
+    _add_refresh_route(app, settings, templates)
     _add_seen_route(app, settings)
     _add_progress_routes(app, settings)
+    if login is not None:
+        _add_login_routes(app, settings, templates, login)
 
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception) -> Response:

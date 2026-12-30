@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "account.html" import account_menu %}
 {% block title %}Dependabot alerts - dependaboard{% endblock %}
 {% block skip %}<a class="skip" href="#alerts">Skip to alerts</a>{% endblock %}
 {% block header_extra %}
@@ -12,6 +13,7 @@
   <form id="refresh-form" method="post" action="/refresh">
     <button type="submit">Refresh</button>
   </form>
+  {{ account_menu(account) }}
 </div>
 {% endblock %}
 {% macro sort_th(name, label, part, classes, title="") %}
@@ -379,6 +381,9 @@
     <li><span>{{ repo_link(result.repo, "plain") }}: {{ result.status.value|replace("_", " ") }}{% if result.message %} ({{ result.message }}){% endif %}</span>{% if result.status.value == "forbidden" %}{{ settings_link(result.repo, "Settings") }}{% endif %}</li>
     {% endfor %}
   </ul>
+  {% endif %}
+  {% if account %}
+  <p class="sub"><a href="{{ install_url }}" target="_blank" rel="noopener noreferrer">Change repositories</a></p>
   {% endif %}
 </section>
 

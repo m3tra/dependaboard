@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "account.html" import account_menu %}
+{% block title %}{% if view == "choose" %}Choose repositories{% else %}Sign in{% endif %} - dependaboard{% endblock %}
+{% block head_extra %}
+{% if view == "code" %}
+<noscript><meta http-equiv="refresh" content="5"></noscript>
+{% endif %}
+{% endblock %}
+{% block header_extra %}{% if view == "choose" %}{{ account_menu(account) }}{% endif %}{% endblock %}
+{% block content %}
+<section class="panel signin" aria-labelledby="signin-heading">
+{% if view == "code" %}
+  <h1 id="signin-heading">Enter this code on GitHub</h1>
+  <button type="button" class="copy code" data-copy="{{ user_code }}" aria-label="Copy code: {{ user_code }}">
+    <code>{{ user_code }}</code>
+    <svg class="icon-copy" width="18" height="18" aria-hidden="true" focusable="false"><use href="/static/icons.svg#copy"/></svg>
+    <svg class="icon-check" width="18" height="18" aria-hidden="true" focusable="false"><use href="/static/icons.svg#check"/></svg>
+  </button>
+  <p><a class="primary" href="{{ verify_url }}" target="_blank" rel="noopener noreferrer">Open github.com/login/device</a></p>
+  <form class="signin-wait" method="post" action="/login/cancel">
+    <p id="login-status" class="sub" role="status">Waiting for GitHub&hellip;</p>
+    <button type="submit">Cancel</button>
+  </form>
+  <p class="sub">The code works for 15 minutes. This page moves on once you have confirmed.</p>
+  <p id="announce" class="visually-hidden" role="status"></p>
+  <script src="/static/copy.js" defer></script>
+  <script src="/static/login.js" defer></script>
+{% elif view == "choose" %}
+  <h1 id="signin-heading">Choose the repositories to watch</h1>
+  <p>{% if account %}Signed in as {{ account }}. {% endif %}GitHub asks which repositories dependaboard may read. It shows the ones you own.</p>
+  <div class="signin-actions">
+    <a class="primary" href="{{ install_url }}" target="_blank" rel="noopener noreferrer">Choose on GitHub</a>
+    <form method="post" action="/refresh">
+      <button type="submit">Check again</button>
+    </form>
+  </div>
+{% else %}
+  {% if notice == "signed_out" %}
+  <p class="notice" role="status">You are signed out. Your access and the saved alerts are deleted from this computer. To withdraw the permission as well, <a href="{{ revoke_url }}" target="_blank" rel="noopener noreferrer">revoke dependaboard on GitHub</a>.</p>
+  {% elif notice %}
+  <p class="notice" role="status">{{ {
+    "ended": "Your sign-in has ended. Sign in again to go on.",
+    "expired": "The code has expired. Sign in again to get a new one.",
+    "denied": "You declined on GitHub. Nothing was changed.",
+    "failed": "Signing in did not work. Check your connection and try again.",
+  }[notice] }}</p>
+  {% endif %}
+  <h1 id="signin-heading">Sign in to see your Dependabot alerts</h1>
+  <p>dependaboard only reads. Your access stays on this computer.</p>
+  <form method="post" action="/login/start">
+    <button type="submit" class="primary">Sign in with GitHub</button>
+  </form>
+  <p class="sub">GitHub will ask for read access to code. dependaboard uses it for two things only: the list of packages in a repository, and whether it has a dependabot.yml.</p>
+  <p class="sub">Prefer a token? Set GITHUB_TOKEN and restart.</p>
+{% endif %}
+</section>
+{% endblock %}

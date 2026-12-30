@@ -1,16 +1,25 @@
 {% extends "base.html" %}
+{% from "account.html" import account_menu %}
 {% block title %}Error - dependaboard{% endblock %}
 {% block header_extra %}
 <div class="header-meta">
   <form method="post" action="/refresh">
     <button type="submit">Retry</button>
   </form>
+  {{ account_menu(account) }}
 </div>
 {% endblock %}
 {% block content %}
 <section class="panel panel-warn" role="alert" aria-labelledby="error-heading">
   <h1 id="error-heading">{{ heading|default("Could not load alerts") }}</h1>
   <p>{{ message }}</p>
+  {% if items %}
+  <ul>
+    {% for item in items %}
+    <li><code>{{ item }}</code></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   {% if hint %}
   <p class="hint">{{ hint }}</p>
   {% endif %}

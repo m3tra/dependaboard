@@ -1,0 +1,11 @@
+{# Who is signed in; nothing with a token the user set. #}
+{% macro account_menu(account) %}
+{% if account %}
+<div class="account-menu">
+  <span class="account cut" title="Signed in as {{ account }}">{{ account }}</span>
+  <form method="post" action="/login/sign-out">
+    <button type="submit">Sign out</button>
+  </form>
+</div>
+{% endif %}
+{% endmacro %}

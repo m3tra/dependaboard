@@ -84,6 +84,7 @@ def test_light_scheme_overrides_every_token():
         ("--muted", "--bg"),
         ("--muted", "--panel"),
         ("--accent", "--panel"),
+        ("--on-sev", "--accent"),
         ("--pr-open", "--bg"),
         ("--pr-open", "--panel"),
         *[(f"--sev-{s}", "--panel") for s in SEVERITIES],

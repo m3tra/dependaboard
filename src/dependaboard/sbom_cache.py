@@ -6,6 +6,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from dependaboard.github import FetchError
 from dependaboard.sbom import RepoSbom
@@ -57,6 +58,10 @@ class SbomCache:
         if self._task is not None:
             self._task.cancel()
         self._task = self._sboms = self._ended_at = None
+
+    @property
+    def path(self) -> Path | None:
+        return None if self._store is None else self._store.path
 
     def forget(self) -> bool:
         """Clear, and delete the saved data; whether none is left on disk."""

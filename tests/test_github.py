@@ -1449,6 +1449,9 @@ class FakeAccess:
     def key(self) -> str:
         return "account:7"
 
+    async def aclose(self) -> None:
+        """Nothing runs."""
+
 
 def only_for(
     token: str, answer: httpx.Response

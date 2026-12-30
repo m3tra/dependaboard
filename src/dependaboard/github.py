@@ -126,6 +126,9 @@ class Access(Protocol):
     def key(self) -> str:
         """Names whose alerts these are. Secret for a token the user set."""
 
+    async def aclose(self) -> None:
+        """Finish what must not be cut off (app shutdown)."""
+
 
 def build_client(token: str) -> httpx.AsyncClient:
     return httpx.AsyncClient(
