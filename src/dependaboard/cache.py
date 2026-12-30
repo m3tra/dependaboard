@@ -199,14 +199,16 @@ class SnapshotCache:
             if self._store is not None:
                 self._store.save(self._snapshot)
         except FetchError as err:
-            log.warning("Refresh failed: %s", err.status.value)
             self.state, self.message = "error", err.message
             self._failure = err
             if isinstance(err, SetupNeeded):
+                log.info("No alerts loaded: %s", err.message)
                 self._snapshot = self._loaded_at = None
                 self._loaded_for = self._owner()  # may have changed with it
                 if self._store is not None:
                     self._store.delete()
+            else:
+                log.warning("Refresh failed: %s", err.status.value)
             raise
         except asyncio.CancelledError:
             # A newer fetch may already own the state; only the current one reports.

@@ -1,6 +1,7 @@
 """Cache expiry (5 minutes) and the refresh limit (one per minute)."""
 
 import asyncio
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -233,6 +234,24 @@ async def test_end_of_a_sign_in_found_in_the_background_is_shown_once(
     failure = cache.take_failure()
     assert isinstance(failure, SetupNeeded)
     assert failure.setup is Setup.ENDED
+
+
+async def test_missing_sign_in_is_not_logged_as_a_failure(
+    clock: Clock, caplog: pytest.LogCaptureFixture
+) -> None:
+    cache = SnapshotCache(Script(SetupNeeded(Setup.SIGN_IN), BOOM), clock=clock)
+    with caplog.at_level(logging.INFO, logger="dependaboard"):
+        with pytest.raises(SetupNeeded):
+            await cache.get()
+        assert [(r.levelname, r.message) for r in caplog.records] == [
+            ("INFO", "No alerts loaded: Not signed in")
+        ]
+        caplog.clear()
+        with pytest.raises(FetchError):
+            await cache.get()
+        assert [(r.levelname, r.message) for r in caplog.records] == [
+            ("WARNING", "Refresh failed: error")
+        ]
 
 
 async def test_clear_forgets_the_data_and_the_limit(clock: Clock) -> None:
