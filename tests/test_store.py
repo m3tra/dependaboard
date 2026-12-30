@@ -23,7 +23,14 @@ from dependaboard.models import (
     Severity,
     Snapshot,
 )
-from dependaboard.store import SnapshotStore, make_store, store_key
+from dependaboard.store import (
+    Login,
+    LoginStore,
+    SnapshotStore,
+    make_login_store,
+    make_store,
+    store_key,
+)
 
 NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
 URL = "https://github.com/me/app/security/dependabot/1"
@@ -239,3 +246,98 @@ def test_unreadable_pull_request_survives_a_restart(path: Path) -> None:
     loaded = SnapshotStore(path, "key").load()
     assert loaded is not None
     assert loaded.alerts[0].pr_denied is True
+
+
+LOGIN = Login(7, "octocat", "acc_SECRET", NOW + timedelta(hours=8), "ref_SECRET")
+
+
+def test_login_round_trip(tmp_path: Path) -> None:
+    path = tmp_path / "new" / "login.json"
+    assert LoginStore(path).save(LOGIN) is True
+    assert LoginStore(path).load() == LOGIN
+
+
+def test_login_repr_hides_the_keys() -> None:
+    assert "octocat" in repr(LOGIN)
+    assert "SECRET" not in repr(LOGIN)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_login_file_is_private_to_the_user(tmp_path: Path) -> None:
+    path = tmp_path / "login.json"
+    LoginStore(path).save(LOGIN)
+    assert path.stat().st_mode & 0o077 == 0
+
+
+def test_missing_login_file_is_silent(tmp_path: Path, caplog) -> None:
+    assert LoginStore(tmp_path / "login.json").load() is None
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("{", "SECRET"),
+        ('"account_id":7', '"account_id":"SECRET"'),
+        ("octocat", "../SECRET"),
+        ("acc_SECRET", ""),
+        ("ref_SECRET", "ref SECRET"),
+        ("acc_SECRET", "acc\\nSECRET"),
+        ("Z", ""),  # a time without a zone cannot be compared
+    ],
+)
+def test_damaged_login_file_is_ignored_with_a_warning(
+    tmp_path: Path, caplog, old: str, new: str
+) -> None:
+    path = tmp_path / "login.json"
+    LoginStore(path).save(LOGIN)
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    assert LoginStore(path).load() is None
+    assert str(path) in caplog.text
+    assert "SECRET" not in caplog.text
+
+
+def test_login_that_cannot_be_saved_says_so(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x", encoding="utf-8")
+    assert LoginStore(blocker / "login.json").save(LOGIN) is False
+
+
+def test_delete_removes_the_login(tmp_path: Path) -> None:
+    store = LoginStore(tmp_path / "login.json")
+    store.save(LOGIN)
+    assert store.delete() is True
+    assert store.load() is None
+    assert store.delete() is True  # already gone
+
+
+def test_delete_reports_a_file_that_stays(tmp_path: Path, monkeypatch, caplog) -> None:
+    path = tmp_path / "login.json"
+    store = LoginStore(path)
+    store.save(LOGIN)
+
+    def deny(_self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(Path, "unlink", deny)
+    assert store.delete() is False
+    assert str(path) in caplog.text
+
+
+def test_login_store_without_a_home_directory(monkeypatch) -> None:
+    def no_home() -> Path:
+        raise RuntimeError
+
+    monkeypatch.setattr(Path, "home", no_home)
+    store = make_login_store()
+    assert store.load() is None
+    assert store.save(LOGIN) is False
+    assert store.delete() is True
+
+
+def test_login_store_uses_the_home_config_folder(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    make_login_store().save(LOGIN)
+    assert (tmp_path / ".config" / "dependaboard" / "login.json").is_file()

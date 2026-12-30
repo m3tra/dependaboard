@@ -37,6 +37,9 @@ BROWSER_POLL_SECONDS = 0.1
 SHUTDOWN_TIMEOUT_SECONDS = 10
 EXIT_AUTH_ERROR = 2
 _MSG_BAD_PORT = f"port must be an integer between {MIN_PORT} and {MAX_PORT}"
+_MSG_NOT_SET = (
+    "No GITHUB_TOKEN found (env var, env file or ~/.config/dependaboard/.env)"
+)
 COMMAND_SERVE = "serve"
 COMMAND_MCP = "mcp"
 COMMANDS = (COMMAND_SERVE, COMMAND_MCP)
@@ -164,6 +167,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         token = resolve_token(env_file=args.env_file)
     except AuthError as err:
         log.error(str(err))  # noqa: TRY400  # message is already user-facing
+        return EXIT_AUTH_ERROR
+    if token is None:
+        log.error(_MSG_NOT_SET)
         return EXIT_AUTH_ERROR
     redactor.add_secret(token)
 

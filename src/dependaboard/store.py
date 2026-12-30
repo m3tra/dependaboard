@@ -1,10 +1,12 @@
-"""Files kept between runs: last snapshot, alerts marked as seen, and SBOMs."""
+"""Files kept between runs: the sign-in, last snapshot, seen alerts and SBOMs."""
 
 import hashlib
 import logging
+import re
 import tempfile
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
@@ -80,8 +82,8 @@ class SnapshotStore:
         _write(self._path, _ADAPTER.dump_json(_Saved(self._key, snapshot)))
 
 
-def _write(path: Path, data: bytes) -> None:
-    """Replace a file in one step; disk problems are logged, never raised."""
+def _write(path: Path, data: bytes) -> bool:
+    """Replace a file in one step. Disk problems are logged and give False."""
     temp: Path | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -96,6 +98,18 @@ def _write(path: Path, data: bytes) -> None:
         log.warning("Could not save %s", path)
         if temp is not None:
             _discard(temp)
+        return False
+    return True
+
+
+def _delete(path: Path) -> bool:
+    """Whether the file is gone; disk problems are logged, never raised."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        log.warning("Could not delete %s", path)
+        return False
+    return True
 
 
 def _discard(temp: Path) -> None:
@@ -103,6 +117,72 @@ def _discard(temp: Path) -> None:
         temp.unlink(missing_ok=True)
     except OSError:
         log.warning("Could not remove temporary file %s", temp)
+
+
+@dataclass(frozen=True)
+class Login:
+    """A sign-in with GitHub. Its keys must never be shown or logged."""
+
+    account_id: int
+    account: str
+    access_token: str = field(repr=False)
+    expires_at: datetime
+    refresh_token: str = field(repr=False)
+
+
+_LOGIN_ADAPTER = TypeAdapter(Login)
+_ACCOUNT = re.compile(r"[A-Za-z0-9_-]{1,100}")
+_KEY = re.compile(r"[!-~]+")  # visible ASCII: safe in a header
+
+
+def _is_usable(login: Login) -> bool:
+    return (
+        _ACCOUNT.fullmatch(login.account) is not None
+        and _KEY.fullmatch(login.access_token) is not None
+        and _KEY.fullmatch(login.refresh_token) is not None
+        and login.expires_at.tzinfo is not None
+    )
+
+
+class LoginStore:
+    """The sign-in in one file, shared by every running dependaboard."""
+
+    def __init__(self, path: Path | None) -> None:
+        self.path = path
+
+    def load(self) -> Login | None:
+        if self.path is None:
+            return None
+        try:
+            login = _LOGIN_ADAPTER.validate_json(self.path.read_bytes())
+        except FileNotFoundError:
+            return None
+        except (OSError, ValidationError):
+            login = None
+        if login is None or not _is_usable(login):
+            # Path only: the contents hold the keys.
+            log.warning("Could not read the sign-in %s; ignoring it", self.path)
+            return None
+        return login
+
+    def save(self, login: Login) -> bool:
+        """Whether it was saved, readable by the current user only."""
+        if self.path is None:
+            return False
+        return _write(self.path, _LOGIN_ADAPTER.dump_json(login))
+
+    def delete(self) -> bool:
+        """Whether no sign-in is left on disk."""
+        return self.path is None or _delete(self.path)
+
+
+def make_login_store() -> LoginStore:
+    """Saved in the per-user config folder; without a home nothing is kept."""
+    try:
+        folder = Path.home() / ".config" / "dependaboard"
+    except RuntimeError:
+        return LoginStore(None)
+    return LoginStore(folder / "login.json")
 
 
 class SeenStore:

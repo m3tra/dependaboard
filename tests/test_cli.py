@@ -113,6 +113,13 @@ def test_main_auth_failure_returns_2_and_skips_server(fakes, capsys):
     assert "no token anywhere" in capsys.readouterr().err
 
 
+def test_main_without_token_returns_2(fakes, capsys):
+    fakes.token = None
+    assert cli.main(["--no-browser"]) == 2
+    assert fakes.run == []
+    assert "GITHUB_TOKEN" in capsys.readouterr().err
+
+
 def test_main_registers_token_for_redaction(fakes, capsys):
     assert cli.main(["--no-browser"]) == 0
     logging.getLogger("x").warning("tok_abc")

@@ -120,6 +120,13 @@ The documentation does not settle these, so the first task tries them before any
 - The Checks permission fills in the pull request state for private repositories.
 - An installation limited to some repositories lists exactly those.
 
+**Result, 2026-12-30,** with the app installed on one private and one public repository:
+
+- Access lasts 28800 seconds and comes with a renewal key. Renewing works without a client secret, and the old access then gets a 401.
+- The installation lists exactly the chosen repositories.
+- Alerts, `.github/dependabot.yml`, the SBOM report and the GraphQL query work on both, without permission errors.
+- Not tried: the pull request state, because neither repository had an open Dependabot pull request.
+
 If one fails, that feature degrades as it does today for a token without the permission, and the user hears about it before the build goes on.
 
 ## Left to the builder
