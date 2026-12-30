@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -11,8 +12,9 @@ from dependaboard.cache import (
     RefreshLimited,
     SnapshotCache,
 )
-from dependaboard.github import FetchError
+from dependaboard.github import FetchError, Setup, SetupNeeded
 from dependaboard.models import RepoStatus, Snapshot
+from dependaboard.store import SnapshotStore
 
 START = datetime(2026, 12, 1, tzinfo=UTC)
 OLD = Snapshot((), START)
@@ -173,3 +175,129 @@ async def test_cancelled_background_refresh_does_not_restart_at_once(
     assert cache.cancel() is True
     assert await cache.get_within(1.0) is OLD
     assert cache.state == "cancelled"
+
+
+def files_in(folder: Path) -> list[Path]:
+    return list(folder.iterdir())
+
+
+class Owner:
+    """Whose sign-in is saved; "" when nobody is signed in."""
+
+    def __init__(self, name: str = "account:7") -> None:
+        self.name = name
+
+    def __call__(self) -> str:
+        return self.name
+
+
+def store_at(path: Path, owner: Owner) -> SnapshotStore:
+    return SnapshotStore(path / "snapshot.json", owner)
+
+
+@pytest.mark.parametrize("setup", list(Setup))
+async def test_setup_needed_drops_the_old_alerts(
+    clock: Clock, tmp_path: Path, setup: Setup
+) -> None:
+    owner = Owner()
+    store = store_at(tmp_path, owner)
+    fetch = Script(OLD, SetupNeeded(setup))
+    cache = SnapshotCache(fetch, clock=clock, store=store, owner=owner)
+    await cache.get()
+    clock.advance(SNAPSHOT_TTL)
+    for _ in range(2):  # the saved file must not bring them back either
+        with pytest.raises(SetupNeeded):
+            await cache.get()
+        assert cache.snapshot is None
+    assert store.load() is None
+
+
+async def test_end_of_a_sign_in_found_in_the_background_is_shown_once(
+    clock: Clock,
+) -> None:
+    owner = Owner()
+    outcomes = Script(OLD, SetupNeeded(Setup.ENDED))
+
+    async def fetch() -> Snapshot:
+        if outcomes.calls:
+            owner.name = ""  # what ending a sign-in does
+        return await outcomes()
+
+    cache = SnapshotCache(fetch, clock=clock, owner=owner)
+    await cache.get()
+    clock.advance(SNAPSHOT_TTL)
+    assert await cache.get_within(1.0) is OLD
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert cache.snapshot is None
+    failure = cache.take_failure()
+    assert isinstance(failure, SetupNeeded)
+    assert failure.setup is Setup.ENDED
+
+
+async def test_clear_forgets_the_data_and_the_limit(clock: Clock) -> None:
+    cache = SnapshotCache(Script(OLD, NEW), clock=clock)
+    await cache.get()
+    cache.clear()
+    assert cache.snapshot is None
+    assert cache.state == "idle"
+    assert await cache.refresh() is NEW
+
+
+async def test_clear_during_a_fetch_saves_nothing(clock: Clock, tmp_path: Path) -> None:
+    gate = asyncio.Event()
+
+    async def slow() -> Snapshot:
+        await gate.wait()
+        return OLD
+
+    owner = Owner()
+    store = store_at(tmp_path, owner)
+    cache = SnapshotCache(slow, clock=clock, store=store, owner=owner)
+    cache.start_refresh()
+    await asyncio.sleep(0)
+    assert cache.forget() is True
+    gate.set()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert cache.snapshot is None
+    assert files_in(tmp_path) == []
+
+
+async def test_forget_also_deletes_the_saved_alerts(
+    clock: Clock, tmp_path: Path
+) -> None:
+    owner = Owner()
+    store = store_at(tmp_path, owner)
+    cache = SnapshotCache(Script(OLD), clock=clock, store=store, owner=owner)
+    await cache.get()
+    assert cache.forget() is True
+    assert store.load() is None
+
+
+async def test_other_account_in_another_process_drops_the_old_alerts(
+    clock: Clock,
+) -> None:
+    owner = Owner()
+    cache = SnapshotCache(Script(OLD, NEW), clock=clock, owner=owner)
+    await cache.get()
+    owner.name = "account:8"
+    assert cache.snapshot is None
+    assert await cache.get() is NEW
+
+
+async def test_alerts_fetched_for_the_previous_account_are_not_kept(
+    clock: Clock, tmp_path: Path
+) -> None:
+    owner = Owner()
+    outcomes = Script(OLD, NEW)
+
+    async def fetch() -> Snapshot:
+        snapshot = await outcomes()
+        owner.name = "account:8"  # signed in as someone else meanwhile
+        return snapshot
+
+    store = store_at(tmp_path, owner)
+    cache = SnapshotCache(fetch, clock=clock, store=store, owner=owner)
+    assert await cache.refresh() is NEW
+    assert store.load() == NEW

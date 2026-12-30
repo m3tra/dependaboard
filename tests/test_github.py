@@ -16,6 +16,8 @@ from dependaboard.github import (
     FetchError,
     GitHubClient,
     Progress,
+    Setup,
+    SetupNeeded,
     TokenRejected,
     build_client,
     classify_error,
@@ -1482,3 +1484,136 @@ async def test_rejected_fixed_token_is_not_tried_again():
         await github.make_fetcher(FixedAccess("t"), True, True)()
     assert err.value.message == "Token rejected (invalid or expired)"
     assert route.call_count == 1
+
+
+INSTALLS_URL = "https://api.github.com/user/installations"
+
+
+def install(number: int, *repos: dict, **fields: object) -> dict:
+    respx.get(f"{INSTALLS_URL}/{number}/repositories").respond(
+        json={"total_count": len(repos), "repositories": list(repos)}
+    )
+    return {"id": number, "suspended_at": None, **fields}
+
+
+def installs(*found: dict) -> None:
+    respx.get(INSTALLS_URL).respond(
+        json={"total_count": len(found), "installations": list(found)}
+    )
+
+
+async def installed(forks: bool = True, archived: bool = True) -> list[str]:
+    async with build_client("t") as client:
+        repos = await GitHubClient(client).list_installed_repos("Me", forks, archived)
+    return [repo.full_name for repo in repos]
+
+
+@respx.mock
+async def test_repos_come_from_every_installation_and_page():
+    installs({"id": 1}, install(2, repo_json(name="c")))
+    first = f"{INSTALLS_URL}/1/repositories"
+    respx.get(first, params={"page": "2"}).respond(
+        json={"repositories": [repo_json(name="b")]}
+    )
+    respx.get(first, params={"per_page": "100"}).respond(
+        json={"repositories": [repo_json(name="a")]}, headers=link(f"{first}?page=2")
+    )
+    assert await installed() == ["me/a", "me/b", "me/c"]
+
+
+@respx.mock
+async def test_suspended_and_odd_installations_are_skipped():
+    installs(
+        install(1, repo_json(name="a"), suspended_at="2026-12-01T00:00:00Z"),
+        {"id": "../../user", "suspended_at": None},
+        {"id": True},
+        install(2, repo_json(name="b")),
+    )
+    assert await installed() == ["me/b"]
+
+
+@respx.mock
+async def test_repos_of_other_owners_are_left_out():
+    """The owner is compared without case: "Me" is "me"."""
+    installs(install(1, repo_json(name="a"), repo_json(owner="acme", name="b")))
+    assert await installed() == ["me/a"]
+
+
+@respx.mock
+async def test_installed_repos_follow_the_flags():
+    installs(
+        install(
+            1,
+            repo_json(name="a"),
+            repo_json(name="f", fork=True),
+            repo_json(name="z", archived=True),
+        )
+    )
+    assert await installed(forks=False, archived=False) == ["me/a"]
+    assert await installed(forks=True, archived=False) == ["me/a", "me/f"]
+
+
+@respx.mock
+@pytest.mark.parametrize("found", [(), (repo_json(owner="acme"),)])
+async def test_no_repo_asks_to_choose_some(found: tuple[dict, ...]):
+    installs(*([install(1, *found)] if found else []))
+    with pytest.raises(SetupNeeded) as needed:
+        await installed()
+    assert needed.value.setup is Setup.CHOOSE_REPOS
+
+
+@respx.mock
+async def test_repos_all_left_out_by_the_flags_are_no_missing_choice():
+    installs(install(1, repo_json(fork=True)))
+    assert await installed(forks=False) == []
+
+
+@respx.mock
+@pytest.mark.parametrize("body", [[], {}, {"installations": {}}])
+async def test_odd_installations_answer_is_an_error(body: object):
+    """Not "no repositories chosen", which would be a wrong claim."""
+    respx.get(INSTALLS_URL).respond(json=body)
+    with pytest.raises(FetchError) as err:
+        await installed()
+    assert not isinstance(err.value, SetupNeeded)
+
+
+@respx.mock
+async def test_sign_in_fetches_the_installed_repos():
+    installs(install(1, repo_json(name="a")))
+    respx.get(alerts_url("a")).respond(json=[])
+    access = FakeAccess("t")
+    access.account = "me"
+    snapshot = await github.make_fetcher(access, True, True)()
+    assert [r.repo for r in snapshot.results] == ["me/a"]
+
+
+@respx.mock
+async def test_access_renewed_elsewhere_during_a_fetch_repeats_it():
+    """Otherwise every repo after that moment would look forbidden."""
+    installs(install(1, repo_json(name="a")))
+    route = respx.get(alerts_url("a"))
+    route.side_effect = only_for("new", httpx.Response(200, json=[]))
+    access = FakeAccess("old", "new")
+    access.account = "me"
+    snapshot = await github.make_fetcher(access, True, True)()
+    assert [r.status for r in snapshot.results] == [RepoStatus.OK]
+
+
+@respx.mock
+async def test_fetch_account():
+    respx.get("https://api.github.com/user").respond(json={"id": 7, "login": "octocat"})
+    async with build_client("t") as client:
+        assert await GitHubClient(client).fetch_account() == (7, "octocat")
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "body",
+    [[], {}, {"id": "7", "login": "o"}, {"id": 7, "login": "a b"}, {"id": 7}],
+)
+async def test_odd_account_answer_is_an_error(body: object):
+    respx.get("https://api.github.com/user").respond(json=body)
+    async with build_client("t") as client:
+        with pytest.raises(FetchError):
+            await GitHubClient(client).fetch_account()

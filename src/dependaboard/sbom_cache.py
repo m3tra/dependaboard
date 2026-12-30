@@ -26,7 +26,10 @@ class SbomCache:
         fetcher: SbomFetcher,
         store: SbomStore | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        owner: Callable[[], str] = lambda: "",
     ) -> None:
+        self._owner = owner
+        self._loaded_for = ""
         self._fetcher = fetcher
         self._store = store
         self._clock = clock
@@ -36,10 +39,29 @@ class SbomCache:
 
     @property
     def sboms(self) -> Mapping[str, RepoSbom]:
+        self._check_owner()
         if self._sboms is None:
             saved = self._store.load() if self._store is not None else ()
             self._sboms = {s.repo: s for s in saved}
         return self._sboms
+
+    def _check_owner(self) -> None:
+        """Drop the SBOMs of an account that is no longer the one signed in."""
+        owner = self._owner()
+        if owner != self._loaded_for:
+            self.clear()
+            self._loaded_for = owner
+
+    def clear(self) -> None:
+        """Back to the start: no data, no running fetch, no pause."""
+        if self._task is not None:
+            self._task.cancel()
+        self._task = self._sboms = self._ended_at = None
+
+    def forget(self) -> bool:
+        """Clear, and delete the saved data; whether none is left on disk."""
+        self.clear()
+        return self._store is None or self._store.delete()
 
     def _is_over(self, since: datetime, period: timedelta) -> bool:
         """Also true if the clock moved back."""
@@ -53,6 +75,7 @@ class SbomCache:
 
     def ensure(self, repos: Sequence[str]) -> None:
         """Start fetching what is due, unless a fetch runs or has just ended."""
+        self._check_owner()
         if self._task is not None and not self._task.done():
             return
         if self._ended_at and not self._is_over(self._ended_at, MIN_PAUSE):
@@ -63,6 +86,9 @@ class SbomCache:
 
     def _keep(self, result: RepoSbom) -> None:
         """A failure keeps the packages loaded earlier."""
+        self._check_owner()
+        if asyncio.current_task() is not self._task:
+            return
         old = self.sboms.get(result.repo)
         if result.packages is None and old is not None:
             result = replace(result, packages=old.packages)
@@ -77,9 +103,11 @@ class SbomCache:
         except Exception:
             log.exception("Loading SBOMs crashed")
         finally:
-            self._ended_at = self._clock()
-            if self._store is not None:
-                self._store.save(self.sboms.values())
+            self._check_owner()
+            if asyncio.current_task() is self._task:  # else cleared meanwhile
+                self._ended_at = self._clock()
+                if self._store is not None:
+                    self._store.save(self.sboms.values())
         log.info("SBOMs loaded")
 
     async def aclose(self) -> None:

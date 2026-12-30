@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from http import HTTPStatus
-from typing import Protocol
+from typing import Protocol, TypeGuard
 from urllib.parse import urlparse
 
 import httpx
@@ -49,11 +49,13 @@ CLOSED_STATES = "fixed,dismissed,auto_dismissed"
 CONFIG_FILES = ("dependabot.yml", "dependabot.yaml")
 _HTTPS_PORT = 443
 _MSG_UNEXPECTED = "Unexpected response from GitHub"
+_MSG_REJECTED = "Token rejected (invalid or expired)"
 _MSG_RATE_LIMITED = "GitHub rate limit reached"
 _RATELIMIT_HEADER = "x-ratelimit-remaining"
 _MS_PER_SECOND = 1000
 GRAPHQL_PATH = "/graphql"
 SBOM_POLLS = 30
+_LOGIN = re.compile(r"[A-Za-z0-9_-]{1,100}")
 _SBOM_WAIT_MAX = 5
 _SBOM_REPORT_PATH = re.compile(
     r"/repos/[^/]+/[^/]+/dependency-graph/sbom/fetch-report/[A-Za-z0-9-]+"
@@ -227,9 +229,7 @@ def classify_error(response: httpx.Response) -> FetchError:
     ):
         return FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
     if code == HTTPStatus.UNAUTHORIZED:
-        return TokenRejected(
-            RepoStatus.FORBIDDEN, "Token rejected (invalid or expired)"
-        )
+        return TokenRejected(RepoStatus.FORBIDDEN, _MSG_REJECTED)
     if code == HTTPStatus.FORBIDDEN:
         if "disabled" in message or "not available" in message:
             return FetchError(RepoStatus.ALERTS_DISABLED, "Dependabot alerts are off")
@@ -435,6 +435,27 @@ def _merge_fix_status(
     return tuple(merged)
 
 
+def _wanted(
+    repos: list[Repo], include_forks: bool, include_archived: bool
+) -> list[Repo]:
+    return [
+        repo
+        for repo in repos
+        if (include_forks or not repo.fork) and (include_archived or not repo.archived)
+    ]
+
+
+def _is_id(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _installation_ids(found: list[object]) -> list[int]:
+    """Installations that work: a suspended one lists no repositories."""
+    entries = [_as_dict(entry) for entry in found]
+    numbers = [e.get("id") for e in entries if e.get("suspended_at") is None]
+    return [number for number in numbers if _is_id(number)]
+
+
 def _limit_source(method: str, closed: bool) -> RateLimitSource:
     if closed:
         return RateLimitSource.CLOSED
@@ -466,6 +487,8 @@ class GitHubClient:
         # Same reason for the closed-alert history: it must never stop the REST
         # fetches that carry the open alerts.
         self.closed_rate_limited = False
+        # The access stopped working during this client's life (HTTP 401).
+        self.token_rejected = False
         self.rate_limit_events: dict[RateLimitSource, RateLimit] = {}
 
     def _record_limit(
@@ -529,6 +552,8 @@ class GitHubClient:
             if error.status is RepoStatus.RATE_LIMITED:
                 self._mark_limited(method, closed=closed)
                 self._record_limit(_limit_source(method, closed), response.headers)
+            if isinstance(error, TokenRejected):
+                self.token_rejected = True
             raise error
         return response
 
@@ -578,15 +603,26 @@ class GitHubClient:
         return data
 
     async def _get_paginated(
-        self, path: str, params: Mapping[str, str | int]
+        self,
+        path: str,
+        params: Mapping[str, str | int],
+        items_key: str | None = None,
     ) -> list[object]:
-        items, _ = await self._paginate(path, params)
+        items, _ = await self._paginate(path, params, items_key=items_key)
         return items
 
     async def _paginate(
-        self, path: str, params: Mapping[str, str | int], *, closed: bool = False
+        self,
+        path: str,
+        params: Mapping[str, str | int],
+        *,
+        closed: bool = False,
+        items_key: str | None = None,
     ) -> tuple[list[object], bool]:
-        """All items followed by whether every page was read (False if cut short)."""
+        """All items followed by whether every page was read (False if cut short).
+
+        `items_key` names the list in answers that wrap it in an object.
+        """
         items: list[object] = []
         url = path
         page_params: Mapping[str, str | int] | None = {**params, "per_page": PER_PAGE}
@@ -596,6 +632,8 @@ class GitHubClient:
                 data = response.json()
             except ValueError as exc:
                 raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED) from exc
+            if items_key is not None:
+                data = data.get(items_key) if isinstance(data, dict) else None
             if not isinstance(data, list):
                 raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
             items.extend(data)
@@ -615,17 +653,39 @@ class GitHubClient:
         self, include_forks: bool, include_archived: bool
     ) -> list[Repo]:
         raw = await self._get_paginated("/user/repos", {"affiliation": "owner"})
-        repos: list[Repo] = []
-        for entry in raw:
-            repo = parse_repo(entry)
-            if repo is None:
-                continue
-            if (repo.fork and not include_forks) or (
-                repo.archived and not include_archived
-            ):
-                continue
-            repos.append(repo)
-        return repos
+        repos = [repo for repo in map(parse_repo, raw) if repo is not None]
+        return _wanted(repos, include_forks, include_archived)
+
+    async def list_installed_repos(
+        self, account: str, include_forks: bool, include_archived: bool
+    ) -> list[Repo]:
+        """The repos `account` owns and chose when installing the GitHub App."""
+        raw: list[object] = []
+        found = await self._get_paginated("/user/installations", {}, "installations")
+        for number in _installation_ids(found):
+            path = f"/user/installations/{number}/repositories"
+            raw += await self._get_paginated(path, {}, "repositories")
+        parsed = [repo for repo in map(parse_repo, raw) if repo is not None]
+        repos = [r for r in parsed if r.owner.casefold() == account.casefold()]
+        if not repos:
+            raise SetupNeeded(Setup.CHOOSE_REPOS)
+        return _wanted(repos, include_forks, include_archived)
+
+    async def fetch_account(self) -> tuple[int, str]:
+        """ID and name of who the token belongs to."""
+        response = await self._get("/user")
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        number, name = (_as_dict(body).get(key) for key in ("id", "login"))
+        if (
+            not _is_id(number)
+            or not isinstance(name, str)
+            or not _LOGIN.fullmatch(name)
+        ):
+            raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED)
+        return number, name
 
     async def fetch_fix_failures(
         self, repo: Repo, pull_requests: dict[int, OpenPr | None] | None = None
@@ -781,10 +841,16 @@ class GitHubClient:
         include_forks: bool,
         include_archived: bool,
         progress: Progress | None = None,
+        account: str | None = None,
     ) -> Snapshot:
+        """`account` is who signed in with the GitHub App; None for a token."""
         started = time.perf_counter()
         logger.info("Snapshot fetch started")
-        repos = await self.list_owned_repos(include_forks, include_archived)
+        flags = (include_forks, include_archived)
+        if account is None:
+            repos = await self.list_owned_repos(*flags)
+        else:
+            repos = await self.list_installed_repos(account, *flags)
         if progress is not None:
             progress.reset(len(repos))
         semaphore = asyncio.Semaphore(CONCURRENCY)
@@ -797,6 +863,9 @@ class GitHubClient:
             return result
 
         results = await asyncio.gather(*(limited(repo) for repo in repos))
+        if account is not None and self.token_rejected:
+            # Renewed by another process meanwhile, which ends the old access.
+            raise TokenRejected(RepoStatus.FORBIDDEN, _MSG_REJECTED)
         ordered = tuple(sorted(results, key=lambda r: r.repo))
         limits = tuple(
             self.rate_limit_events[source]
@@ -825,7 +894,7 @@ def make_fetcher(
     async def attempt(token: str) -> Snapshot:
         async with build_client(token) as client:
             return await GitHubClient(client).fetch_snapshot(
-                include_forks, include_archived, progress
+                include_forks, include_archived, progress, access.account
             )
 
     async def fetch() -> Snapshot:

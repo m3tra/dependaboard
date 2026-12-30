@@ -153,3 +153,15 @@ def test_without_a_home_directory_it_works_in_memory(
     store.since(snap(ok("me/a", 1)))
     later = snap(ok("me/a", 2))
     assert new_ids(later, store.since(later)) == {("me/a", 2)}
+
+
+def test_clear_forgets_the_mark_and_its_file(tmp_path: Path) -> None:
+    path = tmp_path / "seen.json"
+    store = SeenStore(path)
+    first = store.mark(Snapshot((), datetime(2026, 12, 1, tzinfo=UTC)))
+    later = Snapshot((), datetime(2026, 12, 2, tzinfo=UTC))
+    assert store.since(later) == first
+    assert store.clear() is True
+    assert not path.exists()
+    assert store.since(later) != first
+    assert SeenStore(None).clear() is True

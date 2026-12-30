@@ -85,6 +85,10 @@ class SnapshotStore:
         """Replace the file in one step, readable by the current user only."""
         _write(self._path, _ADAPTER.dump_json(_Saved(self._key(), snapshot)))
 
+    def delete(self) -> bool:
+        """Whether no alerts are left on disk."""
+        return _delete(self._path)
+
 
 def _write(path: Path, data: bytes) -> bool:
     """Replace a file in one step. Disk problems are logged and give False."""
@@ -250,6 +254,11 @@ class SeenStore:
             _write(self._path, _SEEN_ADAPTER.dump_json(self._seen))
         return self._seen
 
+    def clear(self) -> bool:
+        """Forget the mark; whether none is left on disk."""
+        self._seen = None
+        return self._path is None or _delete(self._path)
+
     def _current(self) -> Seen | None:
         if self._seen is None and self._path is not None:
             self._seen = _load_seen(self._path)
@@ -287,6 +296,10 @@ class SbomStore:
     def save(self, sboms: Iterable[RepoSbom]) -> None:
         saved = _SavedSboms(self._key(), tuple(sboms))
         _write(self._path, _SBOM_ADAPTER.dump_json(saved))
+
+    def delete(self) -> bool:
+        """Whether no SBOMs are left on disk."""
+        return _delete(self._path)
 
 
 def make_sbom_store(

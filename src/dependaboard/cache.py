@@ -7,7 +7,7 @@ import math
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from dependaboard.github import Fetcher, FetchError, Progress
+from dependaboard.github import Fetcher, FetchError, Progress, SetupNeeded
 from dependaboard.models import RepoStatus, Snapshot
 from dependaboard.store import SnapshotStore
 
@@ -48,6 +48,9 @@ class SnapshotCache:
 
     With a `store`, data saved by an earlier run or another process is used before
     fetching, under the same two rules.
+
+    `owner` names the account signed in now. Its alerts are never shown to, or saved
+    for, another one, even if the change happened in another process.
     """
 
     def __init__(
@@ -56,8 +59,11 @@ class SnapshotCache:
         progress: Progress | None = None,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         store: SnapshotStore | None = None,
+        owner: Callable[[], str] = lambda: "",
     ) -> None:
         self._store = store
+        self._owner = owner
+        self._loaded_for = ""  # whose data and running fetch these are
         self._fetcher = fetcher
         self._clock = clock
         self._loaded_at: datetime | None = None
@@ -73,7 +79,27 @@ class SnapshotCache:
 
     @property
     def snapshot(self) -> Snapshot | None:
+        self._check_owner()
         return self._snapshot
+
+    def _check_owner(self) -> None:
+        owner = self._owner()
+        if owner != self._loaded_for:
+            self.clear()
+            self._loaded_for = owner
+
+    def clear(self) -> None:
+        """Back to the start: no data, no running fetch, no refresh limit."""
+        if self._inflight is not None:
+            self._inflight.cancel()
+        self._inflight = self._snapshot = self._failure = None
+        self._loaded_at = self._last_attempt = None
+        self.state, self.message = "idle", ""
+
+    def forget(self) -> bool:
+        """Clear, and delete the saved data; whether none is left on disk."""
+        self.clear()
+        return self._store is None or self._store.delete()
 
     def _remaining(self, since: datetime | None, period: timedelta) -> timedelta:
         """Time left of `period`; zero if it is over or the clock moved back."""
@@ -102,6 +128,7 @@ class SnapshotCache:
         return math.ceil(left.total_seconds())
 
     def _must_refetch(self) -> bool:
+        self._check_owner()
         if self.is_stale() and self.retry_after() == 0:
             self._adopt_saved()
         return self.is_stale() and self.retry_after() == 0
@@ -118,6 +145,8 @@ class SnapshotCache:
             return old
         try:
             return await self.refresh()
+        except SetupNeeded:
+            raise  # signed out, or no repositories: the old data must go
         except Exception:
             if old is None:
                 raise
@@ -145,10 +174,18 @@ class SnapshotCache:
         failure, self._failure = self._failure, None
         return failure
 
+    async def _fetch_for_owner(self) -> Snapshot:
+        while True:
+            self._loaded_for = owner = self._owner()
+            snapshot = await self._fetcher()
+            if self._owner() == owner:
+                return snapshot
+            log.info("The account changed during the fetch; fetching again")
+
     async def _fetch(self) -> Snapshot:
         """The one real fetch; every caller path goes through here."""
         try:
-            self._snapshot = await self._fetcher()
+            self._snapshot = await self._fetch_for_owner()
             self._loaded_at = self._clock()
             if self._store is not None:
                 self._store.save(self._snapshot)
@@ -156,6 +193,11 @@ class SnapshotCache:
             log.warning("Refresh failed: %s", err.status.value)
             self.state, self.message = "error", err.message
             self._failure = err
+            if isinstance(err, SetupNeeded):
+                self._snapshot = self._loaded_at = None
+                self._loaded_for = self._owner()  # ending a sign-in changes it
+                if self._store is not None:
+                    self._store.delete()
             raise
         except asyncio.CancelledError:
             # A newer fetch may already own the state; only the current one reports.
@@ -175,6 +217,7 @@ class SnapshotCache:
 
     def _ensure_fetch(self) -> asyncio.Task[Snapshot]:
         """Return the running fetch, or start one if the limit allows it."""
+        self._check_owner()
         task = self._inflight
         if task is None or task.done():
             if self._snapshot is None:

@@ -519,3 +519,49 @@ def test_make_sbom_store_without_a_home_directory(
 
     monkeypatch.setattr(Path, "home", no_home)
     assert make_sbom_store(lambda: "tok", False, False) is None
+
+
+def files_in(folder: Path) -> list[Path]:
+    return list(folder.iterdir())
+
+
+async def test_clear_during_a_load_saves_nothing(tmp_path: Path) -> None:
+    fetcher = Fetcher()
+    fetcher.gate = asyncio.Event()
+    store = SbomStore(tmp_path / "sbom.json", lambda: "key")
+    cache = SbomCache(fetcher, store, CLOCK)
+    cache.ensure(["me/a"])
+    await asyncio.sleep(0)
+    assert cache.forget() is True
+    fetcher.gate.set()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert dict(cache.sboms) == {}
+    assert files_in(tmp_path) == []
+
+
+async def test_forget_deletes_the_saved_sboms_and_the_pause(tmp_path: Path) -> None:
+    fetcher = Fetcher()
+    store = SbomStore(tmp_path / "sbom.json", lambda: "key")
+    cache = SbomCache(fetcher, store, CLOCK)
+    await settle(cache, "me/a")
+    assert store.load() != ()
+    assert cache.forget() is True
+    assert store.load() == ()
+    await settle(cache, "me/a")
+    assert len(fetcher.calls) == 2
+
+
+async def test_sboms_of_the_previous_account_are_not_kept(tmp_path: Path) -> None:
+    owner = ["account:7"]
+    fetcher = Fetcher()
+    fetcher.gate = asyncio.Event()
+    store = SbomStore(tmp_path / "sbom.json", lambda: owner[0])
+    cache = SbomCache(fetcher, store, CLOCK, lambda: owner[0])
+    cache.ensure(["me/a"])
+    await asyncio.sleep(0)
+    owner[0] = "account:8"
+    fetcher.gate.set()
+    await settle(cache, "me/b")
+    assert "me/a" not in cache.sboms
+    assert "me/a" not in {s.repo for s in store.load()}
