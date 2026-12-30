@@ -4,12 +4,16 @@ import json
 import os
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from mcp import Client, StdioServerParameters
+from mcp.server.mcpserver import MCPServer
 
+from dependaboard.access import LoginAccess
 from dependaboard.cache import SnapshotCache
-from dependaboard.github import FetchError
+from dependaboard.github import FetchError, Setup, SetupNeeded
+from dependaboard.github_login import GitHubLogin
 from dependaboard.mcp_server import create_mcp_server
 from dependaboard.models import (
     Alert,
@@ -23,6 +27,7 @@ from dependaboard.models import (
     Severity,
     Snapshot,
 )
+from dependaboard.store import Login, LoginStore
 
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 
@@ -279,6 +284,58 @@ async def test_first_fetch_failure_is_a_readable_tool_error() -> None:
         assert "Token rejected" in await harness.error(tool)
 
 
+@pytest.mark.parametrize(
+    ("setup", "says"),
+    [
+        (
+            Setup.SIGN_IN,
+            "Not signed in. Run `dependaboard` and sign in, or set GITHUB_TOKEN.",
+        ),
+        (
+            Setup.ENDED,
+            "Your sign-in has ended. Run `dependaboard` and sign in again.",
+        ),
+        (
+            Setup.CHOOSE_REPOS,
+            "No repositories chosen. Run `dependaboard` and choose some.",
+        ),
+    ],
+)
+async def test_missing_setup_tells_what_to_do(setup: Setup, says: str) -> None:
+    harness = Harness(SetupNeeded(setup))
+    for tool in ("get_alert_summary", "list_alerts", "refresh_alerts"):
+        assert says in await harness.error(tool)
+
+
+@pytest.fixture
+def signed_in(tmp_path: Path) -> tuple[LoginStore, MCPServer]:
+    """A server whose access is the sign-in saved in `tmp_path`."""
+    store = LoginStore(tmp_path / "login.json")
+    access = LoginAccess(store, GitHubLogin([].append), lambda: NOW, [].append)
+
+    async def fetch() -> Snapshot:
+        await access.token()
+        return HEALTHY
+
+    cache = SnapshotCache(fetch, clock=lambda: NOW, owner=access.key)
+    return store, create_mcp_server(cache, clock=lambda: NOW, access=access)
+
+
+async def test_sign_in_and_out_elsewhere_count_without_a_restart(
+    signed_in: tuple[LoginStore, MCPServer],
+) -> None:
+    store, server = signed_in
+    async with Client(server) as client:
+        assert (await client.call_tool("list_alerts", {})).is_error
+        store.save(Login(7, "octocat", "a", NOW + timedelta(hours=8), "r"))
+        assert not (await client.call_tool("list_alerts", {})).is_error
+        store.delete()
+        for tool in ("list_alerts", "get_alert_summary", "refresh_alerts"):
+            gone = await client.call_tool(tool, {})
+            assert gone.is_error, tool
+            assert "Not signed in" in str(gone.content)
+
+
 async def test_crash_details_do_not_reach_the_agent() -> None:
     message = await Harness(RuntimeError("secret detail")).error("list_alerts")
     assert "secret detail" not in message
@@ -292,6 +349,21 @@ async def test_old_data_after_a_failed_refresh_is_marked() -> None:
     assert len(out["alerts"]) == 3
     assert out["data"]["stale"] is True
     assert out["data"]["last_refresh_error"] == "timed out"
+
+
+async def test_real_process_starts_without_a_sign_in(tmp_path) -> None:
+    home = str(tmp_path)
+    env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-c", "from dependaboard import main; main()", "mcp"],
+        env={**env, "HOME": home, "USERPROFILE": home},
+        cwd=tmp_path,
+    )
+    async with Client(params) as client:
+        result = await client.call_tool("list_alerts", {})
+    assert result.is_error
+    assert "Not signed in" in str(result.content)
 
 
 async def test_real_process_speaks_mcp_over_stdio(tmp_path) -> None:

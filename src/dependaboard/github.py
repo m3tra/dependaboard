@@ -885,6 +885,12 @@ class GitHubClient:
         return snapshot
 
 
+async def fetch_account(token: str) -> tuple[int, str]:
+    """ID and name of who the token belongs to."""
+    async with build_client(token) as client:
+        return await GitHubClient(client).fetch_account()
+
+
 type Fetcher = Callable[[], Awaitable[Snapshot]]
 
 

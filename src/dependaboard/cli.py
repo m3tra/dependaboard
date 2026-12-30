@@ -5,24 +5,29 @@ import logging
 import threading
 import time
 import webbrowser
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
 import uvicorn
+from fastapi import FastAPI
 
-from dependaboard.access import FixedAccess
+from dependaboard.access import FixedAccess, LoginAccess
 from dependaboard.app import LOCAL_IP, Settings, create_app
 from dependaboard.auth import AuthError, resolve_token
 from dependaboard.cache import SnapshotCache
-from dependaboard.github import Fetcher, Progress, make_fetcher
+from dependaboard.github import Access, Fetcher, Progress, fetch_account, make_fetcher
+from dependaboard.github_login import GitHubLogin
 from dependaboard.logging_setup import configure_logging
+from dependaboard.login_flow import LoginFlow
 from dependaboard.mcp_server import create_mcp_server
 from dependaboard.sbom_cache import SbomCache
 from dependaboard.sbom_fetch import make_sbom_fetcher
 from dependaboard.server import GracefulServer
 from dependaboard.store import (
     SnapshotStore,
+    make_login_store,
     make_sbom_store,
     make_seen_store,
     make_store,
@@ -38,9 +43,6 @@ BROWSER_POLL_SECONDS = 0.1
 SHUTDOWN_TIMEOUT_SECONDS = 10
 EXIT_AUTH_ERROR = 2
 _MSG_BAD_PORT = f"port must be an integer between {MIN_PORT} and {MAX_PORT}"
-_MSG_NOT_SET = (
-    "No GITHUB_TOKEN found (env var, env file or ~/.config/dependaboard/.env)"
-)
 COMMAND_SERVE = "serve"
 COMMAND_MCP = "mcp"
 COMMANDS = (COMMAND_SERVE, COMMAND_MCP)
@@ -110,19 +112,16 @@ def _open_when_started(
         log.warning("Server did not start within %.0fs; browser not opened", timeout)
 
 
-def _run_mcp(fetcher: Fetcher, progress: Progress, store: SnapshotStore | None) -> None:
+def _run_mcp(
+    fetcher: Fetcher, progress: Progress, store: SnapshotStore | None, access: Access
+) -> None:
     """Serve MCP on stdin/stdout; logs go to stderr, so stdout stays protocol-only."""
     log.info("Starting MCP server on stdio")
-    create_mcp_server(SnapshotCache(fetcher, progress, store=store)).run("stdio")
+    cache = SnapshotCache(fetcher, progress, store=store, owner=access.key)
+    create_mcp_server(cache, access=access).run("stdio")
 
 
-def _run_web(
-    args: argparse.Namespace,
-    fetcher: Fetcher,
-    progress: Progress,
-    store: SnapshotStore | None,
-    sboms: SbomCache,
-) -> None:
+def _run_web(args: argparse.Namespace, app: FastAPI) -> None:
     log.info(
         "Starting on port %d (forks=%s, archived=%s, env file=%s)",
         args.port,
@@ -130,15 +129,6 @@ def _run_web(
         args.include_archived,
         args.env_file,
     )
-    app = create_app(
-        fetcher,
-        Settings(port=args.port),
-        progress=progress,
-        store=store,
-        seen=make_seen_store(),
-        sboms=sboms,
-    )
-
     # access_log off: uvicorn logs the full request line (query string included);
     # the dependaboard.http middleware logs the path only.
     config = uvicorn.Config(
@@ -160,6 +150,22 @@ def _run_web(
     server.run()
 
 
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _make_access(
+    token: str | None, on_secret: Callable[[str], None]
+) -> tuple[Access, LoginFlow | None]:
+    """The token the user set, else the sign-in and a way to sign in."""
+    if token is not None:
+        on_secret(token)
+        return FixedAccess(token), None
+    logins, github = make_login_store(), GitHubLogin(on_secret)
+    access = LoginAccess(logins, github, _now, on_secret)
+    return access, LoginFlow(github, logins, fetch_account, _now)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     redactor = configure_logging(args.log_level)
@@ -169,24 +175,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     except AuthError as err:
         log.error(str(err))  # noqa: TRY400  # message is already user-facing
         return EXIT_AUTH_ERROR
-    if token is None:
-        log.error(_MSG_NOT_SET)
-        return EXIT_AUTH_ERROR
-    redactor.add_secret(token)
+    access, login = _make_access(token, redactor.add_secret)
 
     progress = Progress()
-    access = FixedAccess(token)
     fetcher = make_fetcher(access, args.include_forks, args.include_archived, progress)
     store = make_store(access.key, args.include_forks, args.include_archived)
     try:
         if args.command == COMMAND_MCP:
-            _run_mcp(fetcher, progress, store)
+            _run_mcp(fetcher, progress, store, access)
         else:
             sbom_store = make_sbom_store(
                 access.key, args.include_forks, args.include_archived
             )
-            sboms = SbomCache(make_sbom_fetcher(access), sbom_store)
-            _run_web(args, fetcher, progress, store, sboms)
+            sboms = SbomCache(make_sbom_fetcher(access), sbom_store, owner=access.key)
+            app = create_app(
+                fetcher,
+                Settings(port=args.port),
+                progress=progress,
+                store=store,
+                seen=make_seen_store(),
+                sboms=sboms,
+                login=login,
+                access=access,
+            )
+            _run_web(args, app)
     except KeyboardInterrupt:
         # After a clean shutdown uvicorn re-raises the Ctrl+C that triggered it.
         log.info("Stopped")

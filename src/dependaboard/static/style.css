@@ -178,6 +178,8 @@ button:hover {
   align-items: center;
   gap: 0.75rem;
   min-width: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
 }
 
 .account {
@@ -1042,12 +1044,30 @@ th[aria-sort="descending"] .sort::after {
     order: 1;
     flex-basis: 100%;
   }
+
+  /* "Sign out" shares that row, so the header gets no taller. */
+  .site-header:has(.account-menu) .refresh-status {
+    flex-basis: calc(100% - 7rem);
+  }
+
+  .refresh-status ~ .account-menu {
+    order: 2;
+  }
+
+  .account {
+    display: none;
+  }
 }
 
 /* On a phone the text wraps: reserve two lines, so the page stays put. */
 @media (max-width: 36rem) {
   .site-header .refresh-status {
     min-height: 2.75rem;
+  }
+
+  /* Leaves the text enough room for two lines beside "Sign out". */
+  .site-header:has(.account-menu) .refresh-progress {
+    display: none;
   }
 }
 

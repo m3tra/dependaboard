@@ -1,5 +1,7 @@
 import argparse
+import asyncio
 import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,8 +9,10 @@ import pytest
 
 import dependaboard
 from dependaboard import cli
+from dependaboard.access import FixedAccess, LoginAccess
 from dependaboard.app import SnapshotCache, create_app
 from dependaboard.auth import AuthError
+from dependaboard.store import Login, make_login_store
 
 
 class _FakeServer:
@@ -113,11 +117,49 @@ def test_main_auth_failure_returns_2_and_skips_server(fakes, capsys):
     assert "no token anywhere" in capsys.readouterr().err
 
 
-def test_main_without_token_returns_2(fakes, capsys):
+@pytest.fixture
+def home(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def apps(monkeypatch):
+    """What `create_app` was called with."""
+    made = []
+
+    def spy(*args, **kwargs):
+        made.append(kwargs)
+        return create_app(*args, **kwargs)
+
+    monkeypatch.setattr("dependaboard.cli.create_app", spy)
+    return made
+
+
+def test_main_without_token_offers_the_sign_in(fakes, home, apps):
     fakes.token = None
-    assert cli.main(["--no-browser"]) == 2
-    assert fakes.run == []
-    assert "GITHUB_TOKEN" in capsys.readouterr().err
+    assert cli.main(["--no-browser"]) == 0
+    assert len(fakes.run) == 1
+    assert isinstance(apps[0]["access"], LoginAccess)
+    assert apps[0]["login"].path == home / ".config" / "dependaboard" / "login.json"
+
+
+def test_main_with_a_token_has_no_sign_in(fakes, home, apps):
+    assert cli.main(["--no-browser"]) == 0
+    assert isinstance(apps[0]["access"], FixedAccess)
+    assert apps[0]["login"] is None
+
+
+def test_keys_of_the_saved_sign_in_are_redacted(fakes, home, apps, capsys):
+    later = datetime.now(UTC) + timedelta(hours=8)
+    make_login_store().save(Login(7, "octocat", "acc_SECRET", later, "ref_SECRET"))
+    fakes.token = None
+    assert cli.main(["--no-browser"]) == 0
+    assert asyncio.run(apps[0]["access"].token()) == "acc_SECRET"
+    logging.getLogger("x").warning("acc_SECRET ref_SECRET")
+    err = capsys.readouterr().err
+    assert "*** ***" in err
+    assert "SECRET" not in err
 
 
 def test_main_registers_token_for_redaction(fakes, capsys):
@@ -286,7 +328,7 @@ def test_mcp_command_runs_stdio_server_without_web_server(fakes, monkeypatch):
         def run(self, transport):
             runs.append(transport)
 
-    def fake_create(cache):
+    def fake_create(cache, **_kwargs):
         assert isinstance(cache, SnapshotCache)
         return FakeMcp()
 
@@ -323,7 +365,7 @@ def test_both_commands_use_the_saved_snapshot(fakes, monkeypatch, command):
     monkeypatch.setattr("dependaboard.app.SnapshotCache", SpyCache)
     monkeypatch.setattr(
         "dependaboard.cli.create_mcp_server",
-        lambda cache: SimpleNamespace(run=lambda transport: None),
+        lambda cache, **_kwargs: SimpleNamespace(run=lambda transport: None),
     )
     assert cli.main([command, "--no-browser", "--include-forks"]) == 0
     assert made == [("tok_abc", True, False)]

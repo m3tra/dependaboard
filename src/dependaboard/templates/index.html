@@ -13,8 +13,8 @@
   <form id="refresh-form" method="post" action="/refresh">
     <button type="submit">Refresh</button>
   </form>
-  {{ account_menu(account) }}
 </div>
+{{ account_menu(account) }}
 {% endblock %}
 {% macro sort_th(name, label, part, classes, title="") %}
 {% set key = sort_keys|selectattr("value", "equalto", name)|first %}

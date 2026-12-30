@@ -27,7 +27,7 @@
   <script src="/static/login.js" defer></script>
 {% elif view == "choose" %}
   <h1 id="signin-heading">Choose the repositories to watch</h1>
-  <p>{% if account %}Signed in as {{ account }}. {% endif %}GitHub asks which repositories dependaboard may read. It shows the ones you own.</p>
+  <p>{% if account %}Signed in as {{ account }}. {% endif %}GitHub asks which repositories dependaboard may read; only those you own are shown.</p>
   <div class="signin-actions">
     <a class="primary" href="{{ install_url }}" target="_blank" rel="noopener noreferrer">Choose on GitHub</a>
     <form method="post" action="/refresh">

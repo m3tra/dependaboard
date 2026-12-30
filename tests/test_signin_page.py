@@ -336,6 +336,14 @@ async def test_error_page_offers_a_way_out_of_a_broken_sign_in(tmp_path: Path) -
     assert "/login/sign-out" in actions(root)
 
 
+async def test_rejected_sign_in_is_not_blamed_on_a_token(tmp_path: Path) -> None:
+    rejected = FetchError(RepoStatus.FORBIDDEN, "rejected")
+    site = Site(tmp_path, rejected, login=LOGIN)
+    async with await _async_client(site.app) as client:
+        hint = parse((await client.get("/")).text).one(".hint").text()
+    assert hint == "Sign out and sign in again."
+
+
 async def test_shutdown_ends_a_waiting_sign_in(site: Site) -> None:
     async with site.app.router.lifespan_context(site.app):
         await site.flow.start()

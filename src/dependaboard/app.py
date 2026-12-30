@@ -135,9 +135,10 @@ log = logging.getLogger("dependaboard")
 http_log = logging.getLogger("dependaboard.http")
 STATIC_DIR = Path(__file__).parent / "static"
 AUTH_HINT = (
-    "Check GITHUB_TOKEN (fine-grained, Dependabot alerts: read) "
-    "or run `gh auth refresh -s security_events`"
+    "Check GITHUB_TOKEN. A fine-grained token needs Dependabot alerts: read, "
+    "a classic one security_events."
 )
+SIGN_IN_HINT = "Sign out and sign in again."
 # Ecosystems with a drawing in static/vendor/logos.svg.
 LOGOS = frozenset(
     {
@@ -481,7 +482,9 @@ def _failure_page(
             {"message": "Refresh cancelled. Retry to load the alerts.", "hint": ""},
             status_code=HTTPStatus.SERVICE_UNAVAILABLE,
         )
-    hint = AUTH_HINT if failure.status is RepoStatus.FORBIDDEN else ""
+    hint = ""
+    if failure.status is RepoStatus.FORBIDDEN:
+        hint = AUTH_HINT if login is None else SIGN_IN_HINT
     return templates.TemplateResponse(
         request,
         "error.html",
