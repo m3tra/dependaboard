@@ -23,7 +23,7 @@ from playwright.sync_api import (
 )
 
 from dependaboard.store import Login, LoginStore
-from tests.e2e.serve import ACCOUNT, ACCOUNT_ID, LATER
+from tests.e2e.serve import ACCOUNT, ACCOUNT_ID
 
 ROOT = Path(__file__).resolve().parents[2]
 START_SECONDS = 15
@@ -78,21 +78,24 @@ def _save_sign_in(home: Path) -> None:
 
 @pytest.fixture
 def start_on(tmp_path: Path) -> Iterator[Callable[..., Program]]:
-    """Starts the program on a port; every call shares one home folder."""
+    """Starts the program on a port; every call shares one home folder.
+
+    `switches` are those of serve.py; `signed_in` saves a sign-in first.
+    """
     home = tmp_path / "home"
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if k.upper() != "GITHUB_TOKEN"}
     env |= {"HOME": str(home), "USERPROFILE": str(home), "PYTHONPATH": str(ROOT)}
     programs: list[Program] = []
 
-    def run(port: int, signed_in: bool = False, later: bool = False) -> Program:
+    def run(port: int, *switches: str, signed_in: bool = False) -> Program:
         if signed_in:
             _save_sign_in(home)
-        args = [sys.executable, "-m", "tests.e2e.serve", str(port)]
+        args = [sys.executable, "-m", "tests.e2e.serve", str(port), *switches]
         log = tmp_path / f"program-{len(programs)}.log"
         with log.open("wb") as out:
             process = subprocess.Popen(  # noqa: S603  # fixed command
-                [*args, LATER] if later else args,
+                args,
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 env=env,
@@ -115,8 +118,8 @@ def start_on(tmp_path: Path) -> Iterator[Callable[..., Program]]:
 def start(start_on: Callable[..., Program]) -> Callable[..., Program]:
     """Like `start_on`, on a free port."""
 
-    def run(*, signed_in: bool = False, later: bool = False) -> Program:
-        return start_on(_free_port(), signed_in, later)
+    def run(*switches: str, signed_in: bool = False) -> Program:
+        return start_on(_free_port(), *switches, signed_in=signed_in)
 
     return run
 

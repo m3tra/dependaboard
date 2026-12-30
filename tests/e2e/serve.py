@@ -1,8 +1,11 @@
-"""The real program with a made-up GitHub: python -m tests.e2e.serve PORT [--later].
+"""The real program with a made-up GitHub: python -m tests.e2e.serve PORT [switches].
 
 GitHub is faked inside this process, so nothing here can reach the network and
-the app needs no setting for another address. With `--later`, one more alert
-exists and the second repo answers only once the file `go` is there.
+the app needs no setting for another address. Switches:
+
+--later        one more alert, and the second repo answers only once the file
+               `go` is there
+--unconfirmed  the code of a sign-in is never confirmed
 """
 
 import asyncio
@@ -20,6 +23,7 @@ ACCOUNT = "octocat"
 ACCOUNT_ID = 7
 USER_CODE = "WDJB-0001"
 LATER = "--later"
+UNCONFIRMED = "--unconfirmed"
 GO = Path("go")
 API = "https://api.github.com"
 SHOP = f"{API}/repos/{ACCOUNT}/shop"
@@ -66,7 +70,7 @@ def not_mocked(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("", request=request)
 
 
-def fake_sign_in(github: respx.MockRouter) -> None:
+def fake_sign_in(github: respx.MockRouter, confirmed: bool) -> None:
     github.post("https://github.com/login/device/code").respond(
         json={
             "device_code": "d" * 40,
@@ -83,6 +87,8 @@ def fake_sign_in(github: respx.MockRouter) -> None:
     waiting = httpx.Response(200, json={"error": "authorization_pending"})
     github.post("https://github.com/login/oauth/access_token").mock(
         side_effect=[waiting, httpx.Response(200, json=keys)]
+        if confirmed
+        else lambda _request: waiting
     )
     github.get(f"{API}/user").respond(json={"id": ACCOUNT_ID, "login": ACCOUNT})
 
@@ -116,13 +122,13 @@ def fake_repos(github: respx.MockRouter, later: bool) -> None:
     github.post(GRAPHQL_URL).respond(json=graphql_page([]))
 
 
-def run(port: str, later: bool) -> int:
+def run(port: str, *switches: str) -> int:
     with respx.mock(assert_all_called=False) as github:
-        fake_sign_in(github)
-        fake_repos(github, later)
+        fake_sign_in(github, UNCONFIRMED not in switches)
+        fake_repos(github, LATER in switches)
         github.route().mock(side_effect=not_mocked)
         return main(["--port", port, "--no-browser"])
 
 
 if __name__ == "__main__":
-    raise SystemExit(run(sys.argv[1], LATER in sys.argv))
+    raise SystemExit(run(*sys.argv[1:]))
