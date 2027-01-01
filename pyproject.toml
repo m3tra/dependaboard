@@ -64,6 +64,8 @@ python-version = "3.12"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Playwright empties this folder at every run, also without browser tests.
+addopts = "--output=e2e-results"
 # Browser tests run only when named: uv run pytest tests/e2e
 norecursedirs = ["e2e", ".*", "build", "dist", "node_modules", "venv", "*.egg"]
 asyncio_mode = "auto"

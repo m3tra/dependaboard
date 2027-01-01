@@ -42,19 +42,23 @@ def test_sign_in_see_the_alerts_sign_out(
     program = start()
     page = open_page(program)
     sign_in(page)
+    saved = program.home / ".cache" / "dependaboard"
+    assert (saved / "snapshot.json").exists()
     page.get_by_role("button", name="Sign out").click()
     expect(page.get_by_text("You are signed out.")).to_be_visible()
     page.reload()
     expect(page.get_by_role("button", name=SIGN_IN)).to_be_visible()
-    expect(page.get_by_text("requests")).to_have_count(0)
     assert not (program.home / ".config" / "dependaboard" / "login.json").exists()
+    assert list(saved.iterdir()) == []  # the alerts and everything else kept
 
 
 def test_still_signed_in_after_a_restart(
     start: Callable[..., Program], open_page: Callable[..., Page]
 ) -> None:
     first = start()
-    sign_in(open_page(first))
+    page = open_page(first)
+    sign_in(page)
+    page.wait_for_load_state()
     first.stop()
     page = open_page(start())
     expect_alerts(page)

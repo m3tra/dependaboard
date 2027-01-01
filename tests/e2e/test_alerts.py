@@ -53,7 +53,9 @@ def test_refresh_shows_progress_and_the_new_alert(
     start: Callable[..., Program], open_page: Callable[..., Page], tmp_path: Path
 ) -> None:
     first = start(signed_in=True)
-    expect_open(open_page(first), 4)
+    page = open_page(first)
+    expect_open(page, 4)
+    page.wait_for_load_state()
     first.stop()
     make_older(first.home / ".cache" / "dependaboard" / "snapshot.json")
 

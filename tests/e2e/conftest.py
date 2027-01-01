@@ -28,10 +28,14 @@ from tests.e2e.serve import ACCOUNT, ACCOUNT_ID
 ROOT = Path(__file__).resolve().parents[2]
 START_SECONDS = 15
 STOP_SECONDS = 10
+POLL_SECONDS = 0.05
 
 
 class StartFailed(Exception):
-    """The program did not come up; the message is its log."""
+    """The program did not come up; says why and holds its log."""
+
+    def __init__(self, reason: str, log: str) -> None:
+        super().__init__(f"{reason}\n{log}")
 
 
 @dataclass(frozen=True)
@@ -49,20 +53,30 @@ class Program:
             self.process.kill()
             self.process.wait(STOP_SECONDS)
 
+    def get(self, path: str = "", timeout: float = 10) -> httpx.Response:
+        """Past any proxy of this computer."""
+        return httpx.get(f"{self.url}{path}", timeout=timeout, trust_env=False)
+
+    def read_log(self) -> str:
+        return self.log.read_text(encoding="utf-8", errors="replace")
+
     def answers(self) -> bool:
         try:
-            return httpx.get(f"{self.url}static/favicon.svg", timeout=1).is_success
+            return self.get("static/favicon.svg", timeout=1).is_success
         except httpx.HTTPError:
             return False
 
     def wait_until_ready(self) -> None:
         deadline = time.monotonic() + START_SECONDS
+        reason = f"no answer after {START_SECONDS} s"
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
+                reason = f"ended with code {self.process.returncode}"
                 break
             if self.answers():
                 return
-        raise StartFailed(self.log.read_text(encoding="utf-8"))
+            time.sleep(POLL_SECONDS)
+        raise StartFailed(reason, self.read_log())
 
 
 def _free_port() -> int:
@@ -109,9 +123,11 @@ def start_on(tmp_path: Path) -> Iterator[Callable[..., Program]]:
     yield run
     for program in programs:
         program.stop()
+        # pytest shows this only if the test fails.
+        sys.stdout.write(f"--- {program.log.name}\n{program.read_log()}\n")
     for program in programs:
         # The app asked only for what the made-up GitHub knows.
-        assert "not mocked" not in program.log.read_text(encoding="utf-8")
+        assert "not mocked" not in program.read_log()
 
 
 @pytest.fixture
@@ -160,12 +176,16 @@ def open_page(
     new_context: Callable[..., BrowserContext],
 ) -> Iterator[Callable[..., Page]]:
     """Opens the program's page; the test fails if anything goes wrong in it."""
+    pages: list[Page] = []
     found: list[list[str]] = []
 
     def run(program: Program, **options: Any) -> Page:
         page, problems = watched_page(new_context(**options), program)
+        pages.append(page)
         found.append(problems)
         return page
 
     yield run
+    for page in pages:
+        page.wait_for_load_state()  # or late errors would be missed
     assert [problem for problems in found for problem in problems] == []

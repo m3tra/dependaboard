@@ -16,15 +16,15 @@ def alerts_page(program: Program) -> str:
     """The page once the first fetch is over."""
     deadline = time.monotonic() + LOAD_SECONDS
     while time.monotonic() < deadline:
-        text = httpx.get(program.url).text
+        text = program.get().text
         if "open-heading" in text:
             return text
-    pytest.fail(program.log.read_text(encoding="utf-8"))
+    pytest.fail("the alerts did not load")
 
 
 def test_start_page_without_a_sign_in(start: Callable[..., Program]) -> None:
     program = start()
-    assert "Sign in to see your Dependabot alerts" in httpx.get(program.url).text
+    assert "Sign in to see your Dependabot alerts" in program.get().text
 
 
 def test_signed_in_program_shows_the_made_up_alerts(
@@ -37,7 +37,7 @@ def test_stop_ends_the_program(start: Callable[..., Program]) -> None:
     program = start()
     program.stop()
     with pytest.raises(httpx.ConnectError):
-        httpx.get(program.url)
+        program.get()
 
 
 def test_taken_port_shows_the_log(start_on: Callable[..., Program]) -> None:

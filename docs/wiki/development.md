@@ -33,7 +33,7 @@ See ADR 0005 and the [quality checklist](../quality-checklist.md). Pre-commit ru
 - `start` runs the program with an empty home folder and working folder, so neither your sign-in nor your `.env` is used. A second call in the same test keeps the home folder, like a restart.
 - `open_page` opens the page. The test fails on any console or script error (a CSP violation is one), an answer of 400 or higher, a failed request, or a request to another address.
 - Wait for something on the page, never for a time.
-- To watch a test: `uv run pytest tests/e2e -k refresh --headed --slowmo 500`. When CI fails, download `e2e-results` and open a trace with `uv run playwright show-trace <file>`.
+- To watch a test: `uv run pytest tests/e2e -k refresh --headed --slowmo 500`. A failed test also shows the log of the program. When CI fails, download `e2e-results` and open a trace with `uv run playwright show-trace <file>`.
 
 ## Ecosystem logos
 
