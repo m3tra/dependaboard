@@ -271,7 +271,8 @@ def test_filter_row_controls() -> None:
     root = page(*THREE)
     form = root.one("form.filters")
     labelled = {label.attrs["for"] for label in form.all("label")}
-    controls = [*form.all("input"), *form.all("select")]
+    inputs = [i for i in form.all("input") if i.attrs["type"] != "hidden"]
+    controls = [*inputs, *form.all("select")]
     assert {c.attrs["id"] for c in controls} == labelled
     assert _options(root, "#repo") == ["All repositories", "app"]
     ecosystems = _options(root, "#ecosystem")
@@ -291,6 +292,108 @@ def test_filter_boxes_send_only_the_zero_that_hides(name, label, query, checked)
     assert ("checked" in box.attrs) is bool(checked)
     texts = {node.attrs["for"]: node.text() for node in form.all("label")}
     assert texts[box.attrs["id"]] == label
+
+
+UNFIXED = make_alert(
+    number=4, package="dd", severity=Severity.CRITICAL, patched_version=None
+)
+
+
+def _sent(root: Node) -> str:
+    """What the browser sends for the "Fix available only" box: the last one wins."""
+    fields = [
+        i.attrs
+        for i in root.one("form.filters").all("input")
+        if i.attrs["name"] == "nofix" and "disabled" not in i.attrs
+    ]
+    sent = [f["value"] for f in fields if f["type"] == "hidden" or "checked" in f]
+    return "&".join(f"nofix={value}" for value in sent)
+
+
+def _names(root: Node) -> list[str]:
+    return [row.one(".name").text() for row in _rows(root)]
+
+
+def test_alerts_without_a_fix_are_hidden_at_first_but_counted() -> None:
+    root = page(*THREE, UNFIXED)
+    assert _names(root) == ["aa", "bb", "cc"]
+    assert root.one("h1").text() == "4 open alerts"
+    assert root.one("#result-count").text() == "3 of 4 alerts"
+    assert root.one("#step-all").text() == "All 3"
+    assert root.one("#step-no_fix").text() == "No fix yet 1"
+    assert _severities(root)[0] == "1 critical"
+    assert root.all("#clear") == []
+    assert "ignores these filters: fix available." in root.one("#charts").text()
+
+
+def test_fix_available_box_works_as_a_plain_form() -> None:
+    box = page(*THREE, UNFIXED).one("#nofix")
+    assert "checked" in box.attrs
+    for url, sent in (("/", "nofix=1&nofix=0"), ("/?nofix=1", "nofix=1")):
+        root = page(*THREE, UNFIXED, url=url)
+        assert _sent(root) == sent
+        again = page(*THREE, UNFIXED, url=f"/?{sent}")
+        assert _names(again) == _names(root)
+    assert _names(page(*THREE, UNFIXED, url="/?nofix=1")) == ["aa", "dd", "bb", "cc"]
+
+
+@pytest.mark.parametrize(("query", "sent"), [("", ""), ("&nofix=1", "nofix=1")])
+def test_no_fix_tab_shows_them_and_keeps_the_choice(query, sent) -> None:
+    root = page(*THREE, UNFIXED, url=f"/?action=no_fix{query}")
+    assert _names(root) == ["dd"]
+    box = root.one("#nofix").attrs
+    assert "disabled" in box
+    assert "checked" not in box
+    assert _sent(root) == sent
+
+
+def test_empty_list_says_that_alerts_without_a_fix_are_hidden() -> None:
+    root = page(UNFIXED)
+    empty = root.one("#alerts")
+    assert empty.text() == "1 alert without a fix is hidden. Show"
+    assert empty.one("a").attrs["href"] == "/?nofix=1"
+    both = page(UNFIXED, replace(UNFIXED, number=5), url="/?group=package&q=dd")
+    assert both.one("#alerts").text() == (
+        "No alerts match these filters. Clear filters"
+        " 2 alerts without a fix are hidden. Show"
+    )
+    link = both.one("#show-unfixed").attrs["href"]
+    assert link == "/?q=dd&group=package&nofix=1"
+    assert page().one("#alerts").text() == "No open alerts."
+    # Showing them would not fill another tab.
+    other = page(UNFIXED, url="/?action=merge").one("#alerts").text()
+    assert other == "No alerts match these filters. Clear filters"
+
+
+def test_alerts_of_one_pull_request_stand_together() -> None:
+    alerts = (
+        make_alert(number=1, package="solo", severity=Severity.MEDIUM),
+        make_alert(number=2, package="minor", severity=Severity.LOW, **READY),
+        make_alert(number=3, package="major", **READY),
+    )
+    root = page(*alerts)
+    rows = _rows(root)
+    assert [row.one(".name").text() for row in rows] == ["major", "minor", "solo"]
+    assert ["linked" in row.classes for row in rows] == [False, True, False]
+    assert all("child" not in row.classes for row in rows)
+    assert rows[0].one(".c-next").shown() == "Ready to merge Open pull request"
+    assert rows[1].one(".c-next").text() == "Same pull request"
+    # Rows are alerts, whatever they are grouped by.
+    assert root.one("#result-count").text() == "3 alerts"
+    assert root.one("#run-heading").text() == "3 runtime or unmarked alerts"
+    low = page(*alerts, url="/?severity=low")
+    assert low.one("#result-count").text() == "1 of 3 alerts"
+    (alone,) = _rows(low)
+    assert "linked" not in alone.classes
+    assert alone.one(".c-next").all("a")
+
+
+def test_development_alert_outside_its_own_table_says_so() -> None:
+    dev = make_alert(number=2, severity=Severity.LOW, scope="development", **READY)
+    _, row = _rows(page(make_alert(number=1, **READY), dev))
+    assert [tag.text() for tag in row.all(".tag")] == ["Development"]
+    (alone,) = _rows(page(dev))
+    assert alone.all(".tag") == []
 
 
 @pytest.mark.parametrize(
@@ -327,7 +430,7 @@ def _rows(root: Node) -> list[Node]:
 
 def first_row(**changes: object) -> Node:
     """The only alert row of a page with this alert."""
-    (row,) = _rows(page(make_alert(**changes)))
+    (row,) = _rows(page(make_alert(**changes), url="/?nofix=1"))
     return row
 
 

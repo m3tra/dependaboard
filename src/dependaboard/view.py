@@ -25,6 +25,7 @@ _DIR_ASC = "asc"
 _DIR_DESC = "desc"
 _HIDDEN = "0"
 _ONLY = "1"
+_SHOWN = "1"
 _DEV_SCOPE = "development"
 _TRANSITIVE = "transitive"
 BAR_SHARES = 20
@@ -102,6 +103,7 @@ class ViewParams:
     show_transitive: bool = True
     search: str = ""
     new_only: bool = False
+    show_unfixed: bool = False
 
 
 _SORT_KEYS: dict[SortKey, Callable[[Alert], float | str]] = {
@@ -162,6 +164,7 @@ def parse_view_params(
         show_transitive=query.get("transitive") != _HIDDEN,
         search=_search_text(query.get("q", "")),
         new_only=query.get("new") == _ONLY,
+        show_unfixed=query.get("nofix") == _SHOWN,
     )
 
 
@@ -180,6 +183,7 @@ def to_query(params: ViewParams) -> str:
         ("dir", _DIR_DESC if params.desc else _DIR_ASC, _DIR_DESC),
         ("dev", "" if params.show_dev else _HIDDEN, ""),
         ("transitive", "" if params.show_transitive else _HIDDEN, ""),
+        ("nofix", _SHOWN if params.show_unfixed else "", ""),
     ]
     changed = [(name, value) for name, value, usual in pairs if value != usual]
     return "/?" + urlencode(changed) if changed else "/"
@@ -215,12 +219,26 @@ def seen_href(params: ViewParams, at: datetime) -> str:
     return "/seen?" + "&".join(filter(None, (urlencode({"at": at.isoformat()}), view)))
 
 
-def trend_ignores(params: ViewParams) -> list[str]:
-    """Active filters the trend cannot use: closed alerts lack that data."""
+def unfixed_href(params: ViewParams) -> str:
+    """Show the alerts without a fix too."""
+    return to_query(replace(params, show_unfixed=True))
+
+
+def hides_unfixed(params: ViewParams) -> bool:
+    """Whether alerts without a fix are left out; their own tab asks for them."""
+    return not params.show_unfixed and params.action is not Step.NO_FIX
+
+
+def trend_ignores(params: ViewParams, *, unfixed: bool) -> list[str]:
+    """Active filters the trend cannot use: closed alerts lack that data.
+
+    `unfixed` tells whether there are alerts without a fix to hide at all.
+    """
     active = {
         "search": params.search,
         "next step": params.action,
         "new": params.new_only,
+        "fix available": unfixed and hides_unfixed(params),
     }
     return [name for name, value in active.items() if value]
 
@@ -381,6 +399,8 @@ def _searchable(alert: Alert) -> str:
 def matching(alerts: Iterable[Alert], params: ViewParams) -> list[Alert]:
     """Alerts that pass every filter but `new_only`, which needs the seen marks."""
     found = filter_by_search(filter_alerts(alerts, params), params.search)
+    if hides_unfixed(params):
+        found = [a for a in found if step(a) is not Step.NO_FIX]
     return [a for a in found if params.action is None or step(a) is params.action]
 
 
@@ -500,7 +520,7 @@ def _sort_none_last(
 
 @dataclass(frozen=True)
 class PackageGroup:
-    """Alerts of one package in one ecosystem that share a place in the table."""
+    """Alerts that share a place in the table: one package's, or one pull request's."""
 
     alerts: tuple[Alert, ...]
     worst: Alert
@@ -548,8 +568,22 @@ def package_groups(alerts: Iterable[Alert]) -> list[PackageGroup]:
 
 
 def alert_groups(alerts: Iterable[Alert]) -> list[PackageGroup]:
-    """One group per alert, so both views are the same kind of list."""
-    return [_package_group((alert,)) for alert in alerts]
+    """One group per alert, or per pull request that fixes several of them.
+
+    The worst alert of a pull request comes first and decides the group's place.
+    """
+    alerts = list(alerts)
+    by_pull: dict[str, list[Alert]] = {}
+    for alert in sort_alerts(alerts, SortKey.SEVERITY, desc=True):
+        if url := _fixing_pull(alert):
+            by_pull.setdefault(url, []).append(alert)
+    groups = ((a, by_pull.get(_fixing_pull(a) or "", [a])) for a in alerts)
+    return [_package_group(group) for alert, group in groups if group[0] is alert]
+
+
+def _fixing_pull(alert: Alert) -> str | None:
+    """The pull request the next step is about; none while there is no fix."""
+    return alert.pr_url if alert.patched_version else None
 
 
 def severity_counts(alerts: Iterable[Alert]) -> dict[Severity, int]:

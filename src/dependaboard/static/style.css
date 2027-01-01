@@ -732,6 +732,19 @@ button:hover {
   box-shadow: inset 4px 0 0 var(--border);
 }
 
+/* Alerts fixed by the pull request of the row above. */
+.list tr:has(+ .linked) td {
+  border-bottom: 0;
+}
+
+.linked td:first-child {
+  box-shadow: inset 4px 0 0 var(--border);
+}
+
+.list .linked .c-pkg {
+  padding-left: 34px;
+}
+
 .line {
   flex-basis: 100%;
 }

@@ -45,7 +45,7 @@ def _page(ecosystem: str, group: str) -> str:
         ghsa_id="G",
         manifest_path="x",
         created_at=NOW,
-        patched_version=None,
+        patched_version="1.0",
         html_url=None,
     )
     snapshot = Snapshot((RepoResult("me/app", RepoStatus.OK, (alert,)),), NOW)

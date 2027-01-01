@@ -51,3 +51,4 @@ Trade-offs, follow-ups.
 | [0025](0025-table-first-page.md) | Table-first page with installed versions | Accepted |
 | [0026](0026-sign-in-with-github.md) | Sign in with GitHub | Accepted |
 | [0027](0027-browser-tests-with-a-made-up-github.md) | Browser tests with a made-up GitHub | Accepted |
+| [0028](0028-hide-unfixed-group-pull-requests.md) | Hide alerts without a fix, group alerts by pull request | Accepted |

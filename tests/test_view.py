@@ -63,6 +63,7 @@ from dependaboard.view import (
     step_phrase,
     to_query,
     trend_data,
+    trend_ignores,
 )
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
@@ -260,7 +261,40 @@ def test_matching_applies_severity_search_and_action_together():
     ]
     p = ViewParams(severity=Severity.HIGH, search="lod", action=Step.NO_FIX)
     assert matching([*others, wanted], p) == [wanted]
-    assert matching(others, ViewParams()) == others
+    assert matching(others, ViewParams(show_unfixed=True)) == others
+
+
+def test_alerts_without_a_fix_are_hidden_until_asked_for():
+    unfixed = mk("o/a", Severity.HIGH, T0)
+    fixed = replace(unfixed, number=2, patched_version="1.0")
+    both = [unfixed, fixed]
+    assert matching(both, ViewParams()) == [fixed]
+    assert matching(both, ViewParams(show_unfixed=True)) == both
+    # The tab is a request for them.
+    assert matching(both, ViewParams(action=Step.NO_FIX)) == [unfixed]
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"), [("1", True), ("0", False), ("", False), ("yes", False)]
+)
+def test_only_an_exact_1_shows_alerts_without_a_fix(value, shown):
+    params = parse_view_params({"nofix": value}, REPOS, ECOS)
+    assert params.show_unfixed is shown
+
+
+def test_links_keep_the_choice_to_show_alerts_without_a_fix():
+    params = ViewParams(show_unfixed=True)
+    assert is_filtered(params)
+    assert clear_href(params) == to_query(ViewParams()) == "/"
+    assert severity_href(params, Severity.LOW) == "/?severity=low&nofix=1"
+
+
+def test_trend_says_it_counts_alerts_without_a_fix_only_when_some_are_hidden():
+    assert trend_ignores(ViewParams(), unfixed=True) == ["fix available"]
+    assert trend_ignores(ViewParams(), unfixed=False) == []
+    assert trend_ignores(ViewParams(show_unfixed=True), unfixed=True) == []
+    chosen = ViewParams(action=Step.NO_FIX)
+    assert trend_ignores(chosen, unfixed=True) == ["next step"]
 
 
 def test_sort_href_flips_active_column():
@@ -968,6 +1002,36 @@ def test_alert_groups_hold_one_alert_each():
     alerts = [mk("o/a", Severity.LOW, T0, n=n) for n in (2, 1)]
     assert [g.alerts for g in alert_groups(alerts)] == [(a,) for a in alerts]
     assert alert_groups([]) == package_groups([]) == []
+
+
+def _numbers(groups):
+    return [[a.number for a in g.alerts] for g in groups]
+
+
+def test_alerts_of_one_pull_request_follow_their_worst():
+    def one(number, severity, **changes):
+        return actionable(number=number, severity=severity, **changes)
+
+    alerts = [
+        one(1, Severity.LOW, pr_url=PR),
+        one(2, Severity.MEDIUM),
+        one(3, Severity.HIGH, pr_url=PR, cvss=7.0),
+        one(4, Severity.HIGH, pr_url=PR, cvss=8.0),
+        one(5, Severity.CRITICAL, pr_url=PR + "0"),
+    ]
+    down = sort_alerts(alerts, SortKey.SEVERITY, desc=True)
+    assert _numbers(alert_groups(down)) == [[5], [4, 3, 1], [2]]
+    # The worst one decides the place in any order, not the first one found.
+    up = sort_alerts(alerts, SortKey.SEVERITY, desc=False)
+    assert _numbers(alert_groups(up)) == [[2], [4, 3, 1], [5]]
+
+
+def test_alert_without_a_fix_never_joins_a_pull_request():
+    alerts = [
+        actionable(number=1, pr_url=PR),
+        actionable(number=2, pr_url=PR, patched_version=None),
+    ]
+    assert _numbers(alert_groups(alerts)) == [[1], [2]]
 
 
 def test_grouping_param():

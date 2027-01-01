@@ -9,7 +9,7 @@ from pathlib import Path
 from playwright.sync_api import Page, expect
 
 from tests.e2e.conftest import Program
-from tests.e2e.serve import GO, LATER
+from tests.e2e.serve import GO, LATER, ONE_PULL
 
 LOAD_MS = 20_000
 # Past the limit of one refresh a minute, before the app fetches by itself (5).
@@ -47,6 +47,33 @@ def test_filter_then_sort(
     expect(page).to_have_url(re.compile(r"[?&]sort=package(&|$)"))
     page.reload()
     expect_packages(page, "jinja2", "requests", "pytest")
+
+
+def test_fix_available_box_and_one_pull_request(
+    start: Callable[..., Program], open_page: Callable[..., Page]
+) -> None:
+    page = open_page(start(ONE_PULL, signed_in=True))
+    expect_open(page, 5)
+    expect_packages(page, "requests", "lodash", "jinja2", "pytest")
+    lead, linked = (page.locator("#alerts tbody tr").nth(n) for n in (0, 1))
+    expect(linked).to_contain_text("Same pull request")
+    expect(linked.locator(".name")).to_be_visible()
+    lefts = [row.locator(".name").bounding_box() for row in (lead, linked)]
+    assert lefts[0]
+    assert lefts[1]
+    assert lefts[1]["x"] > lefts[0]["x"] + 10
+    box = page.get_by_label("Fix available only")
+    expect(box).to_be_checked()
+    box.uncheck()
+    expect_packages(page, "requests", "lodash", "flask", "jinja2", "pytest")
+    expect(box).not_to_be_checked()
+    page.reload()
+    expect_packages(page, "requests", "lodash", "flask", "jinja2", "pytest")
+    box.check()
+    expect_packages(page, "requests", "lodash", "jinja2", "pytest")
+    page.get_by_role("link", name="No fix yet 1").click()
+    expect_packages(page, "flask")
+    expect(box).to_be_disabled()
 
 
 def test_refresh_shows_progress_and_the_new_alert(

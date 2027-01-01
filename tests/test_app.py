@@ -225,7 +225,7 @@ def test_missing_html_url_renders_no_link() -> None:
     client, _ = build_client(
         make_snapshot(RepoResult("me/app", RepoStatus.OK, (alert,)))
     )
-    body = client.get("/").text
+    body = client.get("/?nofix=1").text
     assert 'href="None"' not in body
     assert "—" in body
 

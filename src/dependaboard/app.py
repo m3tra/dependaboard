@@ -68,6 +68,7 @@ from dependaboard.view import (
     TREND_RANGES,
     Grouping,
     SortKey,
+    Step,
     ViewParams,
     age_days,
     alert_groups,
@@ -104,6 +105,7 @@ from dependaboard.view import (
     to_query,
     trend_data,
     trend_ignores,
+    unfixed_href,
 )
 from dependaboard.wording import (
     counted,
@@ -182,6 +184,7 @@ TEMPLATE_HELPERS: dict[str, Any] = {
     "section_title": section_title,
     "settings_url": safe_repo_settings_url,
     "severity_href": severity_href,
+    "unfixed_href": unfixed_href,
     "shared_command": shared_command,
     "shared_notes": shared_notes,
     "sort_href": sort_href,
@@ -290,23 +293,28 @@ def _filter_context(
     """The tabs, the filter row and how much of the list is shown."""
     alerts = snapshot.alerts
     repos, ecosystems = _known_values(snapshot)
-    counts = step_counts(matching(pool, replace(params, action=None)))
+    # Alerts without a fix are counted on their tab also while they are hidden.
+    counts = step_counts(
+        matching(pool, replace(params, action=None, show_unfixed=True))
+    )
+    unfixed = counts[Step.NO_FIX]
     in_use = {step(a) for a in alerts} | {params.action}
     per_ecosystem = Counter(
         a.ecosystem for a in matching(pool, replace(params, ecosystem=None))
     )
     grouped = params.group is Grouping.PACKAGE
-    group = package_groups if grouped else alert_groups
-    groups = group(shown)
+    groups = package_groups(shown) if grouped else alert_groups(shown)
     return {
-        "step_total": sum(counts.values()),
+        "step_total": sum(counts.values()) - (0 if params.show_unfixed else unfixed),
         "step_counts": {s: n for s, n in counts.items() if s in in_use},
         "names": repo_names(repos),
         "ecosystems": {name: per_ecosystem[name] for name in ecosystems},
         "groups": groups,
         "noun": "package" if grouped else "alert",
-        "shown_count": len(groups),
-        "all_count": len(group(alerts)),
+        "shown_count": len(groups) if grouped else len(shown),
+        "all_count": len(package_groups(alerts)) if grouped else len(alerts),
+        # Showing them fills only the "All" tab.
+        "hidden_unfixed": 0 if params.show_unfixed or params.action else unfixed,
         "filtered": is_filtered(params),
     }
 
@@ -339,7 +347,9 @@ def _trend_context(
             days: trend_note(trend["labels"], trend["all"], days)
             for days in TREND_RANGES
         },
-        "trend_ignores": trend_ignores(params),
+        "trend_ignores": trend_ignores(
+            params, unfixed=any(step(a) is Step.NO_FIX for a in snapshot.alerts)
+        ),
         "closed_unavailable": sum(
             1
             for r in snapshot.results

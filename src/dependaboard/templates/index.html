@@ -97,9 +97,10 @@
 <td class="c-odds wide num"><span{% if likely(epss) %} class="likely"{% endif %}>{{ odds(epss) }}</span></td>
 <td class="c-age num">{{ age_days(oldest, now) }} d</td>
 {% endmacro %}
-{% macro alert_row(a, child=false) %}
+{# `kind`: "child" of a package row, or "linked" to the row above by its pull request. #}
+{% macro alert_row(a, dev, kind="") %}
 {% set repo = names.get(a.repo, a.repo) %}{% set have = installed(a) %}
-<tr{% if child %} class="child"{% endif %}>
+<tr{% if kind %} class="{{ kind }}"{% endif %}>
   {{ severity_cell(a, a.epss) }}
   <td class="c-pkg">
     <details>
@@ -108,6 +109,7 @@
         <span class="name">{{ a.package }}</span>
         {% if new_count([a]) %} <span class="tag tag-new">New</span>{% endif %}
         {% if a.relationship == "transitive" %} <span class="tag">Transitive</span>{% endif %}
+        {% if a.scope == "development" and not dev %} <span class="tag">Development</span>{% endif %}
         <span class="visually-hidden">in {{ repo }}, alert {{ a.number }}</span>
         <span class="narrow">{{ folded(have) }} in {{ repo }}{% if a.patched_version %}, fixed in {{ a.patched_version }}{% endif %}</span>
       </summary>
@@ -124,7 +126,7 @@
     <p>{{ version(have) }}</p>
     {% if a.patched_version %}<p class="sub">Fixed in {{ a.patched_version }}</p>{% endif %}
   </td>
-  <td class="c-next">{{ next_step(a) }}</td>
+  <td class="c-next">{% if kind == "linked" %}<p class="sub">Same pull request</p>{% else %}{{ next_step(a) }}{% endif %}</td>
   {{ last_cells(a.epss, a) }}
 </tr>
 {% endmacro %}
@@ -234,6 +236,10 @@
     </select>
     <label for="dev" class="check"><input type="checkbox" id="dev" name="dev" value="0"{% if not params.show_dev %} checked{% endif %}> Runtime only</label>
     <label for="transitive" class="check"><input type="checkbox" id="transitive" name="transitive" value="0"{% if not params.show_transitive %} checked{% endif %}> Direct only</label>
+    {# An unticked box sends nothing, so the hidden field says "show them"; the last value wins. #}
+    {% set on_tab = params.action.value == "no_fix" if params.action else false %}
+    {% if not on_tab or params.show_unfixed %}<input type="hidden" name="nofix" value="1">{% endif %}
+    <label for="nofix" class="check"><input type="checkbox" id="nofix" name="nofix" value="0"{% if on_tab %} disabled{% elif not params.show_unfixed %} checked{% endif %}> Fix available only</label>
     <noscript><button type="submit">Apply</button></noscript>
   </form>
   <div class="results">
@@ -263,7 +269,7 @@
 <div id="alerts" tabindex="-1">
 {% if groups %}
 {% for dev, section in dev_sections(groups) %}
-{% set part = "dev" if dev else "run" %}{% set heading = section_title(section|map(attribute="alerts")|sum(start=()), section|length, noun) %}
+{% set part = "dev" if dev else "run" %}{% set alerts = section|map(attribute="alerts")|sum(start=()) %}{% set heading = section_title(alerts, (section if params.group.value == "package" else alerts)|length, noun) %}
 <section class="box" aria-labelledby="{{ part }}-heading">
   <h2 id="{{ part }}-heading">{{ heading }}</h2>
   <table class="list">
@@ -281,14 +287,13 @@
     </thead>
     {% for g in section %}
     <tbody>
-      {% if g.alerts|length == 1 %}
-      {{ alert_row(g.alerts[0]) }}
-      {% else %}
+      {% set by_package = params.group.value == "package" and g.alerts|length > 1 %}
+      {% if by_package %}
       {{ package_row(g) }}
-      {% for a in g.alerts %}
-      {{ alert_row(a, child=true) }}
-      {% endfor %}
       {% endif %}
+      {% for a in g.alerts %}
+      {{ alert_row(a, dev, "child" if by_package else ("" if loop.first else "linked")) }}
+      {% endfor %}
     </tbody>
     {% endfor %}
   </table>
@@ -296,8 +301,11 @@
 {% endfor %}
 {% elif filtered %}
 <p class="empty">No alerts match these filters. <a id="clear-empty" class="swap" href="{{ clear_href(params) }}">Clear filters</a></p>
-{% else %}
+{% elif not hidden_unfixed %}
 <p class="empty">No open alerts.</p>
+{% endif %}
+{% if hidden_unfixed and not groups %}
+<p class="empty">{{ counted(hidden_unfixed, "alert") }} without a fix {{ "is" if hidden_unfixed == 1 else "are" }} hidden. <a id="show-unfixed" class="swap" href="{{ unfixed_href(params) }}">Show</a></p>
 {% endif %}
 </div>
 

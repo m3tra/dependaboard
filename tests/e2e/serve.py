@@ -5,10 +5,13 @@ the app needs no setting for another address. Switches:
 
 --later        one more alert, and the second repo answers only once the file
                `go` is there
+--one-pull     one pull request fixes both alerts of the first repo, which has one
+               more alert, without a fix
 --unconfirmed  the code of a sign-in is never confirmed
 """
 
 import asyncio
+import json
 import logging
 import sys
 from pathlib import Path
@@ -24,6 +27,7 @@ ACCOUNT_ID = 7
 USER_CODE = "WDJB-0001"
 LATER = "--later"
 UNCONFIRMED = "--unconfirmed"
+ONE_PULL = "--one-pull"
 GO = Path("go")
 API = "https://api.github.com"
 SHOP = f"{API}/repos/{ACCOUNT}/shop"
@@ -63,6 +67,17 @@ BLOG_ALERTS = [
     alert("blog", 2, "pytest", "pip", "low", "development"),
 ]
 LATER_ALERT = alert("shop", 3, "urllib3", "pip", "critical", "runtime")
+UNFIXED_ALERT = alert("shop", 4, "flask", "pip", "critical", "runtime") | {
+    "security_vulnerability": {"first_patched_version": None}
+}
+PULL = {
+    "url": f"https://github.com/{ACCOUNT}/shop/pull/9",
+    "state": "OPEN",
+    "isDraft": False,
+    "mergeable": "MERGEABLE",
+    "mergeStateStatus": "CLEAN",
+    "statusCheckRollup": {"state": "SUCCESS"},
+}
 
 
 def not_mocked(request: httpx.Request) -> httpx.Response:
@@ -93,13 +108,23 @@ def fake_sign_in(github: respx.MockRouter, confirmed: bool) -> None:
     github.get(f"{API}/user").respond(json={"id": ACCOUNT_ID, "login": ACCOUNT})
 
 
-def fake_repos(github: respx.MockRouter, later: bool) -> None:
+def fix_status(request: httpx.Request) -> httpx.Response:
+    """Both alerts of the first repo have the same pull request."""
+    shop = json.loads(request.content)["variables"]["name"] == "shop"
+    update = {"pullRequest": PULL, "error": None}
+    nodes = [{"number": n, "dependabotUpdate": update} for n in (1, 2)]
+    return httpx.Response(200, json=graphql_page(nodes if shop else []))
+
+
+def fake_repos(github: respx.MockRouter, later: bool, one_pull: bool) -> None:
     async def blog_alerts(_request: httpx.Request) -> httpx.Response:
         while later and not GO.exists():  # noqa: ASYNC110, ASYNC240  # the test makes it
             await asyncio.sleep(0.05)
         return httpx.Response(200, json=BLOG_ALERTS)
 
     shop_alerts = [*SHOP_ALERTS, LATER_ALERT] if later else SHOP_ALERTS
+    if one_pull:
+        shop_alerts = [*shop_alerts, UNFIXED_ALERT]
     installed = [repo_json(ACCOUNT, "shop"), repo_json(ACCOUNT, "blog")]
     github.get(f"{API}/user/installations/1/repositories").respond(
         json={"repositories": installed}
@@ -119,13 +144,17 @@ def fake_repos(github: respx.MockRouter, later: bool) -> None:
         github.get(f"{repo}/dependency-graph/sbom/generate-report").respond(404)
     github.get(f"{SHOP}/contents/.github/dependabot.yml").respond(json={})
     github.get(url__startswith=f"{BLOG}/contents/.github/").respond(404)
-    github.post(GRAPHQL_URL).respond(json=graphql_page([]))
+    graphql = github.post(GRAPHQL_URL)
+    if one_pull:
+        graphql.mock(side_effect=fix_status)
+    else:
+        graphql.respond(json=graphql_page([]))
 
 
 def run(port: str, *switches: str) -> int:
     with respx.mock(assert_all_called=False) as github:
         fake_sign_in(github, UNCONFIRMED not in switches)
-        fake_repos(github, LATER in switches)
+        fake_repos(github, LATER in switches, ONE_PULL in switches)
         github.route().mock(side_effect=not_mocked)
         return main(["--port", port, "--no-browser"])
 
