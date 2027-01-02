@@ -485,7 +485,7 @@ WHY_HELD = "parser 1.4.4 requires lodash 4.2.0, so a normal update changes nothi
 def test_held_back_package_gets_an_override_of_only_the_old_version(relationship):
     alert = _alert(npm_update=HELD, relationship=relationship)
     assert fix_command(alert) == (
-        'npm pkg set "overrides[lodash@4.2.0]=^4.17.21"; npm install'
+        'npm pkg set "overrides[lodash@4.2.0]=^4.17.21"; npm i'
     )
     assert fix_note(alert).startswith(f"{WHY_HELD} This command forces 4.17.21")
 
@@ -493,7 +493,7 @@ def test_held_back_package_gets_an_override_of_only_the_old_version(relationship
 def test_override_of_a_scoped_package() -> None:
     changes = {"package": "@a/b", "manifest_path": "web/package-lock.json"}
     assert fix_command(_alert(npm_update=HELD, **changes)) == (
-        'npm pkg set "overrides[@a/b@4.2.0]=^4.17.21"; npm install'
+        'npm pkg set "overrides[@a/b@4.2.0]=^4.17.21"; npm i'
     )
 
 

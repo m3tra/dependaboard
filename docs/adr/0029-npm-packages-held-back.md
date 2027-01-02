@@ -9,7 +9,7 @@ For a transitive package the app suggested `npm update "pkg"`. When another pack
 ## Decision
 - For npm alerts with a fix and no open pull request, read the `package-lock.json` they name, from GitHub. This needs no new permission: Contents was already used for the SBOMs and `dependabot.yml`. The sign-in page names the new use. The file is not saved, only who holds the package back.
 - `npm_lock.py` (pure) finds the copies at the alert's installed version, the packages that load them, and whether each range rules out every version from the fix up. A range it does not understand never counts as holding back.
-- Held back: `npm pkg set "overrides[pkg@installed]=^fixed"; npm install`. The version in the key leaves other major versions alone.
+- Held back: `npm pkg set "overrides[pkg@installed]=^fixed"; npm i`. The version in the key leaves other major versions alone.
 - No command when the project also depends on the package itself: npm then keeps the old copy despite the override. The row explains what to do by hand.
 - Best effort: without the file the old command stays, with a note that it may change nothing. Lock files of other tools that stay inside version ranges get the same note.
 

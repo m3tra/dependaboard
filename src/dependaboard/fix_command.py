@@ -232,8 +232,9 @@ def _npm_override(fix: _Fix, update: NpmUpdate) -> str | None:
     """Only the old version is overridden: other major versions stay."""
     if not update.can_override or not _VERSION.fullmatch(update.installed):
         return None
+    # `npm i` is short for `npm install`: the command then fits on one line.
     key = f"overrides[{fix.package}@{update.installed}]"
-    return f'npm pkg set "{key}=^{fix.version}"; npm install'
+    return f'npm pkg set "{key}=^{fix.version}"; npm i'
 
 
 def _yarn(fix: _Fix) -> str:

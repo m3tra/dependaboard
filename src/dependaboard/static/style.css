@@ -626,17 +626,17 @@ button:hover {
 }
 
 /* Not in the middle of a word when the column is narrow. */
+/* Short text has a fixed width; the package gets what the others leave. */
 .c-sev {
-  width: 9%;
+  width: 90px;
   white-space: nowrap;
 }
 
-.c-pkg { width: 24%; }
-.c-repo { width: 11%; }
-.c-have { width: 11.5%; }
-.c-next { width: 27.5%; }
-.c-odds { width: 10.5%; }
-.c-age { width: 6.5%; }
+.c-repo { width: 10%; }
+.c-have { width: 9.5%; }
+.c-next { width: 36%; }
+.c-odds { width: 110px; }
+.c-age { width: 62px; }
 
 .list summary {
   display: flex;
@@ -841,6 +841,11 @@ main {
     grid-row: auto;
     grid-column: 1 / -1;
   }
+}
+
+/* Room for a long command on one line, with and without the cards beside it. */
+@container (min-width: 1380px) or ((min-width: 1040px) and (max-width: 1247px)) {
+  .c-next { width: 40%; }
 }
 
 @container (max-width: 939px) {
