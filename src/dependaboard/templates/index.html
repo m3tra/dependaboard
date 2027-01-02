@@ -72,7 +72,7 @@
 {% elif action == "no_pr" %}
 <p class="sub when-open">Dependabot has not opened a pull request.</p>
 {% endif %}
-{% if command and fix_note(a) %}
+{% if fix_note(a) %}
 <p class="sub when-open">{{ fix_note(a) }}</p>
 {% endif %}
 {% if command and version %}

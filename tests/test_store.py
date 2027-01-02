@@ -108,8 +108,8 @@ def test_key_depends_on_token_and_flags_and_hides_the_token() -> None:
 
 
 def test_snapshot_from_the_previous_format_is_ignored(path: Path) -> None:
-    """Format 5 did not record installed versions."""
-    old_key = hashlib.sha256(b"5:False:False:tok").hexdigest()
+    """Format 6 did not record what holds npm packages back."""
+    old_key = hashlib.sha256(b"6:False:False:tok").hexdigest()
     SnapshotStore(path, lambda: old_key).save(full_snapshot())
     assert SnapshotStore(path, lambda: store_key("tok", False, False)).load() is None
 

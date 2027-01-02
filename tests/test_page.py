@@ -15,6 +15,8 @@ from dependaboard.models import (
     Alert,
     FixFailure,
     FixStatus,
+    NpmBlocker,
+    NpmUpdate,
     PrChecks,
     RateLimit,
     RateLimitSource,
@@ -449,6 +451,10 @@ PUR_NOTE = (
     "Moves to the latest version, which can be a new major one, and does not update"
     " hashes. Needs uv."
 )
+NPM_NOTE = (
+    "Changes nothing when another package requires an older version. Then that package"
+    " needs an update first."
+)
 OR_BY_HAND = "Or set the version yourself: requests==2.32.0"
 
 
@@ -465,9 +471,9 @@ OR_BY_HAND = "Or set the version yourself: requests==2.32.0"
         (
             NPM | FAILED,
             f"Update by hand {UPDATE}",
-            "Dependabot could not update it: Too old",
+            f"Dependabot could not update it: Too old {NPM_NOTE}",
         ),
-        (NPM | NO_PR, f"Update by hand {UPDATE}", WHY),
+        (NPM | NO_PR, f"Update by hand {UPDATE}", f"{WHY} {NPM_NOTE}"),
         (
             NPM | NO_PR | {"manifest_path": "package.json"},
             "Update by hand lodash@4.17.21",
@@ -479,11 +485,11 @@ OR_BY_HAND = "Or set the version yourself: requests==2.32.0"
             f"{WHY} {PUR_NOTE} {OR_BY_HAND}",
         ),
         ({"patched_version": None}, "No fix yet", ""),
-        (NPM, f"Unknown Fix status unavailable. {UPDATE}", ""),
+        (NPM, f"Unknown Fix status unavailable. {UPDATE}", NPM_NOTE),
         (
             NPM | NO_PR | {"pr_denied": True},
             f"Unknown The token cannot read pull requests here. {UPDATE}",
-            "",
+            NPM_NOTE,
         ),
     ],
 )
@@ -976,3 +982,14 @@ def test_search_before_any_package_list_has_loaded() -> None:
     with TestClient(app, base_url=BASE_URL) as client:
         box = parse(client.get("/?q=lodash").text).one("#used-in")
     assert box.one("h2").text() == "No package lists loaded yet"
+
+
+@pytest.mark.parametrize("can_override", [True, False])
+def test_opened_row_names_the_package_that_holds_the_fix_back(can_override) -> None:
+    blocker = NpmBlocker("parser", "1.4.4", "4.2.0")
+    held = NpmUpdate("4.2.0", (blocker,), can_override)
+    cell = first_row(**NPM, **NO_PR, npm_update=held).one(".c-next")
+    why = "parser 1.4.4 requires lodash 4.2.0, so a normal update changes nothing."
+    assert why in cell.text()
+    assert why not in cell.shown()
+    assert ("npm pkg set" in cell.shown()) is can_override

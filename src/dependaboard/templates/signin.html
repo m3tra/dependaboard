@@ -50,7 +50,7 @@
   <form method="post" action="/login/start">
     <button type="submit" class="primary">Sign in with GitHub</button>
   </form>
-  <p class="sub">GitHub will ask for read access to code. dependaboard uses it for two things only: the list of packages in a repository, and whether it has a dependabot.yml.</p>
+  <p class="sub">GitHub will ask for read access to code. dependaboard uses it for three things only: the list of packages in a repository, whether it has a dependabot.yml, and its package-lock.json, to see whether npm can install a fix.</p>
   <p class="sub">Prefer a token? Set GITHUB_TOKEN and restart.</p>
 {% endif %}
 </section>

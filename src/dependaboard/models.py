@@ -146,6 +146,24 @@ class OpenPr:
     checks: PrChecks
 
 
+@dataclass(frozen=True, order=True)
+class NpmBlocker:
+    """A package whose version range rules out the fixed version."""
+
+    package: str
+    version: str
+    requires: str
+
+
+@dataclass(frozen=True)
+class NpmUpdate:
+    """What a lock file says about moving a package to its fixed version."""
+
+    installed: str
+    blockers: tuple[NpmBlocker, ...]  # empty: nothing holds it back
+    can_override: bool
+
+
 @dataclass(frozen=True)
 class Alert:
     repo: str
@@ -170,6 +188,7 @@ class Alert:
     pr_denied: bool = False  # the token may not read whether a PR exists
     cve_id: str = ""  # empty when the advisory has no CVE
     installed: str = ""  # version or range as GitHub sent it; empty when unknown
+    npm_update: NpmUpdate | None = None  # None when not checked
 
 
 @dataclass(frozen=True)

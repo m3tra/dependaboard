@@ -26,9 +26,12 @@ from dependaboard.github import (
 )
 from dependaboard.models import (
     FixStatus,
+    NpmBlocker,
+    NpmUpdate,
     PrChecks,
     RateLimitSource,
     Repo,
+    RepoResult,
     RepoStatus,
     Snapshot,
 )
@@ -1629,3 +1632,79 @@ async def test_odd_account_answer_is_an_error(body: object):
     async with build_client("t") as client:
         with pytest.raises(FetchError):
             await GitHubClient(client).fetch_account()
+
+
+LOCK_URL = "https://api.github.com/repos/me/app/contents/web/package-lock.json"
+LOCK = {
+    "packages": {
+        "node_modules/parser": {
+            "version": "1.4.4",
+            "dependencies": {"js-yaml": "4.2.0"},
+        },
+        "node_modules/js-yaml": {"version": "4.2.0"},
+    }
+}
+
+
+def npm_alert(number: int = 1, path: str = "web/package-lock.json") -> dict:
+    return alert_json(
+        number=number,
+        dependency={
+            "package": {"name": "js-yaml", "ecosystem": "npm"},
+            "manifest_path": path,
+            "version_requirement": "= 4.2.0",
+        },
+        security_vulnerability={"first_patched_version": {"identifier": "4.3.3"}},
+    )
+
+
+async def fetch_npm(alerts: list[dict], pull: dict | None = None) -> RepoResult:
+    mock_open(alerts=alerts)
+    respx.get(alerts_url("app"), params={"state": CLOSED_STATES}).respond(200, json=[])
+    respx.get(config_url("app")).respond(200, json={})
+    node = {"number": 1, "dependabotUpdate": {"pullRequest": pull, "error": None}}
+    respx.post(GRAPHQL_URL).respond(200, json=graphql_page([node]))
+    async with build_client("t") as client:
+        return await GitHubClient(client).fetch_repo_alerts(make_repo())
+
+
+@respx.mock
+async def test_lock_file_is_read_once_and_tells_what_holds_a_package_back():
+    lock = respx.get(LOCK_URL).respond(200, json=LOCK)
+    result = await fetch_npm([npm_alert(1), npm_alert(2)])
+    blocker = NpmBlocker("parser", "1.4.4", "4.2.0")
+    expected = NpmUpdate("4.2.0", (blocker,), can_override=True)
+    assert [a.npm_update for a in result.alerts] == [expected, expected]
+    assert lock.call_count == 1
+    sent = lock.calls.last.request.headers
+    assert sent["accept"] == "application/vnd.github.raw+json"
+    assert sent["authorization"] == "Bearer t"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(404),
+        httpx.Response(403, json={"message": "Forbidden"}),
+        httpx.Response(200, text="{"),
+        httpx.Response(200, text="[" * 200_000),
+        httpx.Response(200, json=[]),
+        httpx.ConnectTimeout("slow"),
+        RuntimeError("bug"),
+    ],
+)
+@respx.mock
+async def test_unreadable_lock_file_keeps_the_alerts(answer):
+    respx.get(LOCK_URL).mock(side_effect=[answer])
+    result = await fetch_npm([npm_alert()])
+    assert result.status is RepoStatus.OK
+    assert [a.npm_update for a in result.alerts] == [None]
+
+
+@respx.mock
+async def test_lock_file_is_not_read_without_need():
+    lock = respx.get(url__regex=r".*package-lock\.json").respond(200, json=LOCK)
+    pull = {"url": "https://github.com/me/app/pull/9", "state": "OPEN"}
+    await fetch_npm([npm_alert()], pull)
+    await fetch_npm([npm_alert(2, "../package-lock.json"), alert_json(number=3)])
+    assert not lock.called

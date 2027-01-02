@@ -14,7 +14,7 @@ To run `dependaboard` from any directory, install it as a uv tool from the repo 
 2. Copy the code, open <https://github.com/login/device> and enter it. The page goes on by itself. A code works for 15 minutes.
 3. The first time, choose on GitHub which repositories dependaboard may read, then click **Check again**. Only repositories you own are shown. **Change repositories**, in the card about watched repositories, opens the same setting later.
 
-GitHub asks for read access to code (Contents). The app uses it for two things: the list of packages in a repository (SBOM) and whether it has a `dependabot.yml`.
+GitHub asks for read access to code (Contents). The app uses it for three things: the list of packages in a repository (SBOM), whether it has a `dependabot.yml`, and the `package-lock.json` of npm alerts without a pull request, to see whether another package holds the fix back. The lock file itself is not saved.
 
 The sign-in is saved in `~/.config/dependaboard/login.json` (on Windows, `%USERPROFILE%\.config\dependaboard\login.json`), in plain text; on Linux and macOS only you can read it. The web page and `dependaboard mcp` share it. GitHub's access lasts 8 hours and is renewed when needed; the sign-in ends after 6 months without use.
 
@@ -26,7 +26,7 @@ Decisions: [ADR 0026](../adr/0026-sign-in-with-github.md).
 
 1. GitHub, Settings, Developer settings, Personal access tokens, Fine-grained tokens, Generate new token.
 2. Repository access: All repositories.
-3. Permissions: Dependabot alerts: Read-only; Metadata: Read-only (always on). Optional for private repos: Pull requests: Read-only (open Dependabot pull requests), Commit statuses: Read-only (their state under Next step, else "Missing permission") and Contents: Read-only (dependabot.yml check).
+3. Permissions: Dependabot alerts: Read-only; Metadata: Read-only (always on). Optional for private repos: Pull requests: Read-only (open Dependabot pull requests), Commit statuses: Read-only (their state under Next step, else "Missing permission") and Contents: Read-only (dependabot.yml check, and what holds an npm fix back).
 4. Copy the token.
 
 Classic tokens need `security_events` (or `repo` for private repositories).

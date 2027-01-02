@@ -20,7 +20,7 @@ uv tool install --reinstall .       # repeat after pulling changes
 
 Start dependaboard and click **Sign in with GitHub**. Enter the code it shows on github.com, then choose the repositories it may read. You do this once; the sign-in lasts as long as you use it at least every 6 months.
 
-Access is read-only. GitHub's page mentions read access to code: dependaboard uses it only for the list of packages in a repository and to see whether it has a `dependabot.yml`. Your access is saved on your computer in `~/.config/dependaboard/login.json` (plain text) and sent only to GitHub. **Sign out** deletes it together with the saved alerts; the page then links to the GitHub setting that withdraws the permission.
+Access is read-only. GitHub's page mentions read access to code: dependaboard uses it only for the list of packages in a repository, to see whether it has a `dependabot.yml`, and to read `package-lock.json`, which tells whether npm can install a fix. Your access is saved on your computer in `~/.config/dependaboard/login.json` (plain text) and sent only to GitHub. **Sign out** deletes it together with the saved alerts; the page then links to the GitHub setting that withdraws the permission.
 
 ### Or use a token
 
@@ -28,7 +28,7 @@ A token wins over the sign-in. Create a fine-grained personal access token at <h
 
 - Repository access: **All repositories**
 - Repository permissions: **Dependabot alerts: Read-only** and **Metadata: Read-only**
-- Optional, for private repos: **Pull requests: Read-only** (alerts with an open Dependabot pull request), **Commit statuses: Read-only** (the pull request's state; without it the Next step cell says "Missing permission") and **Contents: Read-only** (the "No dependabot.yml" warning and searching packages in SBOMs). Without them those features show nothing for private repos; everything else still works.
+- Optional, for private repos: **Pull requests: Read-only** (alerts with an open Dependabot pull request), **Commit statuses: Read-only** (the pull request's state; without it the Next step cell says "Missing permission") and **Contents: Read-only** (the "No dependabot.yml" warning, commands for npm packages that another package holds back, and searching packages in SBOMs). Without them those features show nothing for private repos; everything else still works.
 
 Then provide it in one of these ways. The first match wins:
 

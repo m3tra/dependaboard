@@ -9,11 +9,12 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from http import HTTPStatus
-from typing import Protocol, TypeGuard
+from typing import Protocol, TypedDict, TypeGuard, Unpack
 from urllib.parse import urlparse
 
 import httpx
 
+from dependaboard.fix_command import npm_lock_path
 from dependaboard.models import (
     PULL_DENIED,
     ROLLUP_DENIED,
@@ -35,6 +36,7 @@ from dependaboard.models import (
     parse_repo,
     safe_github_url,
 )
+from dependaboard.npm_lock import check_update
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +56,7 @@ _MSG_RATE_LIMITED = "GitHub rate limit reached"
 _RATELIMIT_HEADER = "x-ratelimit-remaining"
 _MS_PER_SECOND = 1000
 GRAPHQL_PATH = "/graphql"
+_RAW_FILE = {"Accept": "application/vnd.github.raw+json"}
 SBOM_POLLS = 30
 _LOGIN = re.compile(r"[A-Za-z0-9_-]{1,100}")
 _SBOM_WAIT_MAX = 5
@@ -77,6 +80,12 @@ FIX_QUERY = """query($owner: String!, $name: String!, $cursor: String) {
     }
   }
 }"""
+
+
+class _Sent(TypedDict, total=False):
+    params: Mapping[str, str | int] | None
+    json: Mapping[str, object]
+    headers: Mapping[str, str]
 
 
 class FetchError(Exception):
@@ -524,10 +533,9 @@ class GitHubClient:
         method: str,
         url: str,
         *,
-        params: Mapping[str, str | int] | None = None,
-        json: Mapping[str, object] | None = None,
         closed: bool = False,
         accept: Collection[int] = (),
+        **sent: Unpack[_Sent],
     ) -> httpx.Response:
         if self._is_limited(method, closed=closed):
             raise FetchError(RepoStatus.RATE_LIMITED, _MSG_RATE_LIMITED)
@@ -537,7 +545,7 @@ class GitHubClient:
             logger.warning("Invalid request URL")
             raise FetchError(RepoStatus.ERROR, _MSG_UNEXPECTED) from exc
         try:
-            response = await self._client.request(method, url, params=params, json=json)
+            response = await self._client.request(method, url, **sent)
         except httpx.TimeoutException as exc:
             logger.warning("Timeout fetching %s", path)
             raise FetchError(RepoStatus.ERROR, "GitHub request timed out") from exc
@@ -572,10 +580,12 @@ class GitHubClient:
         *,
         closed: bool = False,
         accept: Collection[int] = (),
+        raw: bool = False,
     ) -> httpx.Response:
-        return await self._request(
-            "GET", url, params=params, closed=closed, accept=accept
-        )
+        sent: _Sent = {"params": params}
+        if raw:
+            sent["headers"] = _RAW_FILE
+        return await self._request("GET", url, closed=closed, accept=accept, **sent)
 
     async def _post_query(
         self, variables: Mapping[str, str | None]
@@ -796,6 +806,44 @@ class GitHubClient:
             return None
         return False
 
+    async def _fetch_npm_lock(self, repo: Repo, path: str) -> object:
+        """A parsed package-lock.json; None when unavailable. Never raises."""
+        try:
+            response = await self._get(
+                f"/repos/{repo.owner}/{repo.name}/contents/{path}", raw=True
+            )
+            return response.json()
+        except FetchError as err:
+            reason = err.status.value
+        except (ValueError, RecursionError):
+            reason = "not JSON"
+        except Exception:
+            logger.exception("Unexpected error reading a lock of %s", repo.full_name)
+            return None
+        logger.warning("Lock file of %s unavailable: %s", repo.full_name, reason)
+        return None
+
+    async def _check_npm_updates(
+        self, repo: Repo, alerts: tuple[Alert, ...]
+    ) -> tuple[Alert, ...]:
+        """Add what holds npm packages back. Best effort: otherwise unchecked."""
+        paths = {path for alert in alerts if (path := npm_lock_path(alert))}
+        locks = {path: await self._fetch_npm_lock(repo, path) for path in sorted(paths)}
+        return tuple(
+            replace(
+                alert,
+                npm_update=check_update(
+                    locks[path],
+                    alert.package,
+                    alert.installed.removeprefix("=").strip(),
+                    (alert.patched_version or "").removeprefix("v"),
+                ),
+            )
+            if (path := npm_lock_path(alert))
+            else alert
+            for alert in alerts
+        )
+
     async def sbom_download_url(self, repo: Repo) -> str:
         """Have GitHub build an SBOM report and return its signed download URL.
 
@@ -838,6 +886,7 @@ class GitHubClient:
             logger.exception("Unexpected error fetching alerts for %s", name)
             return RepoResult(name, RepoStatus.ERROR, (), "Unexpected error")
         enriched = await self._enrich(repo, alerts)
+        enriched = await self._check_npm_updates(repo, enriched)
         closed, closed_ok = await self._fetch_closed_best_effort(repo)
         has_config = await self._fetch_config_best_effort(repo)
         return RepoResult(

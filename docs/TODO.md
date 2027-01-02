@@ -11,6 +11,8 @@ Deferred review items (all low severity) and v2 ideas. Items cite symbols, not l
 ## Fix commands
 - The `requirements.txt` command does nothing for some ranges: `pur` 7.4.0 moves `==2.32.3` and `>=2.31`, but leaves `~=2.31.0`, `<=2.31` and `>=2.31,<2.32.4` alone, while ADR 0023 says it leaves all ranges alone. `Alert.installed` now holds the range, so the command can be hidden there.
 
+- Only `package-lock.json` is checked for packages that hold a fix back (ADR 0029). Yarn, pnpm, uv, Poetry, Bundler and Composer stay inside version ranges too; they only get a note.
+
 ## Sign-in
 - A damaged `login.json` shows the normal sign-in page; only the log says that it could not be read.
 - If the network drops between the confirmed code and `GET /user`, the user has to enter a new code.

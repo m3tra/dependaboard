@@ -19,6 +19,8 @@ from dependaboard.models import (
     Alert,
     FixFailure,
     FixStatus,
+    NpmBlocker,
+    NpmUpdate,
     PrChecks,
     RateLimit,
     RateLimitSource,
@@ -476,3 +478,13 @@ async def test_unsafe_or_overlong_fixes_are_left_out_not_cut(changes: dict) -> N
     (row,) = (await Harness(snapshot).ok("list_alerts"))["alerts"]
     fix = row["fix_command"], row["fix_note"], row["fixed_package"]
     assert fix == (None, None, None)
+
+
+async def test_note_without_a_command_names_what_holds_the_fix_back() -> None:
+    held = NpmUpdate("1.0.0", (NpmBlocker("parser", "1.4.4", "1.0.0"),), False)
+    changes = {"ecosystem": "npm", "manifest_path": "package-lock.json"}
+    found = alert(package="left-pad", npm_update=held, **changes)
+    snapshot = Snapshot((RepoResult("me/app", RepoStatus.OK, (found,)),), NOW)
+    (row,) = (await Harness(snapshot).ok("list_alerts"))["alerts"]
+    assert row["fix_command"] is None
+    assert row["fix_note"].startswith("parser 1.4.4 requires left-pad 1.0.0")

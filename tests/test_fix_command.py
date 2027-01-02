@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -7,9 +8,10 @@ from dependaboard.fix_command import (
     fix_command,
     fix_note,
     fix_version,
+    npm_lock_path,
     shared_command,
 )
-from dependaboard.models import Alert, Severity
+from dependaboard.models import Alert, NpmBlocker, NpmUpdate, Severity
 
 
 def _alert(**changes: Any) -> Alert:
@@ -427,6 +429,10 @@ def test_every_tool_refuses_unsafe_text(case: tuple, bad: str) -> None:
 @pytest.mark.parametrize(
     ("changes", "words"),
     [
+        ({}, "another package"),
+        ({"relationship": None}, "another package"),
+        ({"manifest_path": "web/package-lock.json"}, "another package"),
+        ({"manifest_path": "uv.lock", "ecosystem": "pip"}, "another package"),
         ({"manifest_path": "yarn.lock"}, "Yarn 2"),
         ({"manifest_path": "deno.lock", "relationship": None}, "direct"),
         ({"manifest_path": "requirements.txt", "ecosystem": "pip"}, "latest version"),
@@ -440,7 +446,7 @@ def test_limits_of_a_command_are_noted(changes: dict, words: str) -> None:
 @pytest.mark.parametrize(
     "changes",
     [
-        {},
+        {"relationship": "direct"},
         {"manifest_path": "yarn.lock", "relationship": "direct"},
         {"manifest_path": "deno.lock", "relationship": "direct"},
     ],
@@ -466,3 +472,72 @@ def test_shared_command_fixes_every_alert_in_one_repository(other, command) -> N
 def test_no_shared_command_without_a_known_one() -> None:
     alerts = [_alert(number=n, manifest_path="package.json") for n in (1, 2)]
     assert shared_command(alerts) is None
+
+
+HELD = NpmUpdate("4.2.0", (NpmBlocker("parser", "1.4.4", "4.2.0"),), can_override=True)
+HELD_PROJECT = replace(HELD, can_override=False)
+WHY_HELD = "parser 1.4.4 requires lodash 4.2.0, so a normal update changes nothing."
+
+
+@pytest.mark.parametrize("relationship", ["transitive", "direct", None])
+def test_held_back_package_gets_an_override_of_only_the_old_version(relationship):
+    alert = _alert(npm_update=HELD, relationship=relationship)
+    assert fix_command(alert) == (
+        'npm pkg set "overrides[lodash@4.2.0]=^4.17.21"; npm install'
+    )
+    assert fix_note(alert).startswith(f"{WHY_HELD} This command forces 4.17.21")
+
+
+def test_override_in_a_subfolder_with_a_scope() -> None:
+    changes = {"package": "@a/b", "manifest_path": "web/package-lock.json"}
+    assert fix_command(_alert(npm_update=HELD, **changes)) == (
+        'npm pkg set "overrides[@a/b@4.2.0]=^4.17.21" --prefix "web";'
+        ' npm install --prefix "web"'
+    )
+
+
+def test_no_command_where_an_override_does_not_work() -> None:
+    alert = _alert(npm_update=HELD_PROJECT)
+    assert fix_command(alert) is None
+    assert fix_version(alert) == "lodash@4.17.21"
+    assert fix_note(alert).startswith(f"{WHY_HELD} Look for a newer parser.")
+
+
+@pytest.mark.parametrize("bad", ['4.2.0"; ls; "', "$(id)", "", "-1", "4.2.0\n"])
+def test_override_refuses_an_unsafe_installed_version(bad: str) -> None:
+    assert fix_command(_alert(npm_update=replace(HELD, installed=bad))) is None
+
+
+def test_note_counts_the_other_packages_that_hold_it_back() -> None:
+    both = (*HELD.blockers, NpmBlocker("z", "1.0.0", "^3"))
+    note = fix_note(_alert(npm_update=replace(HELD, blockers=both)))
+    assert note.startswith("parser 1.4.4 (and 1 more) requires lodash 4.2.0")
+
+
+def test_checked_package_that_nothing_holds_back_needs_no_note() -> None:
+    alert = _alert(npm_update=replace(HELD, blockers=()))
+    assert fix_command(alert) == 'npm update "lodash"'
+    assert fix_note(alert) == ""
+
+
+@pytest.mark.parametrize(
+    "changes", [{"patched_version": None}, {"pr_url": "https://github.com/a/b/pull/1"}]
+)
+def test_no_note_when_there_is_nothing_to_run(changes: dict) -> None:
+    assert fix_note(_alert(npm_update=HELD, **changes)) == ""
+
+
+@pytest.mark.parametrize(
+    ("changes", "path"),
+    [
+        ({}, "package-lock.json"),
+        ({"manifest_path": "a/package-lock.json"}, "a/package-lock.json"),
+        ({"manifest_path": "a/../package-lock.json"}, None),
+        ({"manifest_path": "a?b/package-lock.json"}, None),
+        ({"manifest_path": "yarn.lock"}, None),
+        ({"patched_version": None}, None),
+        ({"pr_url": "https://github.com/a/b/pull/1"}, None),
+    ],
+)
+def test_lock_file_is_read_only_where_it_helps(changes: dict, path) -> None:
+    assert npm_lock_path(_alert(**changes)) == path

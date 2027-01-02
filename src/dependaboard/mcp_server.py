@@ -183,6 +183,8 @@ def _summary(cache: SnapshotCache, snapshot: Snapshot) -> AlertSummary:
 def _alert_row(alert: Alert, now: datetime, advisory_text: bool) -> AlertRow:
     patched, failure = alert.patched_version, alert.fix_failure
     checks, command = alert.pr_checks, _uncut(fix_command(alert))
+    # Without a command, only a package held back by another one needs a word.
+    note = _text(fix_note(alert)) if command or alert.npm_update else None
     current = installed(alert)
     return {
         "repo": alert.repo,
@@ -198,7 +200,7 @@ def _alert_row(alert: Alert, now: datetime, advisory_text: bool) -> AlertRow:
         "installed_version": None if current is None else _text(current.text),
         "next_action": next_action(alert).value,
         "fix_command": command,
-        "fix_note": (fix_note(alert) or None) if command else None,
+        "fix_note": note or None,
         "fixed_package": _uncut(fix_version(alert)),
         "created_at": alert.created_at.isoformat(),
         "age_days": age_days(alert, now),
@@ -321,8 +323,9 @@ def create_mcp_server(
         there is no lock file (`>= 0.4.5, < 0.5.0`). It is null when GitHub did not say.
         There is one version per alert, even when a lock file holds several.
 
-        `fix_command` runs in the repo root; read `fix_note` first. It is null when no
-        command is known, or when a pull request is open: then merging that is the fix.
+        `fix_command` runs in the repo root; read `fix_note` first, also without a
+        command: it names a package that holds the fix back. `fix_command` is null when
+        no command is known, or when a pull request is open: merging that is the fix.
         `fixed_package` is the package and version to write into a file by hand.
         """
         with _readable_errors():

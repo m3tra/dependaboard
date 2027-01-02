@@ -8,7 +8,7 @@ import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
-from dependaboard.models import Alert
+from dependaboard.models import Alert, NpmUpdate
 
 # Every name starts with a letter or digit, so none is an option, "." or "..".
 _NAME = r"[A-Za-z0-9][\w.-]*"
@@ -44,9 +44,20 @@ _ECOSYSTEMS = {
 }
 
 
+_NPM_LOCK = "package-lock.json"
+_HELD_BACK = (
+    "Changes nothing when another package requires an older version. Then that"
+    " package needs an update first."
+)
 # Shown for a manifest's command unless the package is a direct dependency.
 _NOTES = {
     "deno.lock": "Works only for a direct dependency; does nothing for others.",
+    "Gemfile.lock": _HELD_BACK,
+    "composer.lock": _HELD_BACK,
+    _NPM_LOCK: _HELD_BACK,
+    "pnpm-lock.yaml": _HELD_BACK,
+    "poetry.lock": _HELD_BACK,
+    "uv.lock": _HELD_BACK,
     "yarn.lock": "Needs Yarn 2 or later; Yarn 1 cannot update a transitive package.",
 }
 
@@ -60,6 +71,7 @@ class _Fix:
     path: str
     relationship: str | None
     scope: str | None
+    npm_update: NpmUpdate | None
 
     @property
     def folder(self) -> str:
@@ -102,6 +114,7 @@ def fix_command(alert: Alert) -> str | None:
             path=alert.manifest_path,
             relationship=alert.relationship,
             scope=alert.scope,
+            npm_update=alert.npm_update,
         )
     )
 
@@ -133,7 +146,14 @@ def fix_version(alert: Alert) -> str | None:
 
 
 def fix_note(alert: Alert) -> str:
-    """What to know before running the command, or an empty string."""
+    """What to know before running the command, or why there is none."""
+    if _checked_package(alert) is None:
+        return ""
+    update = alert.npm_update
+    if update is not None:
+        return _blocked_note(alert, update) if update.blockers else ""
+    if fix_command(alert) is None:
+        return ""
     if _is_requirements(alert.manifest_path):
         return (
             "Moves to the latest version, which can be a new major one, and does"
@@ -142,6 +162,35 @@ def fix_note(alert: Alert) -> str:
     if alert.relationship == "direct":
         return ""
     return _NOTES.get(alert.manifest_path.rpartition("/")[2], "")
+
+
+def npm_lock_path(alert: Alert) -> str | None:
+    """The lock file that tells whether npm can update this, if it has one."""
+    path = alert.manifest_path
+    if _checked_package(alert) is None or not _is_safe_path(path):
+        return None
+    return path if path.rpartition("/")[2] == _NPM_LOCK else None
+
+
+def _blocked_note(alert: Alert, update: NpmUpdate) -> str:
+    version = _version(alert)
+    first, *others = update.blockers
+    more = f" (and {len(others)} more)" if others else ""
+    why = (
+        f"{first.package} {first.version}{more} requires {alert.package}"
+        f" {first.requires}, so a normal update changes nothing."
+    )
+    if fix_command(alert) is None:
+        return (
+            f"{why} Look for a newer {first.package}. Or add {alert.package} to"
+            " overrides in package.json, delete its old entry from package-lock.json"
+            " and run npm install."
+        )
+    return (
+        f"{why} This command forces {version} or later with an override in"
+        f" package.json. Test the project afterwards, and remove the override once"
+        f" {first.package} allows {version}."
+    )
 
 
 def _checked_package(alert: Alert) -> str | None:
@@ -175,10 +224,21 @@ def _builder(path: str) -> Callable[[_Fix], str | None] | None:
     return _BUILDERS.get(manifest)
 
 
-def _npm(fix: _Fix) -> str:
+def _npm(fix: _Fix) -> str | None:
+    if fix.npm_update is not None and fix.npm_update.blockers:
+        return _npm_override(fix, fix.npm_update)
     # `npm install` would add a transitive package to package.json.
     verb = "install" if fix.direct else "update"
     return f'npm {verb} "{fix.pinned}"' + fix.option("--prefix")
+
+
+def _npm_override(fix: _Fix, update: NpmUpdate) -> str | None:
+    """Only the old version is overridden: other major versions stay."""
+    if not update.can_override or not _VERSION.fullmatch(update.installed):
+        return None
+    folder = fix.option("--prefix")
+    key = f"overrides[{fix.package}@{update.installed}]"
+    return f'npm pkg set "{key}=^{fix.version}"{folder}; npm install{folder}'
 
 
 def _yarn(fix: _Fix) -> str:
