@@ -8,7 +8,7 @@ For a manifest in a subfolder each command carried the tool's own folder option 
 
 ## Decision
 - Every command is written for the folder of its manifest, without a folder option or `cd`.
-- "Run in `folder/`" stands before the command, always visible and not only on hover. Nothing is shown for the repository root.
+- "Run in `folder/`" stands before the command, on the line of the next step to save height, always visible and not only on hover. Nothing is shown for the repository root.
 - The MCP tools return the folder as `fix_folder` (`.` for the root).
 - A package row has a shared command only when its alerts are in the same folder.
 

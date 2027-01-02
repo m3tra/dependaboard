@@ -772,6 +772,7 @@ button:hover {
 }
 
 .run-in {
+  margin-left: 4px;
   overflow-wrap: anywhere;
 }
 

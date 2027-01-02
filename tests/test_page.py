@@ -993,6 +993,8 @@ def test_folder_stands_before_the_command(path: str, hint: str) -> None:
     assert first_row(**changes).one(".c-next").shown() == (
         f"Update by hand {hint}{UPDATE}"
     )
+    label = first_row(**changes).one(".c-next").all("p")[0]
+    assert label.text() == f"Update by hand {hint}".strip()
     both = [make_alert(number=n, **changes) for n in (1, 2)]
     group = _rows(page(*both, url="/?group=package"))[0]
     assert f"{hint}{UPDATE}" in group.one(".c-next").shown()

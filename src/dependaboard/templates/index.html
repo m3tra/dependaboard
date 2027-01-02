@@ -48,13 +48,12 @@
   <svg class="icon-check" width="14" height="14" aria-hidden="true" focusable="false"><use href="/static/icons.svg#check"/></svg>
 </button>
 {% endmacro %}
-{% macro run_box(command, folder) %}
-{% if folder %}<p class="sub run-in">Run in <code>{{ folder }}/</code></p>{% endif %}
-{{ copy_box(command, "command") }}
-{% endmacro %}
+{% macro run_in(folder) -%}
+{% if folder %} <span class="sub run-in">Run in <code>{{ folder }}/</code></span>{% endif %}
+{%- endmacro %}
 {% macro copy_fix(a) %}
 {% set command = fix_command(a) %}{% set version = fix_version(a) %}
-{% if command %}{{ run_box(command, fix_folder(a)) }}{% elif version %}{{ copy_box(version, "version") }}{% endif %}
+{% if command %}{{ copy_box(command, "command") }}{% elif version %}{{ copy_box(version, "version") }}{% endif %}
 {% endmacro %}
 {% macro next_step(a) %}
 {% set todo = step(a).value %}{% set action = next_action(a).value %}
@@ -66,7 +65,7 @@
 {% elif todo == "no_fix" %}
 <p class="checks-wait">{{ step_label(step(a)) }}</p>
 {% else %}
-<p>{{ step_label(step(a)) }}</p>
+<p>{{ step_label(step(a)) }}{{ run_in(fix_folder(a)) }}</p>
 {% if todo == "unknown" %}
 <p class="sub">{{ "The token cannot read pull requests here." if a.pr_denied else "Fix status unavailable." }}</p>
 {% endif %}
@@ -159,9 +158,9 @@
     {% if fixed %}<p class="sub">Fixed in {{ fixed }}</p>{% endif %}
   </td>
   <td class="c-next">
-    <p>{% for step, count in g.steps %}{{ count }} {{ step_phrase(step, count) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    <p>{% for step, count in g.steps %}{{ count }} {{ step_phrase(step, count) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if command %}{{ run_in(fix_folder(g.alerts|first)) }}{% endif %}</p>
     {% if command %}
-    {{ run_box(command, fix_folder(g.alerts|first)) }}
+    {{ copy_box(command, "command") }}
     {% for note in shared_notes(g.alerts) %}
     <p class="sub when-open">{{ note }}</p>
     {% endfor %}
