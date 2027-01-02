@@ -19,7 +19,7 @@ from dependaboard.cache import (
     SnapshotCache,
     traceback_logged,
 )
-from dependaboard.fix_command import fix_command, fix_note, fix_version
+from dependaboard.fix_command import fix_command, fix_folder, fix_note, fix_version
 from dependaboard.github import Access, FetchError, Setup, SetupNeeded
 from dependaboard.models import Alert, FixStatus, Severity, Snapshot, clean_text
 from dependaboard.view import (
@@ -112,6 +112,7 @@ class AlertRow(TypedDict):
     installed_version: str | None
     next_action: str
     fix_command: str | None
+    fix_folder: str | None
     fix_note: str | None
     fixed_package: str | None
     created_at: str
@@ -200,6 +201,7 @@ def _alert_row(alert: Alert, now: datetime, advisory_text: bool) -> AlertRow:
         "installed_version": None if current is None else _text(current.text),
         "next_action": next_action(alert).value,
         "fix_command": command,
+        "fix_folder": (_uncut(fix_folder(alert)) or ".") if command else None,
         "fix_note": note or None,
         "fixed_package": _uncut(fix_version(alert)),
         "created_at": alert.created_at.isoformat(),
@@ -323,7 +325,8 @@ def create_mcp_server(
         there is no lock file (`>= 0.4.5, < 0.5.0`). It is null when GitHub did not say.
         There is one version per alert, even when a lock file holds several.
 
-        `fix_command` runs in the repo root; read `fix_note` first, also without a
+        `fix_command` runs in `fix_folder`, a path in the repo
+        (`.` is its root); read `fix_note` first, also without a
         command: it names a package that holds the fix back. `fix_command` is null when
         no command is known, or when a pull request is open: merging that is the fix.
         `fixed_package` is the package and version to write into a file by hand.

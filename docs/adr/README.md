@@ -53,3 +53,4 @@ Trade-offs, follow-ups.
 | [0027](0027-browser-tests-with-a-made-up-github.md) | Browser tests with a made-up GitHub | Accepted |
 | [0028](0028-hide-unfixed-group-pull-requests.md) | Hide alerts without a fix, group alerts by pull request | Accepted |
 | [0029](0029-npm-packages-held-back.md) | Detect npm packages that another package holds back | Accepted |
+| [0030](0030-commands-run-in-the-manifest-folder.md) | Fix commands run in the manifest's folder | Accepted |

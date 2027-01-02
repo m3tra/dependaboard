@@ -984,6 +984,21 @@ def test_search_before_any_package_list_has_loaded() -> None:
     assert box.one("h2").text() == "No package lists loaded yet"
 
 
+@pytest.mark.parametrize(
+    ("path", "hint"),
+    [("package-lock.json", ""), ("apps/web/package-lock.json", "Run in apps/web/ ")],
+)
+def test_folder_stands_before_the_command(path: str, hint: str) -> None:
+    changes = NPM | NO_PR | {"manifest_path": path}
+    assert first_row(**changes).one(".c-next").shown() == (
+        f"Update by hand {hint}{UPDATE}"
+    )
+    both = [make_alert(number=n, **changes) for n in (1, 2)]
+    group = _rows(page(*both, url="/?group=package"))[0]
+    assert f"{hint}{UPDATE}" in group.one(".c-next").shown()
+    assert ("Run in" in group.one(".c-next").shown()) is bool(hint)
+
+
 @pytest.mark.parametrize("can_override", [True, False])
 def test_opened_row_names_the_package_that_holds_the_fix_back(can_override) -> None:
     blocker = NpmBlocker("parser", "1.4.4", "4.2.0")

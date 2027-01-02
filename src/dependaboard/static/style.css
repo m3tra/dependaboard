@@ -771,6 +771,10 @@ button:hover {
   font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
 }
 
+.run-in {
+  overflow-wrap: anywhere;
+}
+
 /* Lines break between words only, never inside an option. */
 .copy code span {
   display: inline-block;

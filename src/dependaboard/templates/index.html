@@ -48,9 +48,13 @@
   <svg class="icon-check" width="14" height="14" aria-hidden="true" focusable="false"><use href="/static/icons.svg#check"/></svg>
 </button>
 {% endmacro %}
+{% macro run_box(command, folder) %}
+{% if folder %}<p class="sub run-in">Run in <code>{{ folder }}/</code></p>{% endif %}
+{{ copy_box(command, "command") }}
+{% endmacro %}
 {% macro copy_fix(a) %}
 {% set command = fix_command(a) %}{% set version = fix_version(a) %}
-{% if command %}{{ copy_box(command, "command") }}{% elif version %}{{ copy_box(version, "version") }}{% endif %}
+{% if command %}{{ run_box(command, fix_folder(a)) }}{% elif version %}{{ copy_box(version, "version") }}{% endif %}
 {% endmacro %}
 {% macro next_step(a) %}
 {% set todo = step(a).value %}{% set action = next_action(a).value %}
@@ -157,7 +161,7 @@
   <td class="c-next">
     <p>{% for step, count in g.steps %}{{ count }} {{ step_phrase(step, count) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
     {% if command %}
-    {{ copy_box(command, "command") }}
+    {{ run_box(command, fix_folder(g.alerts|first)) }}
     {% for note in shared_notes(g.alerts) %}
     <p class="sub when-open">{{ note }}</p>
     {% endfor %}

@@ -6,6 +6,7 @@ import pytest
 
 from dependaboard.fix_command import (
     fix_command,
+    fix_folder,
     fix_note,
     fix_version,
     npm_lock_path,
@@ -41,7 +42,7 @@ def _alert(**changes: Any) -> Alert:
         ({"package": "@babel/core"}, 'npm update "@babel/core"'),
         (
             {"manifest_path": "apps/web/package-lock.json"},
-            'npm update "lodash" --prefix "apps/web"',
+            'npm update "lodash"',
         ),
         (
             {"ecosystem": "pip", "manifest_path": "uv.lock", "package": "urllib3"},
@@ -54,11 +55,11 @@ def _alert(**changes: Any) -> Alert:
                 "package": "urllib3",
                 "relationship": "direct",
             },
-            'uv lock --upgrade-package "urllib3" --directory "api"',
+            'uv lock --upgrade-package "urllib3"',
         ),
     ],
 )
-def test_command_runs_from_the_repository_root(changes, command) -> None:
+def test_command_for_the_lock_file(changes, command) -> None:
     assert fix_command(_alert(**changes)) == command
 
 
@@ -99,7 +100,7 @@ OTHER_TOOLS = [
         "2.1.3",
         "direct",
         None,
-        'yarn --cwd "web" add "ms@2.1.3"',
+        'yarn add "ms@2.1.3"',
     ),
     (
         "npm",
@@ -108,7 +109,7 @@ OTHER_TOOLS = [
         "2.1.3",
         "transitive",
         None,
-        'yarn --cwd "web" up -R "ms"',
+        'yarn up -R "ms"',
     ),
     ("npm", "pnpm-lock.yaml", "ms", "2.1.3", None, None, 'pnpm update "ms"'),
     (
@@ -118,7 +119,7 @@ OTHER_TOOLS = [
         "2.1.3",
         "direct",
         None,
-        'pnpm update "ms@2.1.3" --dir "web"',
+        'pnpm update "ms@2.1.3"',
     ),
     (
         "npm",
@@ -127,7 +128,7 @@ OTHER_TOOLS = [
         "2.1.3",
         "direct",
         None,
-        'cd "web"; deno update "ms@2.1.3"',
+        'deno update "ms@2.1.3"',
     ),
     ("npm", "deno.lock", "ms", "2.1.3", "direct", None, 'deno update "ms@2.1.3"'),
     ("npm", "deno.lock", "ms", "2.1.3", "transitive", None, None),
@@ -141,7 +142,7 @@ OTHER_TOOLS = [
         "2.1.3",
         "transitive",
         None,
-        'bun update "@a/b" --cwd "web"',
+        'bun update "@a/b"',
     ),
     (
         "pip",
@@ -150,7 +151,7 @@ OTHER_TOOLS = [
         "3.1.6",
         None,
         None,
-        'poetry update "jinja2" --directory "api"',
+        'poetry update "jinja2"',
     ),
     (
         "pip",
@@ -168,7 +169,7 @@ OTHER_TOOLS = [
         "3.1.6",
         None,
         "development",
-        'cd "api"; pipenv upgrade --dev --lock-only "jinja2"',
+        'pipenv upgrade --dev --lock-only "jinja2"',
     ),
     (
         "pip",
@@ -186,7 +187,7 @@ OTHER_TOOLS = [
         "3.1.6",
         None,
         None,
-        'uvx pur -r "api/requirements-dev.txt" --only "jinja2"',
+        'uvx pur -r "requirements-dev.txt" --only "jinja2"',
     ),
     (
         "pip",
@@ -195,7 +196,7 @@ OTHER_TOOLS = [
         "3.1.6",
         None,
         None,
-        'uvx pur -r "api/requirements/dev.txt" --only "jinja2"',
+        'uvx pur -r "dev.txt" --only "jinja2"',
     ),
     (
         "rust",
@@ -213,7 +214,7 @@ OTHER_TOOLS = [
         "1.10.4",
         None,
         None,
-        'cargo update "regex" --precise "1.10.4" --manifest-path "api/Cargo.toml"',
+        'cargo update "regex" --precise "1.10.4"',
     ),
     (
         "go",
@@ -231,7 +232,7 @@ OTHER_TOOLS = [
         "v0.17.0",
         None,
         None,
-        'go -C "api" get "golang.org/x/net@v0.17.0"',
+        'go get "golang.org/x/net@v0.17.0"',
     ),
     ("go", "go.mod", "stdlib", "1.22.1", None, None, None),
     (
@@ -241,7 +242,7 @@ OTHER_TOOLS = [
         "3.0.2",
         None,
         None,
-        'composer update "psr/log" --working-dir "api"',
+        'composer update "psr/log"',
     ),
     (
         "rubygems",
@@ -259,7 +260,7 @@ OTHER_TOOLS = [
         "3.0.1",
         None,
         None,
-        'cd "api"; bundle update "rack" --conservative',
+        'bundle update "rack" --conservative',
     ),
     *(
         (
@@ -269,7 +270,7 @@ OTHER_TOOLS = [
             "13.0.1",
             None,
             None,
-            f'dotnet add "api/Api.{kind}" package "Newtonsoft.Json" --version "13.0.1"',
+            f'dotnet add "Api.{kind}" package "Newtonsoft.Json" --version "13.0.1"',
         )
         for kind in ("csproj", "fsproj", "vbproj")
     ),
@@ -282,7 +283,7 @@ OTHER_TOOLS = [
         "2.7",
         "direct",
         None,
-        'mvn versions:use-dep-version -f "api/pom.xml"'
+        'mvn versions:use-dep-version -f "pom.xml"'
         ' "-Dincludes=commons-io:commons-io" "-DdepVersion=2.7"'
         ' "-DprocessProperties=true" "-DgenerateBackupPoms=false"',
     ),
@@ -294,7 +295,7 @@ OTHER_TOOLS = [
         "1.2.0",
         None,
         None,
-        'dart pub upgrade "http" --directory "app"',
+        'dart pub upgrade "http"',
     ),
     (
         "swift",
@@ -312,7 +313,7 @@ OTHER_TOOLS = [
         "5.9.0",
         None,
         None,
-        'swift package --package-path "ios" update "alamofire"',
+        'swift package update "alamofire"',
     ),
     ("erlang", "mix.lock", "plug", "1.14.1", None, None, 'mix deps.update "plug"'),
     (
@@ -322,7 +323,7 @@ OTHER_TOOLS = [
         "1.14.1",
         None,
         None,
-        'cd "api"; mix deps.update "plug"',
+        'mix deps.update "plug"',
     ),
 ]
 
@@ -460,6 +461,7 @@ def test_other_commands_have_no_note(changes: dict) -> None:
     [
         ({}, 'npm update "lodash"'),
         ({"repo": "me/other"}, None),
+        ({"manifest_path": "web/package-lock.json"}, None),
         ({"relationship": "direct"}, None),
         ({"patched_version": None}, None),
     ],
@@ -488,11 +490,10 @@ def test_held_back_package_gets_an_override_of_only_the_old_version(relationship
     assert fix_note(alert).startswith(f"{WHY_HELD} This command forces 4.17.21")
 
 
-def test_override_in_a_subfolder_with_a_scope() -> None:
+def test_override_of_a_scoped_package() -> None:
     changes = {"package": "@a/b", "manifest_path": "web/package-lock.json"}
     assert fix_command(_alert(npm_update=HELD, **changes)) == (
-        'npm pkg set "overrides[@a/b@4.2.0]=^4.17.21" --prefix "web";'
-        ' npm install --prefix "web"'
+        'npm pkg set "overrides[@a/b@4.2.0]=^4.17.21"; npm install'
     )
 
 
@@ -506,6 +507,28 @@ def test_no_command_where_an_override_does_not_work() -> None:
 @pytest.mark.parametrize("bad", ['4.2.0"; ls; "', "$(id)", "", "-1", "4.2.0\n"])
 def test_override_refuses_an_unsafe_installed_version(bad: str) -> None:
     assert fix_command(_alert(npm_update=replace(HELD, installed=bad))) is None
+
+
+def test_manual_steps_name_the_files_in_their_folder() -> None:
+    path = "web/package-lock.json"
+    note = fix_note(_alert(npm_update=HELD_PROJECT, manifest_path=path))
+    assert "overrides in web/package.json" in note
+    assert "entry from web/package-lock.json" in note
+
+
+@pytest.mark.parametrize(
+    ("path", "folder"),
+    [
+        ("package-lock.json", ""),
+        ("apps/web/package-lock.json", "apps/web"),
+        ("api/requirements/dev.txt", "api/requirements"),
+        ("web/package.json", ""),  # no command
+        ("a$(id)/package-lock.json", ""),
+    ],
+)
+def test_folder_where_the_command_runs(path: str, folder: str) -> None:
+    ecosystem = "pip" if path.endswith(".txt") else "npm"
+    assert fix_folder(_alert(manifest_path=path, ecosystem=ecosystem)) == folder
 
 
 def test_note_counts_the_other_packages_that_hold_it_back() -> None:

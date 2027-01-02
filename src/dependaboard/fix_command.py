@@ -68,14 +68,10 @@ class _Fix:
 
     package: str
     version: str
-    path: str
+    file: str
     relationship: str | None
     scope: str | None
     npm_update: NpmUpdate | None
-
-    @property
-    def folder(self) -> str:
-        return self.path.rpartition("/")[0]
 
     @property
     def direct(self) -> bool:
@@ -89,16 +85,9 @@ class _Fix:
         """
         return f"{self.package}@{self.version}" if self.direct else self.package
 
-    def option(self, name: str) -> str:
-        return f' {name} "{self.folder}"' if self.folder else ""
-
-    def in_folder(self, command: str) -> str:
-        """For tools without a folder option. `;` works in bash and PowerShell."""
-        return f'cd "{self.folder}"; {command}' if self.folder else command
-
 
 def fix_command(alert: Alert) -> str | None:
-    """A command to run in the repository root, or None when none is known.
+    """A command to run in `fix_folder`, or None when none is known.
 
     An alert with an open pull request has no command: merging is the fix.
     """
@@ -111,7 +100,7 @@ def fix_command(alert: Alert) -> str | None:
         _Fix(
             package=alert.package,
             version=_version(alert),
-            path=alert.manifest_path,
+            file=alert.manifest_path.rpartition("/")[2],
             relationship=alert.relationship,
             scope=alert.scope,
             npm_update=alert.npm_update,
@@ -119,10 +108,16 @@ def fix_command(alert: Alert) -> str | None:
     )
 
 
+def fix_folder(alert: Alert) -> str:
+    """Where the command runs: the manifest's folder; empty for the repository root."""
+    return alert.manifest_path.rpartition("/")[0] if fix_command(alert) else ""
+
+
 def shared_command(alerts: Collection[Alert]) -> str | None:
-    """The command that fixes all of them, when they are in one repository."""
+    """The command that fixes all of them, when all are in one folder of a repo."""
     commands = {fix_command(alert) for alert in alerts}
-    if len(commands) != 1 or len({alert.repo for alert in alerts}) != 1:
+    places = {(alert.repo, fix_folder(alert)) for alert in alerts}
+    if len(commands) != 1 or len(places) != 1:
         return None
     return commands.pop()
 
@@ -181,10 +176,11 @@ def _blocked_note(alert: Alert, update: NpmUpdate) -> str:
         f" {first.requires}, so a normal update changes nothing."
     )
     if fix_command(alert) is None:
+        folder = alert.manifest_path.removesuffix(_NPM_LOCK)
         return (
             f"{why} Look for a newer {first.package}. Or add {alert.package} to"
-            " overrides in package.json, delete its old entry from package-lock.json"
-            " and run npm install."
+            f" overrides in {folder}package.json, delete its old entry from"
+            f" {alert.manifest_path} and run npm install there."
         )
     return (
         f"{why} This command forces {version} or later with an override in"
@@ -229,82 +225,78 @@ def _npm(fix: _Fix) -> str | None:
         return _npm_override(fix, fix.npm_update)
     # `npm install` would add a transitive package to package.json.
     verb = "install" if fix.direct else "update"
-    return f'npm {verb} "{fix.pinned}"' + fix.option("--prefix")
+    return f'npm {verb} "{fix.pinned}"'
 
 
 def _npm_override(fix: _Fix, update: NpmUpdate) -> str | None:
     """Only the old version is overridden: other major versions stay."""
     if not update.can_override or not _VERSION.fullmatch(update.installed):
         return None
-    folder = fix.option("--prefix")
     key = f"overrides[{fix.package}@{update.installed}]"
-    return f'npm pkg set "{key}=^{fix.version}"{folder}; npm install{folder}'
+    return f'npm pkg set "{key}=^{fix.version}"; npm install'
 
 
 def _yarn(fix: _Fix) -> str:
     # `add` works in every Yarn version and keeps a dev dependency one.
     verb = "add" if fix.direct else "up -R"
-    return f'yarn{fix.option("--cwd")} {verb} "{fix.pinned}"'
+    return f'yarn {verb} "{fix.pinned}"'
 
 
 def _pnpm(fix: _Fix) -> str:
-    return f'pnpm update "{fix.pinned}"' + fix.option("--dir")
+    return f'pnpm update "{fix.pinned}"'
 
 
 def _deno(fix: _Fix) -> str | None:
     # Does nothing for a transitive package. GitHub does not label Deno's.
     if fix.relationship == "transitive":
         return None
-    return fix.in_folder(f'deno update "{fix.package}@{fix.version}"')
+    return f'deno update "{fix.package}@{fix.version}"'
 
 
 def _bun(fix: _Fix) -> str:
     # `add` keeps a dev dependency one, but would add a transitive package.
     verb = "add" if fix.direct else "update"
-    return f'bun {verb} "{fix.pinned}"' + fix.option("--cwd")
+    return f'bun {verb} "{fix.pinned}"'
 
 
 def _uv(fix: _Fix) -> str:
-    return f'uv lock --upgrade-package "{fix.package}"' + fix.option("--directory")
+    return f'uv lock --upgrade-package "{fix.package}"'
 
 
 def _poetry(fix: _Fix) -> str:
-    return f'poetry update "{fix.package}"' + fix.option("--directory")
+    return f'poetry update "{fix.package}"'
 
 
 def _pipenv(fix: _Fix) -> str:
     # Without --lock-only, a transitive package is added to the Pipfile.
     dev = "--dev " if fix.scope == "development" else ""
-    return fix.in_folder(f'pipenv upgrade {dev}--lock-only "{fix.package}"')
+    return f'pipenv upgrade {dev}--lock-only "{fix.package}"'
 
 
 def _pur(fix: _Fix) -> str:
-    return f'uvx pur -r "{fix.path}" --only "{fix.package}"'
+    return f'uvx pur -r "{fix.file}" --only "{fix.package}"'
 
 
 def _cargo(fix: _Fix) -> str:
-    command = f'cargo update "{fix.package}" --precise "{fix.version}"'
-    if not fix.folder:
-        return command
-    return f'{command} --manifest-path "{fix.folder}/Cargo.toml"'
+    return f'cargo update "{fix.package}" --precise "{fix.version}"'
 
 
 def _go(fix: _Fix) -> str:
-    return f'go{fix.option("-C")} get "{fix.package}@v{fix.version}"'
+    return f'go get "{fix.package}@v{fix.version}"'
 
 
 def _composer(fix: _Fix) -> str:
-    return f'composer update "{fix.package}"' + fix.option("--working-dir")
+    return f'composer update "{fix.package}"'
 
 
 def _bundler(fix: _Fix) -> str:
-    return fix.in_folder(f'bundle update "{fix.package}" --conservative')
+    return f'bundle update "{fix.package}" --conservative'
 
 
 def _dotnet(fix: _Fix) -> str | None:
     if fix.relationship == "transitive":
         return None
-    return f'dotnet add "{fix.path}" package "{fix.package}" --version "{fix.version}"'
+    return f'dotnet add "{fix.file}" package "{fix.package}" --version "{fix.version}"'
 
 
 def _maven(fix: _Fix) -> str | None:
@@ -312,24 +304,24 @@ def _maven(fix: _Fix) -> str | None:
     if fix.relationship == "transitive":
         return None
     return (
-        f'mvn versions:use-dep-version -f "{fix.path}" "-Dincludes={fix.package}"'
+        f'mvn versions:use-dep-version -f "{fix.file}" "-Dincludes={fix.package}"'
         f' "-DdepVersion={fix.version}" "-DprocessProperties=true"'
         ' "-DgenerateBackupPoms=false"'
     )
 
 
 def _dart(fix: _Fix) -> str:
-    return f'dart pub upgrade "{fix.package}"' + fix.option("--directory")
+    return f'dart pub upgrade "{fix.package}"'
 
 
 def _swift(fix: _Fix) -> str:
     # SwiftPM ignores the full URL; its name for a package is the last part.
     name = fix.package.rpartition("/")[2].removesuffix(".git").lower()
-    return f'swift package{fix.option("--package-path")} update "{name}"'
+    return f'swift package update "{name}"'
 
 
 def _mix(fix: _Fix) -> str:
-    return fix.in_folder(f'mix deps.update "{fix.package}"')
+    return f'mix deps.update "{fix.package}"'
 
 
 _BUILDERS: dict[str, Callable[[_Fix], str | None]] = {

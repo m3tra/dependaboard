@@ -35,6 +35,7 @@ from dependaboard.cache import (
 )
 from dependaboard.fix_command import (
     fix_command,
+    fix_folder,
     fix_note,
     fix_version,
     shared_command,
@@ -166,6 +167,7 @@ TEMPLATE_HELPERS: dict[str, Any] = {
     "counted": counted,
     "dev_sections": dev_sections,
     "fix_command": fix_command,
+    "fix_folder": fix_folder,
     "fix_note": fix_note,
     "fix_version": fix_version,
     "group_href": group_href,

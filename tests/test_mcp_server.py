@@ -162,6 +162,7 @@ async def test_list_returns_alert_fields_worst_first() -> None:
         "installed_version": None,
         "next_action": "no_pr",
         "fix_command": 'uvx pur -r "requirements.txt" --only "requests"',
+        "fix_folder": ".",
         "fix_note": "Moves to the latest version, which can be a new major one, and"
         " does not update hashes. Needs uv.",
         "fixed_package": "requests==2.32.0",
@@ -486,5 +487,13 @@ async def test_note_without_a_command_names_what_holds_the_fix_back() -> None:
     found = alert(package="left-pad", npm_update=held, **changes)
     snapshot = Snapshot((RepoResult("me/app", RepoStatus.OK, (found,)),), NOW)
     (row,) = (await Harness(snapshot).ok("list_alerts"))["alerts"]
-    assert row["fix_command"] is None
+    assert (row["fix_command"], row["fix_folder"]) == (None, None)
     assert row["fix_note"].startswith("parser 1.4.4 requires left-pad 1.0.0")
+
+
+async def test_folder_of_a_command_is_given() -> None:
+    changes = {"ecosystem": "npm", "manifest_path": "web/package-lock.json"}
+    found = alert(package="left-pad", **changes)
+    snapshot = Snapshot((RepoResult("me/app", RepoStatus.OK, (found,)),), NOW)
+    (row,) = (await Harness(snapshot).ok("list_alerts"))["alerts"]
+    assert (row["fix_command"], row["fix_folder"]) == ('npm update "left-pad"', "web")
